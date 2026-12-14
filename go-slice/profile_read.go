@@ -13,15 +13,15 @@ import (
 )
 
 type profileRead struct {
-	ID               string       `json:"id"`
-	Name             string       `json:"name"`
-	Email            string       `json:"email"`
-	HasRecoveryCode  bool         `json:"hasRecoveryCode"`
-	Salary           float64      `json:"salary"`
-	SalaryReceiveDay *int32       `json:"salaryReceiveDay"`
-	Notes            *string      `json:"notes"`
-	CreatedAt        string       `json:"createdAt"`
-	UpdatedAt        string       `json:"updatedAt"`
+	ID               string  `json:"id"`
+	Name             string  `json:"name"`
+	Email            string  `json:"email"`
+	HasRecoveryCode  bool    `json:"hasRecoveryCode"`
+	Salary           float64 `json:"salary"`
+	SalaryReceiveDay *int32  `json:"salaryReceiveDay"`
+	Notes            *string `json:"notes"`
+	CreatedAt        string  `json:"createdAt"`
+	UpdatedAt        string  `json:"updatedAt"`
 }
 
 type profileReadRepository interface {

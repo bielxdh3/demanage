@@ -6,8 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import {
   createReadQualificationRoutes,
   readQualificationEnabled,
-  readQualificationSnapshot,
   type ReadQualificationRoute,
+  readQualificationSnapshot,
 } from './go-contract-read-qualification';
 
 const databaseUrl = process.env.DATABASE_URL;

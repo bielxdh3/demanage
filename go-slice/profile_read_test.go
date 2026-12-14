@@ -158,7 +158,7 @@ type fakeProfileReadRow struct {
 	hasRecoveryCode  bool
 	salary           pgtype.Text
 	salaryReceiveDay pgtype.Int4
-	notes             pgtype.Text
+	notes            pgtype.Text
 }
 
 func (row fakeProfileReadRow) Scan(dest ...any) error {
@@ -176,11 +176,11 @@ func (row fakeProfileReadRow) Scan(dest ...any) error {
 
 func TestReadProfileParsesSalaryAsPublicNumber(t *testing.T) {
 	queryer := &fakeProfileReadQueryer{row: fakeProfileReadRow{
-		hasRecoveryCode: true,
-		salary:          pgtype.Text{String: "1234.50", Valid: true},
+		hasRecoveryCode:  true,
+		salary:           pgtype.Text{String: "1234.50", Valid: true},
 		salaryReceiveDay: pgtype.Int4{Int32: 12, Valid: true},
 		notes:            pgtype.Text{String: "synthetic note", Valid: true},
-		},
+	},
 	}
 	profile, err := readProfile(context.Background(), queryer, "owner-a")
 	if err != nil {
