@@ -188,9 +188,10 @@ test('GET /assets and GET /assets/:asset summarize BTC/USD with synthetic data a
     });
     assert.ok(providerUrls.every((url) => url.startsWith('https://')));
   } finally {
-    if (server) {
+    const activeServer = server;
+    if (activeServer) {
       await new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
+        activeServer.close((error) => (error ? reject(error) : resolve()));
       });
     }
     if (users.length > 0) {
