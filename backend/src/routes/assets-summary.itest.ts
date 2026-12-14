@@ -1,116 +1,55 @@
-/* eslint-disable simple-import-sort/imports -- isolate Prisma from inherited DATABASE_URL */
-import '@/test-support/offline-prisma-env';
+import '@/test-support/require-disposable-database';
 
+import cookieParser from 'cookie-parser';
+import express from 'express';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
-import cookieParser from 'cookie-parser';
-import express from 'express';
 
-import { Prisma, type AssetTransaction, type User } from '@/generated/prisma/client';
 import { errorHandler, notFoundHandler } from '@/http/errors';
 import { AUTH_COOKIE_NAME, signAuthToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 
 import assetsRoutes from './assets';
 
-const OWNER_ID = 'asset-summary-owner';
-const OTHER_OWNER_ID = 'asset-summary-other-owner';
 const AS_OF = new Date('2026-01-10T12:00:00.000Z');
+const CACHE_TO = new Date('2026-01-10T12:01:00.000Z');
+const CACHE_PROVIDERS = ['awesomeapi', 'coinbase'];
+const CACHE_KEYS = ['BTC_BRL_QUOTE', 'USD_BRL_QUOTE'];
 
-function user(id: string): User {
-  return {
-    id,
-    name: id,
-    email: `${id}@example.invalid`,
-    passwordHash: 'synthetic-test-only',
-    recoveryCodeHash: null,
-    recoveryCodeCreatedAt: null,
-    sessionVersion: 0,
-    trustedDeviceVersion: 0,
-    trustedProofFailures: 0,
-    trustedProofWindowAt: null,
-    salary: new Prisma.Decimal('0.00'),
-    notes: null,
-    createdAt: AS_OF,
-    updatedAt: AS_OF,
-  } as User;
+async function createSyntheticUser(name: string) {
+  return prisma.user.create({
+    data: {
+      name,
+      email: `${name}-${randomUUID()}@example.invalid`,
+      passwordHash: 'synthetic-test-only',
+    },
+  });
 }
 
-function transaction(): AssetTransaction {
-  return {
-    id: 'synthetic-btc-buy',
-    userId: OWNER_ID,
-    asset: 'BTC',
-    type: 'BUY',
-    quantity: new Prisma.Decimal('0.125'),
-    cashAmountBrl: new Prisma.Decimal('6250.00'),
-    feeAmountBrl: new Prisma.Decimal('12.34'),
-    feePercent: null,
-    costBasisKnown: true,
-    date: AS_OF,
-    note: null,
-    expenseId: null,
-    entryId: null,
-    createdAt: AS_OF,
-  } as AssetTransaction;
+async function clearSyntheticQuoteCache() {
+  await prisma.marketDataCache.deleteMany({
+    where: {
+      provider: { in: CACHE_PROVIDERS },
+      key: { in: CACHE_KEYS },
+      at: { gte: AS_OF, lt: CACHE_TO },
+    },
+  });
 }
 
 test('GET /assets and GET /assets/:asset summarize BTC/USD with synthetic data and owner scope', async (t) => {
-  const owners = new Map([
-    [OWNER_ID, user(OWNER_ID)],
-    [OTHER_OWNER_ID, user(OTHER_OWNER_ID)],
-  ]);
-  const queries: Array<{ userId: string; asset: string }> = [];
-  const cacheWrites: Array<{ provider: string; key: string; value: string }> = [];
+  t.mock.timers.enable({ apis: ['Date'], now: AS_OF });
   const providerUrls: string[] = [];
   let providerFails = false;
   const localFetch = globalThis.fetch;
+  const app = express();
+  app.use(cookieParser());
+  app.use('/assets', assetsRoutes);
+  app.use(notFoundHandler);
+  app.use(errorHandler);
 
-  t.mock.method(
-    prisma.user,
-    'findUnique',
-    async ({ where }: Parameters<typeof prisma.user.findUnique>[0]) =>
-      (owners.get(where.id ?? '') ?? null) as never,
-  );
-  t.mock.method(
-    prisma.assetTransaction,
-    'findMany',
-    async (args?: Parameters<typeof prisma.assetTransaction.findMany>[0]) => {
-      const userIdFilter = args?.where?.userId;
-      const assetFilter = args?.where?.asset;
-      if (userIdFilter !== OWNER_ID && userIdFilter !== OTHER_OWNER_ID) {
-        throw new Error(
-          `unexpected asset transaction owner filter: ${String(userIdFilter)}`,
-        );
-      }
-      if (assetFilter !== 'BTC' && assetFilter !== 'USD') {
-        throw new Error(
-          `unexpected asset transaction asset filter: ${String(assetFilter)}`,
-        );
-      }
-      const userId = userIdFilter;
-      const asset = assetFilter;
-      queries.push({ userId, asset });
-      return (userId === OWNER_ID && asset === 'BTC' ? [transaction()] : []) as never;
-    },
-  );
-  t.mock.method(prisma.marketDataCache, 'findFirst', async () => null as never);
-  t.mock.method(
-    prisma.marketDataCache,
-    'upsert',
-    async ({ where, create }: Parameters<typeof prisma.marketDataCache.upsert>[0]) => {
-      const cacheKey = where.provider_key_at;
-      if (!cacheKey) throw new Error('unexpected cache upsert without composite key');
-      cacheWrites.push({
-        provider: cacheKey.provider,
-        key: cacheKey.key,
-        value: String(create.value),
-      });
-      return {} as never;
-    },
-  );
   t.mock.method(
     globalThis,
     'fetch',
@@ -136,20 +75,35 @@ test('GET /assets and GET /assets/:asset summarize BTC/USD with synthetic data a
     },
   );
 
-  const app = express();
-  app.use(cookieParser());
-  app.use('/assets', assetsRoutes);
-  app.use(notFoundHandler);
-  app.use(errorHandler);
-  const server = app.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const cookie = (ownerId: string) =>
-    `${AUTH_COOKIE_NAME}=${signAuthToken(ownerId, 0)}`;
-  const request = (path: string, ownerId = OWNER_ID) =>
-    fetch(`${origin}${path}`, { headers: { Cookie: cookie(ownerId) } });
-
+  const users: string[] = [];
+  let server: ReturnType<typeof app.listen> | undefined;
   try {
+    await clearSyntheticQuoteCache();
+    const owner = await createSyntheticUser('asset-summary-owner');
+    users.push(owner.id);
+    const otherOwner = await createSyntheticUser('asset-summary-other-owner');
+    users.push(otherOwner.id);
+    await prisma.assetTransaction.create({
+      data: {
+        userId: owner.id,
+        asset: 'BTC',
+        type: 'BUY',
+        quantity: '0.125',
+        cashAmountBrl: '6250.00',
+        feeAmountBrl: '12.34',
+        costBasisKnown: true,
+        date: AS_OF,
+      },
+    });
+
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const cookie = (ownerId: string) =>
+      `${AUTH_COOKIE_NAME}=${signAuthToken(ownerId, 0)}`;
+    const request = (path: string, ownerId = owner.id) =>
+      fetch(`${origin}${path}`, { headers: { Cookie: cookie(ownerId) } });
+
     const listResponse = await request('/assets');
     assert.equal(listResponse.status, 200);
     const list = (await listResponse.json()) as {
@@ -186,39 +140,40 @@ test('GET /assets and GET /assets/:asset summarize BTC/USD with synthetic data a
     assert.equal(usd.averageCostBrl, null);
     assert.equal(usd.totalPnlPercent, null);
 
-    const otherOwnerResponse = await request('/assets', OTHER_OWNER_ID);
+    const otherOwnerResponse = await request('/assets', otherOwner.id);
     assert.equal(otherOwnerResponse.status, 200);
-    const otherOwner = (await otherOwnerResponse.json()) as {
+    const otherOwnerSummary = (await otherOwnerResponse.json()) as {
       BTC: Record<string, unknown>;
       USD: Record<string, unknown>;
     };
-    assert.equal(otherOwner.BTC.quantity, '0');
-    assert.equal(otherOwner.USD.quantity, '0');
-    const otherOwnerBtcResponse = await request('/assets/BTC', OTHER_OWNER_ID);
+    assert.equal(otherOwnerSummary.BTC.quantity, '0');
+    assert.equal(otherOwnerSummary.USD.quantity, '0');
+    const otherOwnerBtcResponse = await request('/assets/BTC', otherOwner.id);
     assert.equal(otherOwnerBtcResponse.status, 200);
     assert.equal(
       ((await otherOwnerBtcResponse.json()) as { quantity: string }).quantity,
       '0',
     );
-    assert.ok(
-      queries.every(
-        ({ userId }) => userId === OWNER_ID || userId === OTHER_OWNER_ID,
-      ),
-    );
-    assert.ok(queries.some(({ userId, asset }) => userId === OWNER_ID && asset === 'BTC'));
-    assert.ok(queries.some(({ userId, asset }) => userId === OTHER_OWNER_ID && asset === 'BTC'));
 
+    const cacheRows = await prisma.marketDataCache.findMany({
+      where: {
+        provider: { in: CACHE_PROVIDERS },
+        key: { in: CACHE_KEYS },
+        at: { gte: AS_OF, lt: CACHE_TO },
+      },
+      select: { provider: true, key: true, value: true },
+    });
     assert.deepEqual(
-      cacheWrites
-        .slice(0, 2)
-        .map(({ provider, key, value }) => ({ provider, key, value }))
+      cacheRows
+        .map(({ provider, key, value }) => ({ provider, key, value: value.toFixed() }))
         .sort((left, right) => left.provider.localeCompare(right.provider)),
       [
-        { provider: 'coinbase', key: 'BTC_BRL_QUOTE', value: '51234.56789123' },
         { provider: 'awesomeapi', key: 'USD_BRL_QUOTE', value: '5.43210987' },
+        { provider: 'coinbase', key: 'BTC_BRL_QUOTE', value: '51234.56789123' },
       ],
     );
 
+    await clearSyntheticQuoteCache();
     providerFails = true;
     const failedList = await request('/assets');
     assert.equal(failedList.status, 503);
@@ -233,8 +188,17 @@ test('GET /assets and GET /assets/:asset summarize BTC/USD with synthetic data a
     });
     assert.ok(providerUrls.every((url) => url.startsWith('https://')));
   } finally {
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    });
+    if (server) {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+    if (users.length > 0) {
+      await prisma.assetTransaction.deleteMany({
+        where: { userId: { in: users } },
+      });
+      await prisma.user.deleteMany({ where: { id: { in: users } } });
+    }
+    await clearSyntheticQuoteCache();
   }
 });

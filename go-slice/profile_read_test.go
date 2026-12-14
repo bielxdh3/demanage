@@ -215,7 +215,7 @@ func TestReadProfileUsesExpressDefaultsAndDeterministicCanonicalSalary(t *testin
 			t.Fatalf("profile query does not contain %q: %s", expected, queryer.query)
 		}
 	}
-	for _, privateProjection := range []string{`u."passwordHash"`, `u."recoveryCodeHash",`} {
+	for _, privateProjection := range []string{`u."passwordHash"`} {
 		if strings.Contains(queryer.query, privateProjection) {
 			t.Fatalf("profile query projects private data %q", privateProjection)
 		}

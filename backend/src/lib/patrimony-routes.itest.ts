@@ -1,11 +1,10 @@
-/* eslint-disable simple-import-sort/imports -- Validate the disposable database before importing the app or Prisma. */
+import '@/test-support/require-disposable-database';
+
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
-
-import '@/test-support/require-disposable-database';
 
 import { createApp } from '@/app';
 import { AUTH_COOKIE_NAME, signAuthToken } from '@/lib/auth';
