@@ -1,3 +1,4 @@
+/* eslint-disable simple-import-sort/imports -- Validate the disposable database before importing the app or Prisma. */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
