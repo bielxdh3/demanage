@@ -20,6 +20,65 @@ function Assert-Succeeds([scriptblock]$Action, [string]$Case) {
   Write-Host "PASS: $Case"
 }
 
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$nodeImage = 'node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818'
+$pgAdminImage = 'dpage/pgadmin4:9.20.0@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077'
+if (-not (Get-Command Assert-CiPinnedDependencyReferences -ErrorAction SilentlyContinue)) {
+  throw 'The local CI runner does not validate the grouped Docker and Go pins.'
+}
+
+Assert-Succeeds { Assert-CiPinnedDependencyReferences $repoRoot } 'grouped Docker and Go pins accepted'
+
+$fixtureRoot = [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) "demanage-ci-pins-$([guid]::NewGuid().ToString('N'))"))
+$tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd([System.IO.Path]::DirectorySeparatorChar)
+if (-not $fixtureRoot.StartsWith($tempRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
+  throw 'Pin regression fixtures must remain under the system temp directory.'
+}
+$fixtureFiles = @('backend/Dockerfile', 'frontend/Dockerfile', 'docker-compose.yml', '.github/workflows/go.yml')
+try {
+  foreach ($relativePath in $fixtureFiles) {
+    $source = Join-Path $repoRoot $relativePath
+    $destination = Join-Path $fixtureRoot $relativePath
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+    Copy-Item -LiteralPath $source -Destination $destination
+  }
+
+  $backendDockerfile = Join-Path $fixtureRoot 'backend/Dockerfile'
+  $backendText = Get-Content -LiteralPath $backendDockerfile -Raw
+  $olderNodeImage = 'node:26.13.1-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc'
+  $mutatedBackend = $backendText.Replace($nodeImage, $olderNodeImage)
+  if ($mutatedBackend -ceq $backendText) { throw 'Node pin regression fixture was not changed.' }
+  [System.IO.File]::WriteAllText($backendDockerfile, $mutatedBackend)
+  Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'older backend Node image rejected'
+  [System.IO.File]::WriteAllText($backendDockerfile, $backendText)
+
+  $frontendDockerfile = Join-Path $fixtureRoot 'frontend/Dockerfile'
+  $frontendText = Get-Content -LiteralPath $frontendDockerfile -Raw
+  $mutatedFrontend = $frontendText.Replace($nodeImage, $olderNodeImage)
+  if ($mutatedFrontend -ceq $frontendText) { throw 'Frontend Node pin regression fixture was not changed.' }
+  [System.IO.File]::WriteAllText($frontendDockerfile, $mutatedFrontend)
+  Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'older frontend Node image rejected'
+  [System.IO.File]::WriteAllText($frontendDockerfile, $frontendText)
+
+  $composeFile = Join-Path $fixtureRoot 'docker-compose.yml'
+  $composeText = Get-Content -LiteralPath $composeFile -Raw
+  $olderPgAdminImage = 'dpage/pgadmin4:9.19.0@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83'
+  $mutatedCompose = $composeText.Replace($pgAdminImage, $olderPgAdminImage)
+  if ($mutatedCompose -ceq $composeText) { throw 'pgAdmin pin regression fixture was not changed.' }
+  [System.IO.File]::WriteAllText($composeFile, $mutatedCompose)
+  Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'older pgAdmin image rejected'
+  [System.IO.File]::WriteAllText($composeFile, $composeText)
+
+  $goWorkflow = Join-Path $fixtureRoot '.github/workflows/go.yml'
+  $goText = Get-Content -LiteralPath $goWorkflow -Raw
+  $mutatedGo = $goText.Replace('actions/setup-go@v7', 'actions/setup-go@v6')
+  if ($mutatedGo -ceq $goText) { throw 'setup-go pin regression fixture was not changed.' }
+  [System.IO.File]::WriteAllText($goWorkflow, $mutatedGo)
+  Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'old setup-go action rejected'
+} finally {
+  if (Test-Path -LiteralPath $fixtureRoot) { Remove-Item -LiteralPath $fixtureRoot -Recurse -Force }
+}
+
 $suffix = '0123456789abcdef0123456789abcdef'
 $password = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 $db = "postgresql://ci_runner:$password@127.0.0.1:54327/demanage_ci_$($suffix)?schema=public"

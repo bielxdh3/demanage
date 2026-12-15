@@ -57,6 +57,41 @@ function Assert-MigrationTimestamps([string]$MigrationsDirectory) {
   }
 }
 
+function Assert-CiPinnedDependencyReferences([string]$RepositoryRoot) {
+  $expectedNodeImage = 'node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818'
+  foreach ($relativePath in @('backend/Dockerfile', 'frontend/Dockerfile')) {
+    $dockerfile = Get-Content -LiteralPath (Join-Path $RepositoryRoot $relativePath) -Raw
+    $nodeMatches = [regex]::Matches($dockerfile, '(?m)^FROM\s+(?<reference>node:\S+)')
+    if ($nodeMatches.Count -ne 1 -or $nodeMatches[0].Groups['reference'].Value -cne $expectedNodeImage) {
+      throw "Unexpected pinned Node image in $relativePath."
+    }
+  }
+
+  $expectedPgAdminImage = 'dpage/pgadmin4:9.20.0@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077'
+  $service = ''
+  $pgAdminImages = @()
+  foreach ($line in Get-Content -LiteralPath (Join-Path $RepositoryRoot 'docker-compose.yml')) {
+    if ($line -match '^  (?<name>[A-Za-z0-9_-]+):\s*$') {
+      $service = $Matches.name
+      continue
+    }
+    if ($service -ceq 'pgadmin' -and $line -match '^\s+image:\s*(?<reference>\S+)\s*$') {
+      $pgAdminImages += $Matches.reference
+    }
+  }
+  if ($pgAdminImages.Count -ne 1 -or $pgAdminImages[0] -cne $expectedPgAdminImage) {
+    throw 'Unexpected pinned pgAdmin image in docker-compose.yml.'
+  }
+
+  $goWorkflow = Get-Content -LiteralPath (Join-Path $RepositoryRoot '.github/workflows/go.yml') -Raw
+  $setupGoMatches = [regex]::Matches($goWorkflow, '(?m)^\s*-\s*uses:\s*(?<reference>actions/setup-go@\S+)')
+  $setupGoReferences = @($setupGoMatches | ForEach-Object { $_.Groups['reference'].Value })
+  $unexpectedSetupGoReferences = @($setupGoReferences | Where-Object { $_ -cne 'actions/setup-go@v7' })
+  if ($setupGoReferences.Count -ne 2 -or $unexpectedSetupGoReferences.Count -gt 0) {
+    throw 'The Go workflow must keep both setup-go jobs pinned to actions/setup-go@v7.'
+  }
+}
+
 function Invoke-CiStep(
   [string]$Name,
   [string]$Executable,
@@ -167,8 +202,9 @@ $ciCommit = $null
 
 try {
   Assert-NoInheritedDatabaseUrls
+  Assert-CiPinnedDependencyReferences $repoRoot
   if ($GuardOnly) {
-    Write-Host 'CI guard OK: no inherited database URLs. Full runs provision both disposable databases.'
+    Write-Host 'CI guards OK: grouped Docker and Go pins valid; no inherited database URLs.'
     exit 0
   }
 
