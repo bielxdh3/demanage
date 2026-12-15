@@ -62,6 +62,23 @@ func TestProfileReadReturnsPublicContractWithDefaultSalaryAndNoPrivateData(t *te
 	assertExpressJSONHeaders(t, response)
 }
 
+func TestProfileReadSupportsTrailingSlashBoundary(t *testing.T) {
+	repository := &fakeProfileReadRepository{profile: &profileRead{ID: "owner-a", Name: "Ana"}}
+	sessions := &fakeCustomTagRepository{userExists: true, sessionVersion: 7}
+	mux := http.NewServeMux()
+	registerProfileRead(mux, testJWTKey, sessions, repository)
+	response := serveProfileReadPath(t, mux, "/auth/me/", map[string]any{
+		"userId": "owner-a", "sessionVersion": 7, "exp": 4102444800,
+	})
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"id":"owner-a"`) {
+		t.Fatalf("trailing-slash response = %d %s, want authenticated owner profile", response.Code, response.Body.String())
+	}
+	if repository.calls != 1 || repository.userID != "owner-a" || sessions.userID != "owner-a" {
+		t.Fatalf("trailing-slash reads=%d profile owner=%q session owner=%q, want one read for owner-a", repository.calls, repository.userID, sessions.userID)
+	}
+	assertExpressJSONHeaders(t, response)
+}
+
 func TestProfileReadSerializesSyntheticSalaryAndNullableFields(t *testing.T) {
 	receiveDay := int32(5)
 	notes := "meta privada do perfil"
@@ -134,8 +151,12 @@ func TestProfileReadRouteRemainsIsolatedFromSharedServer(t *testing.T) {
 }
 
 func serveProfileRead(t testing.TB, mux *http.ServeMux, claims map[string]any) *httptest.ResponseRecorder {
+	return serveProfileReadPath(t, mux, "/auth/me", claims)
+}
+
+func serveProfileReadPath(t testing.TB, mux *http.ServeMux, path string, claims map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
-	request := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+	request := httptest.NewRequest(http.MethodGet, path, nil)
 	request.AddCookie(&http.Cookie{Name: authCookieName, Value: signTestToken(t, jwt.SigningMethodHS256, claims)})
 	response := httptest.NewRecorder()
 	mux.ServeHTTP(response, request)
