@@ -28,13 +28,17 @@ const syntheticProviderPages = [
       transactionId: 'synthetic-transaction-001',
       direction: 'debit',
       amountMagnitude: '25.40',
-      billId: 'synthetic-bill-001',
     },
   ],
 ] as const;
 
 const normalizedDeliveries = syntheticProviderPages
   .flatMap((page) => page)
+  .map(normalizeProviderTransaction);
+
+const reorderedNormalizedDeliveries = [...syntheticProviderPages]
+  .reverse()
+  .flatMap((page) => [...page])
   .map(normalizeProviderTransaction);
 
 test('provider record identity is stable across pages and duplicate delivery', () => {
@@ -56,6 +60,23 @@ test('provider record identity is stable across pages and duplicate delivery', (
     }).recordIdentity,
     normalizedDeliveries[0].recordIdentity,
   );
+});
+
+test('overlapping pages retain identity when optional bill data differs and order changes', () => {
+  const normalizedRecordMultiset = (records: typeof normalizedDeliveries) =>
+    records
+      .map(({ recordIdentity, signedAmount, billId }) => [recordIdentity, signedAmount, billId])
+      .map((record) => JSON.stringify(record))
+      .sort();
+
+  assert.deepEqual(
+    normalizedRecordMultiset(reorderedNormalizedDeliveries),
+    normalizedRecordMultiset(normalizedDeliveries),
+  );
+  assert.equal(normalizedDeliveries[0].recordIdentity, normalizedDeliveries[2].recordIdentity);
+  assert.equal(normalizedDeliveries[0].billId, 'synthetic-bill-001');
+  assert.equal(normalizedDeliveries[2].billId, null);
+  assert.equal(new Set(normalizedDeliveries.map((record) => record.recordIdentity)).size, 2);
 });
 
 test('provider direction determines the signed amount exactly', () => {
