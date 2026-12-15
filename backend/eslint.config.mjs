@@ -40,7 +40,7 @@ export default [
           'error',
           {
             groups: [
-              ['^\\u0000'],
+              ['^\\u0000@/test-support/require-disposable-database$'],
               ['^node:', '^@?\\w'],
               ['^@/'],
               ['^\\.'],
