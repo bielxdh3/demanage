@@ -15,8 +15,8 @@ import { prisma } from '@/lib/prisma';
 
 import assetsRoutes from './assets';
 
-const AS_OF = new Date('2026-01-10T12:00:00.000Z');
-const CACHE_TO = new Date('2026-01-10T12:01:00.000Z');
+const AS_OF = new Date('2095-10-10T12:00:00.000Z');
+const CACHE_TO = new Date('2095-10-10T12:01:00.000Z');
 const CACHE_PROVIDERS = ['awesomeapi', 'coinbase'];
 const CACHE_KEYS = ['BTC_BRL_QUOTE', 'USD_BRL_QUOTE'];
 

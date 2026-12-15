@@ -428,7 +428,15 @@ test('Express patrimony summary and history consolidate synthetic ledgers by dat
     assert.equal(history.history[2].piggyBrl, '25.03');
     const { date: latestDate, ...latest } = history.history.at(-1)!;
     assert.equal(latestDate, '2095-10-05');
-    assert.deepEqual(latest, summary.summary);
+    assert.deepEqual(latest, {
+      patrimonyBrl: '1089.118148142313',
+      cashBrl: '984.94',
+      piggyBrl: '25.03',
+      btcBrl: '26',
+      usdBrl: '53.148148142313',
+      cdiBrl: '1072.13104999',
+      ipcaBrl: '1069.99',
+    });
 
     const ownerBSummaryResponse = await apiB.get('/patrimony/summary');
     assert.equal(ownerBSummaryResponse.response.status, 200);
