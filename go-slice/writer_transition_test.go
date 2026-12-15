@@ -101,6 +101,70 @@ func TestCustomTagWriterGateRejectsInvalidAndOverlappingTransitions(t *testing.T
 	}
 }
 
+func TestCustomTagWriterGateRecoversAfterRejectedReverseTransition(t *testing.T) {
+	store := newSyntheticTagStore()
+	gate := newSyntheticWriterGate(customTagsDomain, expressWriter)
+	gate.persistentStore = store
+
+	releaseExpress, err := gate.acquire(customTagsDomain, expressWriter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transitionDone := make(chan error, 1)
+	go func() {
+		transitionDone <- gate.transitionTo(customTagsDomain, goWriter)
+	}()
+	if !gate.waitUntilDraining(time.Second) {
+		releaseExpress()
+		t.Fatal("cutover did not enter drain")
+	}
+	if err := gate.transitionTo(customTagsDomain, expressWriter); !errors.Is(err, errTransitionInProgress) {
+		releaseExpress()
+		t.Fatalf("reverse transition during cutover error = %v", err)
+	}
+	if got := store.currentWriter(); got != expressWriter {
+		releaseExpress()
+		t.Fatalf("persisted writer during cutover drain = %q, want %q", got, expressWriter)
+	}
+
+	releaseExpress()
+	select {
+	case err := <-transitionDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cutover did not finish after Express drained")
+	}
+	if got := store.currentWriter(); got != goWriter {
+		t.Fatalf("persisted writer after cutover = %q, want %q", got, goWriter)
+	}
+
+	if err := gate.transitionTo(customTagsDomain, expressWriter); err != nil {
+		t.Fatalf("retry rejected reverse transition after cutover = %v", err)
+	}
+	if got := store.currentWriter(); got != expressWriter {
+		t.Fatalf("persisted writer after rollback = %q, want %q", got, expressWriter)
+	}
+	if err := gate.transitionTo(customTagsDomain, goWriter); err != nil {
+		t.Fatalf("repeated cutover after rollback = %v", err)
+	}
+	if got := gate.activeWriter(customTagsDomain); got != goWriter {
+		t.Fatalf("active writer after repeated cutover = %q, want %q", got, goWriter)
+	}
+	if got := store.currentWriter(); got != goWriter {
+		t.Fatalf("persisted writer after repeated cutover = %q, want %q", got, goWriter)
+	}
+	if _, err := gate.acquire(customTagsDomain, expressWriter); !errors.Is(err, errWriterUnavailable) {
+		t.Fatalf("retired Express writer acquired after repeated cutover: %v", err)
+	}
+	releaseGo, err := gate.acquire(customTagsDomain, goWriter)
+	if err != nil {
+		t.Fatalf("Go writer was not restored after repeated cutover: %v", err)
+	}
+	releaseGo()
+}
+
 func TestCustomTagRollbackRestartPreservesWriterAndDoesNotReplayMutations(t *testing.T) {
 	gate := newSyntheticWriterGate(customTagsDomain, expressWriter)
 	store := newSyntheticTagStore()
