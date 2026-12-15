@@ -58,16 +58,23 @@ function Assert-MigrationTimestamps([string]$MigrationsDirectory) {
 }
 
 function Assert-CiPinnedDependencyReferences([string]$RepositoryRoot) {
-  $expectedNodeImage = 'node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818'
+  $nodeImages = @()
   foreach ($relativePath in @('backend/Dockerfile', 'frontend/Dockerfile')) {
     $dockerfile = Get-Content -LiteralPath (Join-Path $RepositoryRoot $relativePath) -Raw
     $nodeMatches = [regex]::Matches($dockerfile, '(?m)^FROM\s+(?<reference>node:\S+)')
-    if ($nodeMatches.Count -ne 1 -or $nodeMatches[0].Groups['reference'].Value -cne $expectedNodeImage) {
-      throw "Unexpected pinned Node image in $relativePath."
+    if ($nodeMatches.Count -ne 1) {
+      throw "Expected one Node image in $relativePath."
     }
+    $nodeImage = $nodeMatches[0].Groups['reference'].Value
+    if ($nodeImage -cnotmatch '^node:[^@\s]+@sha256:[0-9a-f]{64}$') {
+      throw "Node image in $relativePath must include a SHA-256 digest."
+    }
+    $nodeImages += $nodeImage
+  }
+  if ($nodeImages[0] -cne $nodeImages[1]) {
+    throw 'Backend and frontend Node images must use the same tag and digest.'
   }
 
-  $expectedPgAdminImage = 'dpage/pgadmin4:9.20.0@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077'
   $service = ''
   $pgAdminImages = @()
   foreach ($line in Get-Content -LiteralPath (Join-Path $RepositoryRoot 'docker-compose.yml')) {
@@ -79,16 +86,16 @@ function Assert-CiPinnedDependencyReferences([string]$RepositoryRoot) {
       $pgAdminImages += $Matches.reference
     }
   }
-  if ($pgAdminImages.Count -ne 1 -or $pgAdminImages[0] -cne $expectedPgAdminImage) {
-    throw 'Unexpected pinned pgAdmin image in docker-compose.yml.'
+  if ($pgAdminImages.Count -ne 1 -or $pgAdminImages[0] -cnotmatch '^dpage/pgadmin4:[^@\s]+@sha256:[0-9a-f]{64}$') {
+    throw 'The pgAdmin image in docker-compose.yml must include a SHA-256 digest.'
   }
 
   $goWorkflow = Get-Content -LiteralPath (Join-Path $RepositoryRoot '.github/workflows/go.yml') -Raw
   $setupGoMatches = [regex]::Matches($goWorkflow, '(?m)^\s*-\s*uses:\s*(?<reference>actions/setup-go@\S+)')
   $setupGoReferences = @($setupGoMatches | ForEach-Object { $_.Groups['reference'].Value })
-  $unexpectedSetupGoReferences = @($setupGoReferences | Where-Object { $_ -cne 'actions/setup-go@v7' })
-  if ($setupGoReferences.Count -ne 2 -or $unexpectedSetupGoReferences.Count -gt 0) {
-    throw 'The Go workflow must keep both setup-go jobs pinned to actions/setup-go@v7.'
+  $unpinnedSetupGoReferences = @($setupGoReferences | Where-Object { $_ -cnotmatch '^actions/setup-go@v[1-9][0-9]*$' })
+  if ($setupGoReferences.Count -lt 1 -or $unpinnedSetupGoReferences.Count -gt 0) {
+    throw 'The Go workflow must use a major-version pin for actions/setup-go.'
   }
 }
 

@@ -43,38 +43,57 @@ try {
     Copy-Item -LiteralPath $source -Destination $destination
   }
 
+  $futureNodeImage = 'node:26.16.0-trixie-slim@sha256:' + ('a' * 64)
   $backendDockerfile = Join-Path $fixtureRoot 'backend/Dockerfile'
   $backendText = Get-Content -LiteralPath $backendDockerfile -Raw
-  $olderNodeImage = 'node:26.13.1-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc'
-  $mutatedBackend = $backendText.Replace($nodeImage, $olderNodeImage)
-  if ($mutatedBackend -ceq $backendText) { throw 'Node pin regression fixture was not changed.' }
-  [System.IO.File]::WriteAllText($backendDockerfile, $mutatedBackend)
-  Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'older backend Node image rejected'
-  [System.IO.File]::WriteAllText($backendDockerfile, $backendText)
-
   $frontendDockerfile = Join-Path $fixtureRoot 'frontend/Dockerfile'
   $frontendText = Get-Content -LiteralPath $frontendDockerfile -Raw
-  $mutatedFrontend = $frontendText.Replace($nodeImage, $olderNodeImage)
-  if ($mutatedFrontend -ceq $frontendText) { throw 'Frontend Node pin regression fixture was not changed.' }
-  [System.IO.File]::WriteAllText($frontendDockerfile, $mutatedFrontend)
-  Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'older frontend Node image rejected'
-  [System.IO.File]::WriteAllText($frontendDockerfile, $frontendText)
+  $futureBackend = $backendText.Replace($nodeImage, $futureNodeImage)
+  $futureFrontend = $frontendText.Replace($nodeImage, $futureNodeImage)
+  if ($futureBackend -ceq $backendText -or $futureFrontend -ceq $frontendText) { throw 'Node upgrade fixture was not changed.' }
+  [System.IO.File]::WriteAllText($backendDockerfile, $futureBackend)
+  [System.IO.File]::WriteAllText($frontendDockerfile, $futureFrontend)
 
   $composeFile = Join-Path $fixtureRoot 'docker-compose.yml'
   $composeText = Get-Content -LiteralPath $composeFile -Raw
-  $olderPgAdminImage = 'dpage/pgadmin4:9.19.0@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83'
-  $mutatedCompose = $composeText.Replace($pgAdminImage, $olderPgAdminImage)
-  if ($mutatedCompose -ceq $composeText) { throw 'pgAdmin pin regression fixture was not changed.' }
-  [System.IO.File]::WriteAllText($composeFile, $mutatedCompose)
-  Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'older pgAdmin image rejected'
-  [System.IO.File]::WriteAllText($composeFile, $composeText)
+  $futurePgAdminImage = 'dpage/pgadmin4:9.21.0@sha256:' + ('b' * 64)
+  $futureCompose = $composeText.Replace($pgAdminImage, $futurePgAdminImage)
+  if ($futureCompose -ceq $composeText) { throw 'pgAdmin upgrade fixture was not changed.' }
+  [System.IO.File]::WriteAllText($composeFile, $futureCompose)
 
   $goWorkflow = Join-Path $fixtureRoot '.github/workflows/go.yml'
   $goText = Get-Content -LiteralPath $goWorkflow -Raw
-  $mutatedGo = $goText.Replace('actions/setup-go@v7', 'actions/setup-go@v6')
-  if ($mutatedGo -ceq $goText) { throw 'setup-go pin regression fixture was not changed.' }
-  [System.IO.File]::WriteAllText($goWorkflow, $mutatedGo)
-  Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'old setup-go action rejected'
+  $futureGo = $goText.Replace('actions/setup-go@v7', 'actions/setup-go@v8')
+  if ($futureGo -ceq $goText) { throw 'setup-go upgrade fixture was not changed.' }
+  [System.IO.File]::WriteAllText($goWorkflow, $futureGo)
+  Assert-Succeeds { Assert-CiPinnedDependencyReferences $fixtureRoot } 'valid future Docker and Go pins accepted'
+
+  $mismatchedFrontend = $futureFrontend.Replace($futureNodeImage, $nodeImage)
+  if ($mismatchedFrontend -ceq $futureFrontend) { throw 'Node parity fixture was not changed.' }
+  [System.IO.File]::WriteAllText($frontendDockerfile, $mismatchedFrontend)
+  Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'different Node image pins rejected'
+  [System.IO.File]::WriteAllText($frontendDockerfile, $futureFrontend)
+
+  $unpinnedNodeImage = 'node:26.16.0-trixie-slim'
+  $unpinnedBackend = $futureBackend.Replace($futureNodeImage, $unpinnedNodeImage)
+  $unpinnedFrontend = $futureFrontend.Replace($futureNodeImage, $unpinnedNodeImage)
+  if ($unpinnedBackend -ceq $futureBackend -or $unpinnedFrontend -ceq $futureFrontend) { throw 'Node digest fixture was not changed.' }
+  [System.IO.File]::WriteAllText($backendDockerfile, $unpinnedBackend)
+  [System.IO.File]::WriteAllText($frontendDockerfile, $unpinnedFrontend)
+  Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'Node images without digests rejected'
+  [System.IO.File]::WriteAllText($backendDockerfile, $futureBackend)
+  [System.IO.File]::WriteAllText($frontendDockerfile, $futureFrontend)
+
+  $unpinnedCompose = $futureCompose.Replace($futurePgAdminImage, 'dpage/pgadmin4:9.21.0')
+  if ($unpinnedCompose -ceq $futureCompose) { throw 'pgAdmin digest fixture was not changed.' }
+  [System.IO.File]::WriteAllText($composeFile, $unpinnedCompose)
+  Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'pgAdmin image without digest rejected'
+  [System.IO.File]::WriteAllText($composeFile, $futureCompose)
+
+  $unpinnedGo = $futureGo.Replace('actions/setup-go@v8', 'actions/setup-go@main')
+  if ($unpinnedGo -ceq $futureGo) { throw 'setup-go pin fixture was not changed.' }
+  [System.IO.File]::WriteAllText($goWorkflow, $unpinnedGo)
+  Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'unpinned setup-go action rejected'
 } finally {
   if (Test-Path -LiteralPath $fixtureRoot) { Remove-Item -LiteralPath $fixtureRoot -Recurse -Force }
 }
