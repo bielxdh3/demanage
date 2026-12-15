@@ -111,3 +111,28 @@ test('financial history qualification follows stable tied rows across both ledge
     nextIncomeCursor: null,
   }));
 });
+
+test('financial history qualification continues after expenses are exhausted', () => {
+  const history = createReadQualificationRoutes('parity-read-qualification-bank').find(
+    ({ path }) => path.startsWith('/financial-history?'),
+  );
+  assert.ok(history);
+
+  const nextPage = history.nextPage({
+    snapshot: '2026-10-25T12:00:00.000Z',
+    nextExpenseCursor: null,
+    nextIncomeCursor: 'income-cursor',
+  });
+  const nextURL = new URL(nextPage.path, 'http://localhost');
+  assert.equal(nextURL.searchParams.get('snapshot'), '2026-10-25T12:00:00.000Z');
+  assert.equal(nextURL.searchParams.get('limit'), '2');
+  assert.equal(nextURL.searchParams.get('expenseCursor'), 'end');
+  assert.equal(nextURL.searchParams.get('incomeCursor'), 'income-cursor');
+  assert.doesNotThrow(() => nextPage.assertBody({
+    snapshot: '2026-10-25T12:00:00.000Z',
+    expenses: [],
+    incomes: [{ id: 'parity-read-qualification-entry-a' }],
+    nextExpenseCursor: null,
+    nextIncomeCursor: null,
+  }));
+});
