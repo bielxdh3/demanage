@@ -24,7 +24,7 @@ $env:GOPROXY = 'off'
 go test -count=1 -run '^TestCustomTag(Transition|WriterGate|Rollback)' .
 ```
 
-The test-only gate starts with Express as the `custom-tags` writer. It rejects new acquisitions while draining, waits for the in-flight Express lease, then admits only Go. Rollback repeats the drain in the other direction. The in-memory store uses literal synthetic owners, scopes, names, colors, and operation IDs; reconciliation compares the complete expected tag set. An unknown response is modeled after the synthetic write has reached the store, so the rollback assertions catch automatic replay of both committed and uncertain operations.
+The test-only gate starts with Express as the `custom-tags` writer. It rejects new acquisitions while draining, waits for the in-flight Express lease, then admits only Go. Rollback repeats the drain in the other direction. The in-memory store keeps the synthetic writer identity with literal owners, scopes, names, colors, and operation IDs. The rollback test creates a fresh gate from that stored owner and verifies that the sole writer and exact tag set survive the simulated restart. An unknown response is modeled after the synthetic write has reached the store, so the rollback assertions catch automatic replay of both committed and uncertain operations.
 
 ## Required gates before any real cutover
 
@@ -39,4 +39,4 @@ Any missing writer, stale writer, failed drain, or unreconciled outcome blocks c
 
 ## Validation boundary
 
-The Go rehearsal is test-only and in-memory. It does not exercise HTTP routing, PostgreSQL, a proxy or load balancer, multiple processes, workers, retries from clients, real idempotency, process crashes, production data, or a deployed fence. Passing it does not satisfy the route-parity or performance gates above.
+The Go rehearsal is test-only and in-memory. Its restart case reconstructs a fresh gate over the same `syntheticTagStore`; it does not stop or relaunch a process or persist through PostgreSQL. It also does not exercise HTTP routing, a proxy or load balancer, multiple processes, workers, retries from clients, real idempotency, production data, or a deployed fence. Passing it does not satisfy the route-parity or performance gates above.

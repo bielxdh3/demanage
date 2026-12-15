@@ -101,9 +101,10 @@ func TestCustomTagWriterGateRejectsInvalidAndOverlappingTransitions(t *testing.T
 	}
 }
 
-func TestCustomTagRollbackDoesNotReplayUnknownOrCommittedMutations(t *testing.T) {
+func TestCustomTagRollbackRestartPreservesWriterAndDoesNotReplayMutations(t *testing.T) {
 	gate := newSyntheticWriterGate(customTagsDomain, expressWriter)
 	store := newSyntheticTagStore()
+	gate.persistentStore = store
 	seed := syntheticTagWrite{
 		operationID: "express-seed-1",
 		tag: syntheticCustomTag{
@@ -116,6 +117,9 @@ func TestCustomTagRollbackDoesNotReplayUnknownOrCommittedMutations(t *testing.T)
 	}
 	if err := gate.transitionTo(customTagsDomain, goWriter); err != nil {
 		t.Fatal(err)
+	}
+	if got := store.currentWriter(); got != goWriter {
+		t.Fatalf("persisted writer after cutover = %q, want %q", got, goWriter)
 	}
 
 	committed := syntheticTagWrite{
@@ -159,6 +163,9 @@ func TestCustomTagRollbackDoesNotReplayUnknownOrCommittedMutations(t *testing.T)
 	if !gate.waitUntilDraining(time.Second) {
 		t.Fatal("rollback did not close admission")
 	}
+	if got := store.currentWriter(); got != goWriter {
+		t.Fatalf("persisted writer during rollback drain = %q, want %q", got, goWriter)
+	}
 	for _, writer := range []writerIdentity{expressWriter, goWriter} {
 		if _, err := gate.acquire(customTagsDomain, writer); !errors.Is(err, errWriterUnavailable) {
 			t.Fatalf("writer %q acquired during rollback drain: %v", writer, err)
@@ -178,8 +185,24 @@ func TestCustomTagRollbackDoesNotReplayUnknownOrCommittedMutations(t *testing.T)
 	case <-time.After(time.Second):
 		t.Fatal("rollback did not finish after Go drained")
 	}
+	if got := store.currentWriter(); got != expressWriter {
+		t.Fatalf("persisted writer after rollback = %q, want %q", got, expressWriter)
+	}
+	restartedGate := newSyntheticWriterGate(customTagsDomain, store.currentWriter())
+	restartedGate.persistentStore = store
+	if got := restartedGate.activeWriter(customTagsDomain); got != expressWriter {
+		t.Fatalf("active writer after restart = %q, want %q", got, expressWriter)
+	}
+	if _, err := restartedGate.acquire(customTagsDomain, goWriter); !errors.Is(err, errWriterUnavailable) {
+		t.Fatalf("retired Go writer acquired after restart: %v", err)
+	}
+	releaseRestartedExpress, err := restartedGate.acquire(customTagsDomain, expressWriter)
+	if err != nil {
+		t.Fatalf("Express was not restored as sole writer after restart: %v", err)
+	}
+	releaseRestartedExpress()
 	if err := store.reconcile(want); err != nil {
-		t.Fatalf("post-rollback reconciliation: %v", err)
+		t.Fatalf("post-restart reconciliation: %v", err)
 	}
 	for _, operationID := range []string{seed.operationID, committed.operationID, unknown.operationID} {
 		if got := store.attemptCount(operationID); got != 1 {
@@ -218,12 +241,13 @@ var (
 
 // One gate instance models the sole active writer identity for one domain.
 type syntheticWriterGate struct {
-	mu       sync.Mutex
-	changed  *sync.Cond
-	domain   syntheticDomain
-	active   writerIdentity
-	draining bool
-	inFlight int
+	mu              sync.Mutex
+	changed         *sync.Cond
+	domain          syntheticDomain
+	active          writerIdentity
+	draining        bool
+	inFlight        int
+	persistentStore *syntheticTagStore
 }
 
 func newSyntheticWriterGate(domain syntheticDomain, active writerIdentity) *syntheticWriterGate {
@@ -271,6 +295,9 @@ func (gate *syntheticWriterGate) transitionTo(domain syntheticDomain, target wri
 		gate.changed.Wait()
 	}
 	gate.active = target
+	if gate.persistentStore != nil {
+		gate.persistentStore.setWriter(target)
+	}
 	gate.draining = false
 	gate.changed.Broadcast()
 	return nil
@@ -326,12 +353,14 @@ type syntheticTagWrite struct {
 
 type syntheticTagStore struct {
 	mu       sync.Mutex
+	owner    writerIdentity
 	tags     map[string]syntheticCustomTag
 	attempts map[string]int
 }
 
 func newSyntheticTagStore() *syntheticTagStore {
 	return &syntheticTagStore{
+		owner:    expressWriter,
 		tags:     make(map[string]syntheticCustomTag),
 		attempts: make(map[string]int),
 	}
@@ -368,6 +397,18 @@ func (store *syntheticTagStore) attemptCount(operationID string) int {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	return store.attempts[operationID]
+}
+
+func (store *syntheticTagStore) currentWriter() writerIdentity {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	return store.owner
+}
+
+func (store *syntheticTagStore) setWriter(writer writerIdentity) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	store.owner = writer
 }
 
 func (store *syntheticTagStore) reconcile(want []syntheticCustomTag) error {
