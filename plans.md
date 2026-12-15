@@ -84,6 +84,9 @@ Checklist vivo das features. Agents devem **sempre** ler este arquivo e seguir a
 
 ## P2+ — Backlog (não fazer sem pedido explícito)
 
+- [x] **Issue #126 — contrato sintético offline de importação** — Fixture e testes cobrem identidade estável entre páginas/reentregas, sinal do valor pela direção e `billId` nulo quando ausente; sem integração real.
+- [ ] [HUMAN] **Issue #126 — aceitação real do provedor** — **PRECISA DO DONO** confirmar elegibilidade, custo e cobertura antes de qualquer conta, credencial ou conexão real.
+
 - [x] ~~Auth / login real~~ — JWT em cookie httpOnly; `POST /auth/register|login|logout`, `GET /auth/me`; telas `/login` e `/register` (shadcn Field/Card); rotas do app protegidas.
 - [x] ~~Recuperação de senha por código offline~~ — Código local de alta entropia exibido uma única vez, hash no banco, geração/rotação pelo Perfil, fluxo `Esqueci minha senha`, rotação após uso e invalidação de sessões antigas.
 - [x] ~~Compatibilidade do código offline em navegador mobile~~ — Corrige resolução de API `localhost` para o host da LAN em development, CORS LAN somente em development, envio explícito do POST e fallback de clipboard fora de secure context.
