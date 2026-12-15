@@ -1,3 +1,4 @@
+/* eslint-disable simple-import-sort/imports -- Validate the disposable database before importing Prisma. */
 import '@/test-support/require-disposable-database';
 
 import cookieParser from 'cookie-parser';
