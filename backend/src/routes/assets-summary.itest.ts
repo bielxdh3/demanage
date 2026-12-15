@@ -31,11 +31,11 @@ async function createSyntheticUser(name: string) {
 }
 
 async function clearSyntheticQuoteCache() {
+  // Quote lookups can fall back to any cached timestamp during a provider outage.
   await prisma.marketDataCache.deleteMany({
     where: {
       provider: { in: CACHE_PROVIDERS },
       key: { in: CACHE_KEYS },
-      at: { gte: AS_OF, lt: CACHE_TO },
     },
   });
 }
