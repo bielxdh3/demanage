@@ -790,32 +790,34 @@ async function seedReadQualificationFixtures() {
       updatedAt: createdAt,
     },
   });
-  await client.expense.create({
-    data: {
-      id: 'parity-read-qualification-expense',
-      userId: readQualificationOwner,
-      name: 'Read qualification expense',
-      amount: 1.23,
-      category: 'outro',
-      frequency: 'unica',
-      occurredAt: snapshot,
-      createdAt: snapshot,
-      updatedAt: snapshot,
-    },
-  });
-  await client.entry.create({
-    data: {
-      id: 'parity-read-qualification-entry',
-      userId: readQualificationOwner,
-      name: 'Read qualification entry',
-      amount: 4.56,
-      type: 'outro',
-      frequency: 'unica',
-      date: snapshot,
-      createdAt: snapshot,
-      updatedAt: snapshot,
-    },
-  });
+  for (const suffix of ['z', 'm', 'a']) {
+    await client.expense.create({
+      data: {
+        id: `parity-read-qualification-expense-${suffix}`,
+        userId: readQualificationOwner,
+        name: `Read qualification expense ${suffix}`,
+        amount: 1.23,
+        category: 'outro',
+        frequency: 'unica',
+        occurredAt: snapshot,
+        createdAt: snapshot,
+        updatedAt: snapshot,
+      },
+    });
+    await client.entry.create({
+      data: {
+        id: `parity-read-qualification-entry-${suffix}`,
+        userId: readQualificationOwner,
+        name: `Read qualification entry ${suffix}`,
+        amount: 4.56,
+        type: 'outro',
+        frequency: 'unica',
+        date: snapshot,
+        createdAt: snapshot,
+        updatedAt: snapshot,
+      },
+    });
+  }
   await client.patrimonySettings.create({
     data: {
       id: 'parity-read-qualification-patrimony-settings',
@@ -861,7 +863,7 @@ async function seedReadQualificationFixtures() {
       source: 'manual',
       amount: 3.21,
       date: createdAt,
-      expenseId: 'parity-read-qualification-expense',
+      expenseId: 'parity-read-qualification-expense-z',
       createdAt,
     },
   });
@@ -1623,6 +1625,12 @@ async function compareQualification(
         route.expectedIDs,
         `${path} contract IDs`,
       );
+    }
+    if ('nextPage' in route && route.nextPage) {
+      const nextPage = route.nextPage(contract.body);
+      const nextContract = await compare(nextPage.path, token);
+      assert.equal(nextContract.status, 200, `${nextPage.path} contract status`);
+      nextPage.assertBody(nextContract.body);
     }
 
     const expressWarmup = await measure(

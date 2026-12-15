@@ -2,10 +2,14 @@ import assert from 'node:assert/strict';
 
 export const readQualificationSnapshot = '2026-10-25T12:00:00.000Z';
 
-export type ReadQualificationRoute = {
+export type ReadQualificationPage = {
   path: string;
   assertBody: (body: unknown) => void;
+};
+
+export type ReadQualificationRoute = ReadQualificationPage & {
   contractTime?: boolean;
+  nextPage?: (body: unknown) => ReadQualificationPage;
 };
 
 function assertIDs(body: unknown, expectedIDs: string[]) {
@@ -43,10 +47,42 @@ export function createReadQualificationRoutes(bankID: string): ReadQualification
           snapshot: string;
           expenses: Array<{ id: string }>;
           incomes: Array<{ id: string }>;
+          nextExpenseCursor: string | null;
+          nextIncomeCursor: string | null;
         };
         assert.equal(page.snapshot, readQualificationSnapshot);
-        assertIDs(page.expenses, [expenseID]);
-        assertIDs(page.incomes, [entryID]);
+        assertIDs(page.expenses, [`${expenseID}-z`, `${expenseID}-m`]);
+        assertIDs(page.incomes, [`${entryID}-z`, `${entryID}-m`]);
+        assert.ok(page.nextExpenseCursor);
+        assert.ok(page.nextIncomeCursor);
+      },
+      nextPage: (body) => {
+        assert.ok(body && typeof body === 'object');
+        const page = body as {
+          snapshot: string;
+          nextExpenseCursor: string | null;
+          nextIncomeCursor: string | null;
+        };
+        assert.ok(page.nextExpenseCursor);
+        assert.ok(page.nextIncomeCursor);
+        return {
+          path: `/financial-history?snapshot=${encodeURIComponent(page.snapshot)}&limit=2&expenseCursor=${encodeURIComponent(page.nextExpenseCursor)}&incomeCursor=${encodeURIComponent(page.nextIncomeCursor)}`,
+          assertBody: (body) => {
+            assert.ok(body && typeof body === 'object');
+            const nextPage = body as {
+              snapshot: string;
+              expenses: Array<{ id: string }>;
+              incomes: Array<{ id: string }>;
+              nextExpenseCursor: string | null;
+              nextIncomeCursor: string | null;
+            };
+            assert.equal(nextPage.snapshot, readQualificationSnapshot);
+            assertIDs(nextPage.expenses, [`${expenseID}-a`]);
+            assertIDs(nextPage.incomes, [`${entryID}-a`]);
+            assert.equal(nextPage.nextExpenseCursor, null);
+            assert.equal(nextPage.nextIncomeCursor, null);
+          },
+        };
       },
     },
     {

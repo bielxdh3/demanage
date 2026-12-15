@@ -37,8 +37,16 @@ test('read qualification is explicit and covers the seven additional #163 GET co
     [{ id: 'parity-read-qualification-bank' }],
     {
       snapshot: '2026-10-25T12:00:00.000Z',
-      expenses: [{ id: 'parity-read-qualification-expense' }],
-      incomes: [{ id: 'parity-read-qualification-entry' }],
+      expenses: [
+        { id: 'parity-read-qualification-expense-z' },
+        { id: 'parity-read-qualification-expense-m' },
+      ],
+      incomes: [
+        { id: 'parity-read-qualification-entry-z' },
+        { id: 'parity-read-qualification-entry-m' },
+      ],
+      nextExpenseCursor: 'expense-cursor',
+      nextIncomeCursor: 'income-cursor',
     },
     [{ type: 'deposit', amount: 3.21, date: '2026-10-20' }],
     [{ id: 'parity-read-qualification-transaction' }],
@@ -65,4 +73,41 @@ test('the default CI qualification keeps the additional read mode opt-in', () =>
     backendPackage.scripts['test:go-contract:qualify:reads'],
     'tsx scripts/go-contract.ts --load --qualify --qualify-reads',
   );
+});
+
+test('financial history qualification follows stable tied rows across both ledger pages', () => {
+  const history = createReadQualificationRoutes('parity-read-qualification-bank').find(
+    ({ path }) => path.startsWith('/financial-history?'),
+  );
+  assert.ok(history);
+
+  const firstPage = {
+    snapshot: '2026-10-25T12:00:00.000Z',
+    expenses: [
+      { id: 'parity-read-qualification-expense-z' },
+      { id: 'parity-read-qualification-expense-m' },
+    ],
+    incomes: [
+      { id: 'parity-read-qualification-entry-z' },
+      { id: 'parity-read-qualification-entry-m' },
+    ],
+    nextExpenseCursor: 'expense-cursor',
+    nextIncomeCursor: 'income-cursor',
+  };
+  history.assertBody(firstPage);
+
+  assert.equal(typeof history.nextPage, 'function');
+  const nextPage = history.nextPage(firstPage);
+  const nextURL = new URL(nextPage.path, 'http://localhost');
+  assert.equal(nextURL.searchParams.get('snapshot'), '2026-10-25T12:00:00.000Z');
+  assert.equal(nextURL.searchParams.get('limit'), '2');
+  assert.equal(nextURL.searchParams.get('expenseCursor'), 'expense-cursor');
+  assert.equal(nextURL.searchParams.get('incomeCursor'), 'income-cursor');
+  assert.doesNotThrow(() => nextPage.assertBody({
+    snapshot: '2026-10-25T12:00:00.000Z',
+    expenses: [{ id: 'parity-read-qualification-expense-a' }],
+    incomes: [{ id: 'parity-read-qualification-entry-a' }],
+    nextExpenseCursor: null,
+    nextIncomeCursor: null,
+  }));
 });
