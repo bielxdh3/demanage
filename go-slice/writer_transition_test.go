@@ -165,6 +165,62 @@ func TestCustomTagWriterGateRecoversAfterRejectedReverseTransition(t *testing.T)
 	releaseGo()
 }
 
+func TestCustomTagRollbackInterruptionKeepsBothWriterAdmissionsClosed(t *testing.T) {
+	gate := newSyntheticWriterGate(customTagsDomain, goWriter)
+	releaseGo, err := gate.acquire(customTagsDomain, goWriter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseGo()
+
+	rollbackDone := make(chan error, 1)
+	go func() {
+		rollbackDone <- gate.transitionTo(customTagsDomain, expressWriter)
+	}()
+	if !gate.waitUntilDraining(time.Second) {
+		t.Fatal("rollback did not close admission")
+	}
+	if err := gate.transitionTo(customTagsDomain, goWriter); !errors.Is(err, errTransitionInProgress) {
+		t.Fatalf("cutover interrupt during rollback error = %v", err)
+	}
+
+	for _, writer := range []writerIdentity{expressWriter, goWriter} {
+		release, err := gate.acquire(customTagsDomain, writer)
+		if err == nil {
+			release()
+		}
+		if !errors.Is(err, errWriterUnavailable) {
+			t.Fatalf("writer %q acquired after rollback interruption: %v", writer, err)
+		}
+	}
+	select {
+	case err := <-rollbackDone:
+		t.Fatalf("rollback completed before Go drained: %v", err)
+	default:
+	}
+
+	releaseGo()
+	select {
+	case err := <-rollbackDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("rollback did not finish after Go drained")
+	}
+	if got := gate.activeWriter(customTagsDomain); got != expressWriter {
+		t.Fatalf("active writer after interrupted rollback completed = %q, want %q", got, expressWriter)
+	}
+	if _, err := gate.acquire(customTagsDomain, goWriter); !errors.Is(err, errWriterUnavailable) {
+		t.Fatalf("retired Go writer acquired after rollback: %v", err)
+	}
+	releaseExpress, err := gate.acquire(customTagsDomain, expressWriter)
+	if err != nil {
+		t.Fatalf("Express was not restored as sole writer after rollback: %v", err)
+	}
+	releaseExpress()
+}
+
 func TestCustomTagRollbackRestartPreservesWriterAndDoesNotReplayMutations(t *testing.T) {
 	gate := newSyntheticWriterGate(customTagsDomain, expressWriter)
 	store := newSyntheticTagStore()
