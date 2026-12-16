@@ -161,7 +161,7 @@ export function createOAuthProvider(options: OAuthOptions = {}) {
       devInteractions: { enabled: false },
       clientIdMetadataDocument: {
         enabled: true,
-        ack: 'draft-02',
+        ack: 'draft-03',
         allowFetch(_ctx, id) {
           return isAllowedCimdClientId(id, clientHosts);
         },
