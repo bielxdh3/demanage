@@ -4,7 +4,9 @@ import test from 'node:test';
 import {
   createStatementImportMarker,
   defaultStatementDecision,
+  findStatementImportRecord,
   findStatementMatches,
+  getStatementRowsToApply,
   parseStatementText,
 } from '../src/lib/statement-file-import.ts';
 
@@ -439,6 +441,71 @@ test('matching an already received entry does not ask to record it twice', () =>
   );
 
   assert.equal(itemAt(matches, 0).needsReceiptConfirmation, false);
+});
+
+test('reimport only resumes the entry that holds its transaction marker', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount\n2026-12-14,Freelance exemplo,130.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+  const marker = `arquivo-import:${'a'.repeat(64)}`;
+  const records = [
+    {
+      id: 'entry-imported',
+      kind: 'entry' as const,
+      name: 'Freelance exemplo',
+      amount: 130,
+      frequency: 'unica',
+      date: '2026-12-14',
+      statementImportKey: marker,
+      receipts: [{ month: '2026-12', amount: 130, receivedAt: '2026-12-14' }],
+    },
+    {
+      id: 'entry-similar-pending',
+      kind: 'entry' as const,
+      name: 'Freelance exemplo',
+      amount: 130,
+      frequency: 'unica',
+      date: '2026-12-14',
+      receipts: [],
+    },
+  ];
+
+  const importedRecord = findStatementImportRecord(records, marker, '2026-12');
+  assert.equal(importedRecord?.id, 'entry-imported');
+  assert.equal(findStatementImportRecord([{
+    id: 'entry-legacy-import',
+    kind: 'entry',
+    name: 'Freelance exemplo',
+    amount: 130,
+    notes: `Importado por arquivo · ${marker}`,
+  }], marker, '2026-12')?.id, 'entry-legacy-import');
+
+  const matches = findStatementMatches(transaction, records, {
+    kind: 'bank',
+    importedRecordId: importedRecord?.id,
+  });
+
+  assert.deepEqual(matches.map((match) => match.id), ['entry-imported']);
+  assert.equal(defaultStatementDecision({
+    matches,
+    duplicatedInFile: false,
+    importedBefore: true,
+  }), 'ignore');
+});
+
+test('bulk apply only includes actionable rows that have been shown', () => {
+  const rows = Array.from({ length: 51 }, (_, id) => ({
+    id,
+    decision: 'import' as const,
+    importedBefore: false,
+    matches: [],
+  }));
+
+  const applyable = getStatementRowsToApply(rows, 50);
+
+  assert.equal(applyable.length, 50);
+  assert.equal(applyable.some((row) => row.id === 50), false);
 });
 
 test('matching a card charge never marks a cash payment from the bank account', () => {

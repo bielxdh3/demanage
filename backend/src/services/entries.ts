@@ -22,6 +22,7 @@ import {
   todayKeyInSaoPaulo,
 } from '@/lib/civil-date';
 import { prisma } from '@/lib/prisma';
+import { isStatementImportKey, statementImportKeyFromNotes } from '@/lib/statement-import-key';
 import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
 import { isValidEntryType, isValidFrequency } from '@/lib/validate';
 
@@ -56,6 +57,8 @@ type EntryRow = Entry & {
   }[];
 };
 
+type EntryCreateClient = Pick<Prisma.TransactionClient, 'customTag' | 'entry' | 'expense'>;
+
 /** Resposta única de entradas: valores monetários sempre como número. */
 export function serializeEntry(entry: EntryRow) {
   return {
@@ -85,6 +88,7 @@ export function serializeEntry(entry: EntryRow) {
 export type CreateEntryInput = {
   name: string;
   notes: string | null;
+  statementImportKey: string | null;
   amount: number;
   type: EntryType;
   frequency: EntryFrequency;
@@ -126,6 +130,11 @@ export function parseCreateEntry(
 ): CreateEntryInput {
   const { name, amount, type, frequency } = body;
   validateNoteLength(body.notes);
+  const notes = parseOptionalNote(body.notes);
+  const importKey = body.statementImportKey;
+  if (importKey !== undefined && importKey !== null && !isStatementImportKey(importKey)) {
+    throw badRequest('Referência de importação inválida');
+  }
 
   const trimmedName = parseRequiredText(
     name,
@@ -143,7 +152,10 @@ export function parseCreateEntry(
 
   return {
     name: trimmedName,
-    notes: parseOptionalNote(body.notes),
+    notes,
+    statementImportKey: typeof importKey === 'string'
+      ? importKey
+      : statementImportKeyFromNotes(notes),
     amount: parsedAmount,
     type: type as EntryType,
     frequency: frequency as EntryFrequency,
@@ -245,31 +257,55 @@ export async function createEntry(userId: string, input: CreateEntryInput) {
     frequency: input.frequency,
     body: input.schedule,
   });
-  const customTagId = await resolveCustomTagId(prisma, {
-    userId,
-    scope: 'income',
-    customTagId: input.customTagId,
-  });
-  if (customTagId && input.type !== 'outro') {
-    throw badRequest(CUSTOM_TAG_TYPE_MESSAGE);
-  }
+  const create = async (db: EntryCreateClient) => {
+    if (input.statementImportKey) {
+      const [existingEntry, existingExpense] = await Promise.all([
+        db.entry.findFirst({
+          where: { userId, statementImportKey: input.statementImportKey },
+          include: entryInclude,
+        }),
+        db.expense.findFirst({
+          where: { userId, statementImportKey: input.statementImportKey },
+          select: { id: true },
+        }),
+      ]);
+      if (existingEntry) return existingEntry;
+      if (existingExpense) {
+        throw conflict('A referência do arquivo já pertence a uma despesa');
+      }
+    }
 
-  return prisma.entry.create({
-    data: {
+    const customTagId = await resolveCustomTagId(db, {
       userId,
-      name: input.name,
-      notes: input.notes,
-      amount: input.amount,
-      type: input.type,
-      frequency: input.frequency,
-      date: schedule.date ?? null,
-      receiveDay: schedule.day ?? null,
-      startsAt: schedule.startsAt ?? null,
-      endsAt: schedule.endsAt ?? null,
-      customTagId,
-    },
-    include: entryInclude,
-  });
+      scope: 'income',
+      customTagId: input.customTagId,
+    });
+    if (customTagId && input.type !== 'outro') {
+      throw badRequest(CUSTOM_TAG_TYPE_MESSAGE);
+    }
+
+    return db.entry.create({
+      data: {
+        userId,
+        name: input.name,
+        notes: input.notes,
+        statementImportKey: input.statementImportKey,
+        amount: input.amount,
+        type: input.type,
+        frequency: input.frequency,
+        date: schedule.date ?? null,
+        receiveDay: schedule.day ?? null,
+        startsAt: schedule.startsAt ?? null,
+        endsAt: schedule.endsAt ?? null,
+        customTagId,
+      },
+      include: entryInclude,
+    });
+  };
+
+  return input.statementImportKey
+    ? withUserWriteLockTransaction(userId, create)
+    : create(prisma);
 }
 
 /** A recorded one-off receipt cannot be turned into a second recurring obligation. */

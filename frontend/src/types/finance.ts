@@ -109,6 +109,7 @@ export type RecurringExpense = {
   paidAt?: string;
   createdAt?: string;
   notes?: string;
+  statementImportKey?: string | null;
   isInvoice?: boolean;
   customTagId?: string;
   customTag?: Pick<CustomTag, 'id' | 'name' | 'color'>;
@@ -134,6 +135,7 @@ export type Income = {
   amount: number;
   type: IncomeType;
   frequency: IncomeFrequency;
+  statementImportKey?: string | null;
   receiveDay?: number;
   startsAt?: string;
   endsAt?: string;

@@ -128,6 +128,26 @@ test('entry notes are separate from name and custom income tag', () => {
   assert.equal(serialized.customTagId, 'income-tag');
 });
 
+test('entry creation validates and recovers statement import keys', () => {
+  const marker = `arquivo-import:${'c'.repeat(64)}`;
+  const base = {
+    name: 'Crédito do extrato',
+    amount: 10,
+    type: 'outro',
+    frequency: 'unica',
+  };
+
+  assert.equal(parseCreateEntry({ ...base, statementImportKey: marker }).statementImportKey, marker);
+  assert.equal(
+    parseCreateEntry({ ...base, notes: `Importado por arquivo · ${marker}` }).statementImportKey,
+    marker,
+  );
+  assert.equal(
+    status(() => parseCreateEntry({ ...base, statementImportKey: 'invalid' })),
+    400,
+  );
+});
+
 test('entry note updates accept null, preserve omitted notes and reject invalid or oversized text', () => {
   assert.equal(parseUpdateEntry({ notes: null }).notes, null);
   assert.equal(

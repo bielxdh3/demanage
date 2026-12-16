@@ -30,6 +30,8 @@ export type ExistingStatementRecord = {
   id: string;
   kind: 'expense' | 'entry';
   name: string;
+  notes?: string | null;
+  statementImportKey?: string | null;
   amount: number;
   frequency?: string;
   cardId?: string | null;
@@ -72,6 +74,35 @@ export function defaultStatementDecision(row: {
   return exact ? `match:${exact.id}` : 'import';
 }
 
+export function findStatementImportRecord(
+  records: ExistingStatementRecord[],
+  marker: string,
+  month: string,
+) {
+  const marked = records.filter((record) =>
+    record.statementImportKey === marker || record.notes?.includes(marker),
+  );
+  return marked.find((record) =>
+    record.kind === 'entry' && record.receipts?.some((receipt) => receipt.month === month),
+  ) ?? marked[0];
+}
+
+export function getStatementRowsToApply<T extends {
+  decision: StatementRowDecision;
+  matches: StatementMatch[];
+  importedBefore: boolean;
+  outcome?: { state: string };
+}>(rows: readonly T[], visibleRowCount: number) {
+  return rows.slice(0, Math.max(0, visibleRowCount)).filter((row) => {
+    if (row.decision === 'ignore' || row.outcome?.state === 'imported' || row.outcome?.state === 'reconciled') {
+      return false;
+    }
+    if (row.decision === 'import') return !row.importedBefore;
+    const match = row.matches.find((candidate) => `match:${candidate.id}` === row.decision);
+    return Boolean(match && (!row.importedBefore || match.needsReceiptConfirmation));
+  });
+}
+
 const MAX_FILE_CHARACTERS = 5 * 1024 * 1024;
 const MAX_TRANSACTIONS = 2_000;
 const MAX_DESCRIPTION_LENGTH = 160;
@@ -79,10 +110,13 @@ const MAX_AMOUNT_CENTS = 999_999_999_999n;
 export function findStatementMatches(
   transaction: StatementTransaction,
   records: ExistingStatementRecord[],
-  options: { kind: 'bank' | 'card'; cardId?: string },
+  options: { kind: 'bank' | 'card'; cardId?: string; importedRecordId?: string },
 ): StatementMatch[] {
   const targetKind = transaction.direction === 'debit' ? 'expense' : 'entry';
   if (options.kind === 'card' && targetKind === 'entry') return [];
+  const candidateRecords = options.importedRecordId
+    ? records.filter((record) => record.id === options.importedRecordId)
+    : records;
   const transactionCents = Math.round(Number(absoluteAmount(transaction.signedAmount)) * 100);
   const transactionDay = Date.parse(`${transaction.date}T00:00:00Z`);
   const targetName = normalizeHeader(transaction.description);
@@ -109,7 +143,7 @@ export function findStatementMatches(
     return false;
   }
 
-  return records.flatMap((record) => {
+  return candidateRecords.flatMap((record) => {
     if (record.kind !== targetKind || amountCents(record.amount) !== transactionCents) {
       return [];
     }

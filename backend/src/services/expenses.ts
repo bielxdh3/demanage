@@ -265,6 +265,23 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
   assertUniqueDateNotFuture(uniqueDate);
 
   return withUserWriteLockTransaction(userId, async (tx) => {
+    if (input.statementImportKey) {
+      const [existingExpense, existingEntry] = await Promise.all([
+        tx.expense.findFirst({
+          where: { userId, statementImportKey: input.statementImportKey },
+          include: expenseInclude,
+        }),
+        tx.entry.findFirst({
+          where: { userId, statementImportKey: input.statementImportKey },
+          select: { id: true },
+        }),
+      ]);
+      if (existingExpense) return existingExpense;
+      if (existingEntry) {
+        throw conflict('A referência do arquivo já pertence a uma entrada');
+      }
+    }
+
     const customTagId = await resolveCustomTagId(tx, {
       userId,
       scope: 'expense',
@@ -320,6 +337,7 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
         startsAt: schedule.startsAt ?? null,
         endsAt: schedule.endsAt ?? null,
         notes: input.notes,
+        statementImportKey: input.statementImportKey,
         customTagId,
       },
     });

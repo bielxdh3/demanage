@@ -137,6 +137,21 @@ test('create input enforces required fields and category rules', () => {
   );
 });
 
+test('expense creation validates and recovers statement import keys', () => {
+  const marker = `arquivo-import:${'d'.repeat(64)}`;
+  const base = { name: 'Compra do extrato', amount: 10, category: 'outro' };
+
+  assert.equal(parseCreateExpense({ ...base, statementImportKey: marker }).statementImportKey, marker);
+  assert.equal(
+    parseCreateExpense({ ...base, notes: `Importado por arquivo · ${marker}` }).statementImportKey,
+    marker,
+  );
+  assert.equal(
+    status(() => parseCreateExpense({ ...base, statementImportKey: 'invalid' })),
+    400,
+  );
+});
+
 test('update input keeps absent fields undefined', () => {
   const parsed = parseUpdateExpense({ name: 'Novo nome' });
   assert.equal(parsed.name, 'Novo nome');

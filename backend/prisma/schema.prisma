@@ -298,6 +298,7 @@ model Expense {
   paidForMonth       String?
   paidAt             DateTime?
   notes              String?
+  statementImportKey String?
   isInvoice          Boolean           @default(false)
   billingPeriodStart DateTime?
   billingPeriodEnd   DateTime?
@@ -322,6 +323,7 @@ model Expense {
   @@index([customTagId])
   @@index([userId, occurredAt])
   @@index([userId, archivedAt])
+  @@unique([userId, statementImportKey])
 }
 
 model ExpenseSplit {
@@ -377,6 +379,7 @@ model Entry {
   customTagId         String?
   name                String
   notes               String?
+  statementImportKey  String?
   amount              Decimal           @db.Decimal(12, 2)
   type                EntryType
   frequency           EntryFrequency
@@ -402,6 +405,7 @@ model Entry {
   // Leading-userId composite below also serves userId-only lookups.
   @@index([customTagId])
   @@index([userId, archivedAt])
+  @@unique([userId, statementImportKey])
 }
 
 model EntryReceipt {

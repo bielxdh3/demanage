@@ -35,6 +35,7 @@ export type ApiExpense = {
   paidForMonth?: string | null;
   paidAt?: string | null;
   notes: string | null;
+  statementImportKey?: string | null;
   isInvoice?: boolean;
   createdAt?: string;
   customTagId?: string | null;
@@ -66,6 +67,7 @@ export type ExpensePayload = {
   endsAt?: string | null;
   date?: string;
   notes?: string | null;
+  statementImportKey?: string | null;
   customTagId?: string | null;
   splits?: ExpenseSplitPayload[] | null;
 };
@@ -109,6 +111,7 @@ export function mapExpenseToLocal(expense: ApiExpense): RecurringExpense {
     paidAt: expense.paidAt ?? undefined,
     createdAt: expense.createdAt,
     notes: expense.notes ?? undefined,
+    statementImportKey: expense.statementImportKey ?? null,
     isInvoice: Boolean(expense.isInvoice),
     customTagId: expense.customTagId ?? undefined,
     customTag: expense.customTag ?? undefined,

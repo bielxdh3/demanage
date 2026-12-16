@@ -6,6 +6,7 @@ export type ApiEntry = {
   archivedAt?: string | null;
   name: string;
   notes?: string | null;
+  statementImportKey?: string | null;
   amount: string | number;
   type: IncomeType;
   frequency: IncomeFrequency;
@@ -37,6 +38,7 @@ export type ApiEntry = {
 export type EntryPayload = {
   name: string;
   notes?: string | null;
+  statementImportKey?: string | null;
   amount: number;
   type: IncomeType;
   frequency: IncomeFrequency;
@@ -60,6 +62,7 @@ export function mapEntryToIncome(entry: ApiEntry): Income {
     archivedAt: entry.archivedAt ?? null,
     name: entry.name,
     notes: entry.notes ?? null,
+    statementImportKey: entry.statementImportKey ?? null,
     amount: Number(entry.amount),
     type: entry.type,
     frequency: entry.frequency,

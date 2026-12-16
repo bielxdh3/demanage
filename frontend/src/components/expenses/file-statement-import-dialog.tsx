@@ -40,7 +40,9 @@ import {
   createStatementImportMarker,
   defaultStatementDecision,
   type ExistingStatementRecord,
+  findStatementImportRecord,
   findStatementMatches,
+  getStatementRowsToApply,
   parseStatementText,
   type StatementMatch,
   type StatementRowDecision as RowDecision,
@@ -75,8 +77,6 @@ type ReviewRow = ParsedRow & {
   decision: RowDecision;
   outcome?: RowOutcome;
 };
-
-const MARKER_PATTERN = /arquivo-import:[a-f0-9]{64}/g;
 
 function currency(value: string) {
   return new Intl.NumberFormat('pt-BR', {
@@ -141,6 +141,8 @@ function makeExistingRecords(
       id: expense.id,
       kind: 'expense' as const,
       name: expense.name,
+      notes: expense.notes,
+      statementImportKey: expense.statementImportKey,
       amount: expense.amount,
       frequency: expense.frequency,
       cardId: expense.cardId ?? null,
@@ -159,6 +161,8 @@ function makeExistingRecords(
       id: entry.id,
       kind: 'entry' as const,
       name: entry.name,
+      notes: entry.notes,
+      statementImportKey: entry.statementImportKey,
       amount: entry.amount,
       frequency: entry.frequency,
       date: entry.date ?? null,
@@ -170,19 +174,6 @@ function makeExistingRecords(
       })),
     })),
   ];
-}
-
-function readImportedMarkers(
-  expenses: NonNullable<ReturnType<typeof useExpenses>['data']>,
-  entries: NonNullable<ReturnType<typeof useEntries>['data']>,
-) {
-  const markers = new Set<string>();
-  for (const record of [...expenses, ...entries]) {
-    for (const match of record.notes?.matchAll(MARKER_PATTERN) ?? []) {
-      markers.add(match[0]);
-    }
-  }
-  return markers;
 }
 
 export function FileStatementImportDialog({
@@ -214,25 +205,26 @@ export function FileStatementImportDialog({
     () => makeExistingRecords(expenses ?? [], entries ?? []),
     [expenses, entries],
   );
-  const importedMarkers = useMemo(
-    () => readImportedMarkers(expenses ?? [], entries ?? []),
-    [expenses, entries],
-  );
-
   const reviewRows = useMemo(() => {
     const seen = new Set<string>();
     return parsedRows.map((row): ReviewRow => {
       const duplicatedInFile = seen.has(row.transaction.recordIdentity);
       seen.add(row.transaction.recordIdentity);
+      const importedRecord = findStatementImportRecord(
+        records,
+        row.marker,
+        row.transaction.date.slice(0, 7),
+      );
       const matches = findStatementMatches(row.transaction, records, {
         kind,
         cardId: kind === 'card' ? cardId : undefined,
+        importedRecordId: importedRecord?.id,
       });
       const base = {
         ...row,
         matches,
         duplicatedInFile,
-        importedBefore: importedMarkers.has(row.marker),
+        importedBefore: Boolean(importedRecord),
       };
       const savedDecision = decisions[row.key];
       const decision: RowDecision = base.duplicatedInFile || isCardCredit(base, kind)
@@ -253,28 +245,26 @@ export function FileStatementImportDialog({
         outcome,
       };
     });
-  }, [parsedRows, records, kind, cardId, importedMarkers, decisions, outcomes]);
+  }, [parsedRows, records, kind, cardId, decisions, outcomes]);
 
   const canReadFile = expensesQuery.isSuccess && entriesQuery.isSuccess &&
     !expensesQuery.isFetching && !entriesQuery.isFetching;
   const dataLoadFailed = expensesQuery.isError || entriesQuery.isError;
-  const importableRows = reviewRows.filter(
-    (row) => row.decision === 'import' && !row.importedBefore && !isCardCredit(row, kind) && row.outcome?.state !== 'imported',
+  const visibleRows = reviewRows.slice(0, visibleRowCount);
+  const visibleFinishedRows = visibleRows.filter((row) =>
+    row.outcome?.state === 'imported' || row.outcome?.state === 'reconciled',
   );
-  const rowsToReconcile = reviewRows.filter((row) =>
-    row.decision.startsWith('match:') &&
-    (!row.importedBefore || row.matches.some((match) =>
-      match.needsReceiptConfirmation && `match:${match.id}` === row.decision,
-    )) &&
-    row.outcome?.state !== 'imported' &&
-    row.outcome?.state !== 'reconciled',
+  const rowsToApply = getStatementRowsToApply(reviewRows, visibleRowCount);
+  const importableRows = rowsToApply.filter(
+    (row) => row.decision === 'import' && !isCardCredit(row, kind),
   );
+  const rowsToReconcile = rowsToApply.filter((row) => row.decision.startsWith('match:'));
   const finishedRows = reviewRows.filter((row) =>
     row.outcome?.state === 'imported' || row.outcome?.state === 'reconciled',
   );
   const ignoredCount = reviewRows.filter((row) => row.decision === 'ignore').length;
-  const visibleRows = reviewRows.slice(0, visibleRowCount);
-  const selectedRowsCount = finishedRows.length + importableRows.length + rowsToReconcile.length;
+  const selectedRowsCount = visibleFinishedRows.length + importableRows.length + rowsToReconcile.length;
+  const visibleActionCount = importableRows.length + rowsToReconcile.length;
 
   useEffect(() => {
     if (!open) return;
@@ -402,7 +392,7 @@ export function FileStatementImportDialog({
     let addedCardPurchases = false;
 
     try {
-      for (const row of reviewRows) {
+      for (const row of rowsToApply) {
         const decision = row.decision;
         if (decision === 'ignore') continue;
         if (row.outcome?.state === 'imported' || row.outcome?.state === 'reconciled') continue;
@@ -494,6 +484,7 @@ export function FileStatementImportDialog({
               frequency: 'unica',
               date: row.transaction.date,
               notes,
+              statementImportKey: row.marker,
               ...(kind === 'card' ? { cardId } : {}),
             });
             setOutcomes((current) => ({ ...current, [row.key]: { state: 'imported' } }));
@@ -514,6 +505,7 @@ export function FileStatementImportDialog({
               frequency: 'unica',
               date: row.transaction.date,
               notes,
+              statementImportKey: row.marker,
             });
             if (!created.updatedAt) {
               setOutcomes((current) => ({
@@ -913,16 +905,16 @@ export function FileStatementImportDialog({
             </Button>
             <Button
               onClick={() => void applyImport()}
-              disabled={applying || reading || importableRows.length + rowsToReconcile.length === 0}
+              disabled={applying || reading || visibleActionCount === 0}
               className='min-h-11 min-w-40'
             >
-                {applying ? <LoaderCircle className='animate-spin' aria-hidden='true' /> : finishedRows.length ? <RefreshCw aria-hidden='true' /> : <Check aria-hidden='true' />}
+              {applying ? <LoaderCircle className='animate-spin' aria-hidden='true' /> : visibleFinishedRows.length ? <RefreshCw aria-hidden='true' /> : <Check aria-hidden='true' />}
               {applying
-                ? `Salvando… ${finishedRows.length} de ${selectedRowsCount} concluídas`
-                : importableRows.length + rowsToReconcile.length > 0
-                  ? `Aplicar ${importableRows.length + rowsToReconcile.length} movimentações`
-                  : finishedRows.length > 0
-                    ? 'Importação concluída'
+                ? `Salvando… ${visibleFinishedRows.length} de ${selectedRowsCount} exibidas`
+                : visibleActionCount > 0
+                  ? `Aplicar ${visibleActionCount} linhas exibidas`
+                  : visibleFinishedRows.length > 0
+                    ? 'Linhas exibidas concluídas'
                     : 'Nada para aplicar'}
             </Button>
           </DialogFooter>
