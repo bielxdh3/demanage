@@ -57,6 +57,38 @@ function Assert-MigrationTimestamps([string]$MigrationsDirectory) {
   }
 }
 
+function Assert-CiDependabotDockerNodeUpdatesGrouped([string]$RepositoryRoot) {
+  $dependabotPath = Join-Path $RepositoryRoot '.github/dependabot.yml'
+  $dependabotConfig = Get-Content -LiteralPath $dependabotPath -Raw
+  $dockerUpdates = [regex]::Matches(
+    $dependabotConfig,
+    '(?ms)^  - package-ecosystem:[ \t]*"docker"[ \t]*\r?\n(?<block>.*?)(?=^  - package-ecosystem:|\z)'
+  )
+  if ($dockerUpdates.Count -ne 1) {
+    throw 'Dependabot must group Docker updates for both Node image directories in one entry.'
+  }
+
+  $dockerBlock = $dockerUpdates[0].Groups['block'].Value
+  $directoryMatches = [regex]::Matches($dockerBlock, '(?m)^      -[ \t]*"(?<path>/[^"\r\n]+)"[ \t]*$')
+  $directories = @($directoryMatches | ForEach-Object { $_.Groups['path'].Value } | Sort-Object -Unique)
+  if ($directories.Count -ne 2 -or $directories -cnotcontains '/backend' -or $directories -cnotcontains '/frontend') {
+    throw 'Dependabot Docker updates must cover both /backend and /frontend.'
+  }
+
+  $minorAndPatchGroup = [regex]::Match(
+    $dockerBlock,
+    '(?ms)^      minor-and-patch:[ \t]*\r?\n(?<group>.*?)(?=^      [A-Za-z0-9_-]+:|\z)'
+  )
+  $group = $minorAndPatchGroup.Groups['group'].Value
+  if (-not $minorAndPatchGroup.Success -or
+      $group -cnotmatch '(?m)^        group-by:[ \t]*"?dependency-name"?[ \t]*$' -or
+      $group -cnotmatch '(?m)^          -[ \t]*"\*"[ \t]*$' -or
+      $group -cnotmatch '(?m)^          -[ \t]*"minor"[ \t]*$' -or
+      $group -cnotmatch '(?m)^          -[ \t]*"patch"[ \t]*$') {
+    throw 'Dependabot minor and patch Docker updates must group matching image names across directories.'
+  }
+}
+
 function Assert-CiPinnedDependencyReferences([string]$RepositoryRoot) {
   $nodeImages = @()
   foreach ($relativePath in @('backend/Dockerfile', 'frontend/Dockerfile')) {
@@ -97,6 +129,8 @@ function Assert-CiPinnedDependencyReferences([string]$RepositoryRoot) {
   if ($setupGoReferences.Count -lt 1 -or $unpinnedSetupGoReferences.Count -gt 0) {
     throw 'The Go workflow must use a major-version pin for actions/setup-go.'
   }
+
+  Assert-CiDependabotDockerNodeUpdatesGrouped $RepositoryRoot
 }
 
 function Invoke-CiStep(

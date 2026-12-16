@@ -45,7 +45,10 @@ updates:
           - "patch"
 
   - package-ecosystem: "docker"
-    directory: "/backend"
+    # Keep the shared Node base image synchronized in one Dependabot pull request.
+    directories:
+      - "/backend"
+      - "/frontend"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -55,23 +58,7 @@ updates:
     groups:
       minor-and-patch:
         applies-to: "version-updates"
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-
-  - package-ecosystem: "docker"
-    directory: "/frontend"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "10:00"
-      timezone: "America/Porto_Velho"
-    open-pull-requests-limit: 5
-    groups:
-      minor-and-patch:
-        applies-to: "version-updates"
+        group-by: "dependency-name"
         patterns:
           - "*"
         update-types:

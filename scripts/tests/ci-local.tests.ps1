@@ -21,6 +21,7 @@ function Assert-Succeeds([scriptblock]$Action, [string]$Case) {
 }
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+Assert-Succeeds { Assert-CiDependabotDockerNodeUpdatesGrouped $repoRoot } 'Dependabot Node image updates grouped across Dockerfiles'
 if (-not (Get-Command Assert-CiPinnedDependencyReferences -ErrorAction SilentlyContinue)) {
   throw 'The local CI runner does not validate the grouped Docker and Go pins.'
 }
@@ -32,7 +33,7 @@ $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimE
 if (-not $fixtureRoot.StartsWith($tempRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
   throw 'Pin regression fixtures must remain under the system temp directory.'
 }
-$fixtureFiles = @('backend/Dockerfile', 'frontend/Dockerfile', 'docker-compose.yml', '.github/workflows/go.yml')
+$fixtureFiles = @('backend/Dockerfile', 'frontend/Dockerfile', 'docker-compose.yml', '.github/workflows/go.yml', '.github/dependabot.yml')
 try {
   foreach ($relativePath in $fixtureFiles) {
     $source = Join-Path $repoRoot $relativePath
@@ -40,6 +41,24 @@ try {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
     Copy-Item -LiteralPath $source -Destination $destination
   }
+
+  $dependabotFile = Join-Path $fixtureRoot '.github/dependabot.yml'
+  $groupedDependabotConfig = Get-Content -LiteralPath $dependabotFile -Raw
+  $splitDependabotConfig = @'
+version: 2
+updates:
+  - package-ecosystem: "docker"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "docker"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+'@
+  [System.IO.File]::WriteAllText($dependabotFile, $splitDependabotConfig)
+  Assert-Throws { Assert-CiDependabotDockerNodeUpdatesGrouped $fixtureRoot } 'separate Dependabot Docker updates rejected'
+  [System.IO.File]::WriteAllText($dependabotFile, $groupedDependabotConfig)
 
   $fixtureSuffix = [guid]::NewGuid().ToString('N')
   $futureNodeImage = 'node:26.16.0-trixie-slim-fixture-' + $fixtureSuffix + '@sha256:' + ('a' * 64)
