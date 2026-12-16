@@ -1,0 +1,351 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  createStatementImportMarker,
+  findStatementMatches,
+  parseStatementText,
+} from '../src/lib/statement-file-import.ts';
+
+test('OFX statement rows keep stable identities and signed BRL values', async () => {
+  const ofx = `
+    <OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS>
+    <BANKACCTFROM><BANKID>0001<ACCTID>synthetic-account
+    <BANKTRANLIST>
+      <STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261214<TRNAMT>-25.40<FITID>synthetic-001<NAME>Mercado exemplo</STMTTRN>
+      <STMTTRN><TRNTYPE>CREDIT<DTPOSTED>20261215<TRNAMT>130.00<FITID>synthetic-002<MEMO>Reembolso exemplo</STMTTRN>
+    </BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>
+  `;
+
+  const result = parseStatementText(ofx, {
+    format: 'ofx',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.transactions.length, 2);
+  assert.equal(result.transactions[0].date, '2026-12-14');
+  assert.equal(result.transactions[0].description, 'Mercado exemplo');
+  assert.equal(result.transactions[0].signedAmount, '-25.40');
+  assert.equal(result.transactions[0].direction, 'debit');
+  assert.equal(result.transactions[0].billId, null);
+  assert.equal(
+    result.transactions[0].recordIdentity,
+    JSON.stringify(['file:bank:ofx', 'synthetic-account', 'synthetic-001']),
+  );
+  assert.equal(result.transactions[1].signedAmount, '130.00');
+  assert.equal(result.transactions[1].direction, 'credit');
+});
+
+test('OFX SGML rows without closing tags are parsed as separate transactions', () => {
+  const ofx = [
+    '<OFX>',
+    '<BANKMSGSRSV1>',
+    '<STMTTRS>',
+    '<BANKTRANLIST>',
+    '<STMTTRN>',
+    '<TRNTYPE>DEBIT',
+    '<DTPOSTED>20261214120000[-3:BRT]',
+    '<TRNAMT>-25.40',
+    '<FITID>synthetic-sgml-001',
+    '<NAME>Mercado exemplo',
+    '<STMTTRN>',
+    '<TRNTYPE>CREDIT',
+    '<DTPOSTED>20261215120000[-3:BRT]',
+    '<TRNAMT>130.00',
+    '<FITID>synthetic-sgml-002',
+    '<NAME>Reembolso exemplo',
+    '</BANKTRANLIST>',
+    '</STMTTRS>',
+    '</BANKMSGSRSV1>',
+    '</OFX>',
+  ].join('\n');
+
+  const result = parseStatementText(ofx, {
+    format: 'ofx',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.transactions.map((row) => row.date), ['2026-12-14', '2026-12-15']);
+  assert.deepEqual(result.transactions.map((row) => row.transactionId), [
+    'synthetic-sgml-001',
+    'synthetic-sgml-002',
+  ]);
+});
+
+test('CSV supports Brazilian amounts and positive card purchases', () => {
+  const csv = [
+    'Data;Descrição;Valor;ID',
+    '14/12/2026;"Mercado, centro";"R$ 1.234,56";synthetic-card-001',
+    '15/12/2026;Estorno exemplo;-35,90;synthetic-card-002',
+  ].join('\n');
+
+  const result = parseStatementText(csv, {
+    format: 'csv',
+    kind: 'card',
+    accountId: 'synthetic-card',
+    cardPurchaseSign: 'positive',
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.transactions[0].description, 'Mercado, centro');
+  assert.equal(result.transactions[0].signedAmount, '-1234.56');
+  assert.equal(result.transactions[0].direction, 'debit');
+  assert.equal(result.transactions[1].signedAmount, '35.90');
+  assert.equal(result.transactions[1].direction, 'credit');
+});
+
+test('CSV accepts common bank headings with separate debit and credit columns', () => {
+  const csv = [
+    'Data de lançamento;Histórico;Débito (R$);Crédito (R$);Documento',
+    '14/12/2026;Mercado exemplo;25,40;;synthetic-debit-001',
+    '15/12/2026;Reembolso exemplo;;130,00;synthetic-credit-001',
+  ].join('\n');
+
+  const result = parseStatementText(csv, {
+    format: 'csv',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.transactions.map((row) => [row.direction, row.signedAmount]), [
+    ['debit', '-25.40'],
+    ['credit', '130.00'],
+  ]);
+  assert.deepEqual(result.transactions.map((row) => row.transactionId), [
+    'synthetic-debit-001',
+    'synthetic-credit-001',
+  ]);
+});
+
+test('CSV fallback identities survive row reordering and retain duplicate rows', () => {
+  const first = [
+    'date,description,amount',
+    '2026-12-14,Café exemplo,-12.50',
+    '2026-12-14,Café exemplo,-12.50',
+    '2026-12-15,Transporte exemplo,-8.00',
+  ].join('\n');
+  const reordered = [
+    'date,description,amount',
+    '2026-12-15,Transporte exemplo,-8.00',
+    '2026-12-14,Café exemplo,-12.50',
+    '2026-12-14,Café exemplo,-12.50',
+  ].join('\n');
+
+  const identities = (contents: string) =>
+    parseStatementText(contents, {
+      format: 'csv',
+      kind: 'bank',
+      accountId: 'synthetic-account',
+    })
+      .transactions.map((transaction) => transaction.recordIdentity)
+      .sort();
+
+  assert.deepEqual(identities(reordered), identities(first));
+  assert.equal(new Set(identities(first)).size, 3);
+});
+
+test('CSV reports malformed rows instead of silently treating them as zero', () => {
+  const result = parseStatementText(
+    'data,descricao,valor\n14/12/2026,Transação válida,-2,50\n31/02/2026,Data inválida,4.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  );
+
+  assert.equal(result.transactions.length, 0);
+  assert.equal(result.errors.length, 2);
+  assert.match(result.errors[0].message, /valor|colunas/i);
+  assert.match(result.errors[1].message, /data/i);
+});
+
+test('CSV rejects dates with trailing invalid characters', () => {
+  const result = parseStatementText(
+    'date,description,amount\n2026-12-14xyz,Compra sintética,-2.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  );
+
+  assert.equal(result.transactions.length, 0);
+  assert.match(result.errors[0].message, /data/i);
+});
+
+test('CSV rejects amounts above the finance API decimal limit', () => {
+  const result = parseStatementText(
+    'date,description,amount\n2026-12-14,Valor fora do limite,10000000000.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  );
+
+  assert.equal(result.transactions.length, 0);
+  assert.match(result.errors[0].message, /valor/i);
+});
+
+test('CSV rejects files above the transaction row limit before building review data', () => {
+  const csv = [
+    'date,description,amount',
+    ...Array.from({ length: 2_001 }, (_, index) => `2026-12-14,Compra sintética ${index},-1.00`),
+  ].join('\n');
+
+  const result = parseStatementText(csv, {
+    format: 'csv',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.equal(result.transactions.length, 0);
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0].message, /2000 movimentações/);
+});
+
+test('import marker is stable for a normalized transaction identity', async () => {
+  const transaction = parseStatementText(
+    'date,description,amount,id\n2026-12-14,Compra exemplo,-5.00,synthetic-001',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions[0];
+
+  assert.equal(
+    await createStatementImportMarker(transaction),
+    await createStatementImportMarker(transaction),
+  );
+});
+
+test('reconciliation only suggests same-side records with matching amount and nearby dates', () => {
+  const transaction = parseStatementText(
+    'date,description,amount\n2026-12-14,Mercado exemplo,-25.40',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions[0];
+
+  const matches = findStatementMatches(
+    transaction,
+    [
+      { id: 'expense-exact', kind: 'expense', name: 'Mercado exemplo', amount: 25.4, occurredAt: '2026-12-14' },
+      { id: 'expense-far', kind: 'expense', name: 'Mercado exemplo', amount: 25.4, occurredAt: '2026-11-14' },
+      { id: 'entry-wrong-side', kind: 'entry', name: 'Mercado exemplo', amount: 25.4, date: '2026-12-14' },
+    ],
+    { kind: 'bank' },
+  );
+
+  assert.deepEqual(matches.map((match) => match.id), ['expense-exact']);
+  assert.equal(matches[0].confidence, 'exact');
+});
+
+test('card purchase reconciliation stays within the selected card', () => {
+  const transaction = parseStatementText(
+    'date,description,amount\n2026-12-14,Compra exemplo,25.40',
+    { format: 'csv', kind: 'card', accountId: 'synthetic-card-a', cardPurchaseSign: 'positive' },
+  ).transactions[0];
+
+  const matches = findStatementMatches(
+    transaction,
+    [
+      { id: 'expense-card-a', kind: 'expense', name: 'Compra exemplo', amount: 25.4, cardId: 'card-a', occurredAt: '2026-12-14' },
+      { id: 'expense-card-b', kind: 'expense', name: 'Compra exemplo', amount: 25.4, cardId: 'card-b', occurredAt: '2026-12-14' },
+    ],
+    { kind: 'card', cardId: 'card-a' },
+  );
+
+  assert.deepEqual(matches.map((match) => match.id), ['expense-card-a']);
+});
+
+test('matching an unconfirmed one-off entry marks the imported receipt as confirmable', () => {
+  const transaction = parseStatementText(
+    'date,description,amount\n2026-12-14,Freelance exemplo,130.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions[0];
+
+  const matches = findStatementMatches(
+    transaction,
+    [
+      {
+        id: 'entry-pending',
+        kind: 'entry',
+        name: 'Freelance exemplo',
+        amount: 130,
+        frequency: 'unica',
+        date: '2026-12-14',
+        updatedAt: '2026-12-15T12:00:00.000Z',
+        receipts: [],
+      },
+    ],
+    { kind: 'bank' },
+  );
+
+  assert.equal(matches[0].needsReceiptConfirmation, true);
+  assert.equal(matches[0].expectedUpdatedAt, '2026-12-15T12:00:00.000Z');
+});
+
+test('matching an unpaid monthly expense can register the statement payment', () => {
+  const transaction = parseStatementText(
+    'date,description,amount\n2026-12-14,Aluguel exemplo,-1300.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions[0];
+
+  const matches = findStatementMatches(
+    transaction,
+    [
+      {
+        id: 'expense-monthly',
+        kind: 'expense',
+        name: 'Aluguel exemplo',
+        amount: 1300,
+        frequency: 'mensal',
+        hasCashComponent: true,
+      },
+    ],
+    { kind: 'bank' },
+  );
+
+  assert.equal(matches[0].needsPaymentConfirmation, true);
+});
+
+test('matching an already received entry does not ask to record it twice', () => {
+  const transaction = parseStatementText(
+    'date,description,amount\n2026-12-14,Freelance exemplo,130.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions[0];
+
+  const matches = findStatementMatches(
+    transaction,
+    [
+      {
+        id: 'entry-received',
+        kind: 'entry',
+        name: 'Freelance exemplo',
+        amount: 130,
+        frequency: 'unica',
+        date: '2026-12-14',
+        updatedAt: '2026-12-15T12:00:00.000Z',
+        receipts: [{ month: '2026-12', amount: 130, receivedAt: '2026-12-14' }],
+      },
+    ],
+    { kind: 'bank' },
+  );
+
+  assert.equal(matches[0].needsReceiptConfirmation, false);
+});
+
+test('matching a card charge never marks a cash payment from the bank account', () => {
+  const transaction = parseStatementText(
+    'date,description,amount\n2026-12-14,Compra exemplo,25.40',
+    { format: 'csv', kind: 'card', accountId: 'synthetic-card', cardPurchaseSign: 'positive' },
+  ).transactions[0];
+
+  const matches = findStatementMatches(
+    transaction,
+    [
+      {
+        id: 'expense-card-monthly',
+        kind: 'expense',
+        name: 'Compra exemplo',
+        amount: 25.4,
+        frequency: 'mensal',
+        cardId: 'synthetic-card',
+        hasCashComponent: true,
+      },
+    ],
+    { kind: 'card', cardId: 'synthetic-card' },
+  );
+
+  assert.equal(matches[0].needsPaymentConfirmation, false);
+});

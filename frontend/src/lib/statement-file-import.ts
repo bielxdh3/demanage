@@ -1,0 +1,618 @@
+export type StatementParseOptions = {
+  format: 'ofx' | 'csv';
+  kind: 'bank' | 'card';
+  accountId: string;
+  cardPurchaseSign?: 'positive' | 'negative';
+};
+
+export type StatementTransaction = {
+  date: string;
+  description: string;
+  direction: 'credit' | 'debit';
+  signedAmount: string;
+  transactionId: string;
+  recordIdentity: string;
+  billId: null;
+  rowNumber: number;
+};
+
+export type StatementParseError = {
+  rowNumber: number;
+  message: string;
+};
+
+export type StatementParseResult = {
+  transactions: StatementTransaction[];
+  errors: StatementParseError[];
+};
+
+export type ExistingStatementRecord = {
+  id: string;
+  kind: 'expense' | 'entry';
+  name: string;
+  amount: number;
+  frequency?: string;
+  cardId?: string | null;
+  hasCashComponent?: boolean;
+  date?: string | null;
+  occurredAt?: string | null;
+  billingPeriodEnd?: string | null;
+  payments?: Array<{ month?: string; amount: number; paidAt: string }>;
+  receipts?: Array<{ month?: string; amount: number; receivedAt: string }>;
+  updatedAt?: string;
+};
+
+export type StatementMatch = {
+  id: string;
+  kind: ExistingStatementRecord['kind'];
+  name: string;
+  confidence: 'exact' | 'possible';
+  reason: string;
+  needsReceiptConfirmation: boolean;
+  needsPaymentConfirmation: boolean;
+  expectedUpdatedAt?: string;
+};
+
+const MAX_FILE_CHARACTERS = 5 * 1024 * 1024;
+const MAX_TRANSACTIONS = 2_000;
+const MAX_DESCRIPTION_LENGTH = 160;
+const MAX_AMOUNT_CENTS = 999_999_999_999n;
+
+export function findStatementMatches(
+  transaction: StatementTransaction,
+  records: ExistingStatementRecord[],
+  options: { kind: 'bank' | 'card'; cardId?: string },
+): StatementMatch[] {
+  const targetKind = transaction.direction === 'debit' ? 'expense' : 'entry';
+  if (options.kind === 'card' && targetKind === 'entry') return [];
+  const transactionCents = Math.round(Number(absoluteAmount(transaction.signedAmount)) * 100);
+  const transactionDay = Date.parse(`${transaction.date}T00:00:00Z`);
+  const targetName = normalizeHeader(transaction.description);
+
+  function amountCents(value: number) {
+    return Math.round(Math.abs(value) * 100);
+  }
+
+  function dayDistance(value: string) {
+    const day = value.slice(0, 10);
+    const timestamp = Date.parse(`${day}T00:00:00Z`);
+    if (!Number.isFinite(timestamp)) return null;
+    return Math.round(Math.abs(transactionDay - timestamp) / 86_400_000);
+  }
+
+  const transactionMonth = transaction.date.slice(0, 7);
+
+  function namesOverlap(value: string) {
+    const recordName = normalizeHeader(value);
+    if (!targetName || !recordName) return false;
+    if (targetName === recordName) return true;
+    if (targetName.length >= 5 && recordName.includes(targetName)) return true;
+    if (recordName.length >= 5 && targetName.includes(recordName)) return true;
+    return false;
+  }
+
+  return records.flatMap((record) => {
+    if (record.kind !== targetKind || amountCents(record.amount) !== transactionCents) {
+      return [];
+    }
+    if (options.kind === 'card' && record.cardId !== options.cardId) return [];
+
+    const events = [
+      ...(record.date ? [{ date: record.date, amount: record.amount }] : []),
+      ...(record.occurredAt ? [{ date: record.occurredAt, amount: record.amount }] : []),
+      ...(record.billingPeriodEnd ? [{ date: record.billingPeriodEnd, amount: record.amount }] : []),
+      ...(record.payments ?? []).map((payment) => ({ date: payment.paidAt, amount: payment.amount })),
+      ...(record.receipts ?? []).map((receipt) => ({ date: receipt.receivedAt, amount: receipt.amount })),
+    ];
+    const nearestEventDays = events
+      .filter((event) => amountCents(event.amount) === transactionCents)
+      .map((event) => dayDistance(event.date))
+      .filter((distance): distance is number => distance !== null && distance <= 3)
+      .sort((left, right) => left - right)[0];
+
+    if (nearestEventDays !== undefined) {
+      const exact = nearestEventDays === 0 && namesOverlap(record.name);
+      const needsReceiptConfirmation =
+        record.kind === 'entry' &&
+        !(record.receipts ?? []).some((receipt) => receipt.month === transactionMonth);
+      const needsPaymentConfirmation =
+        options.kind === 'bank' &&
+        record.kind === 'expense' &&
+        record.frequency === 'mensal' &&
+        record.hasCashComponent === true &&
+        !(record.payments ?? []).some((payment) => payment.month === transactionMonth);
+      return [{
+        id: record.id,
+        kind: record.kind,
+        name: record.name,
+        confidence: exact ? 'exact' : 'possible',
+        reason: nearestEventDays === 0
+          ? 'Mesmo dia e valor'
+          : `Mesmo valor, a ${nearestEventDays} ${nearestEventDays === 1 ? 'dia' : 'dias'}`,
+        needsReceiptConfirmation,
+        needsPaymentConfirmation,
+        expectedUpdatedAt: needsReceiptConfirmation ? record.updatedAt : undefined,
+      }];
+    }
+
+    if (record.frequency && record.frequency !== 'unica' && namesOverlap(record.name)) {
+      const needsReceiptConfirmation =
+        record.kind === 'entry' &&
+        !(record.receipts ?? []).some((receipt) => receipt.month === transactionMonth);
+      const needsPaymentConfirmation =
+        options.kind === 'bank' &&
+        record.kind === 'expense' &&
+        record.frequency === 'mensal' &&
+        record.hasCashComponent === true &&
+        !(record.payments ?? []).some((payment) => payment.month === transactionMonth);
+      return [{
+        id: record.id,
+        kind: record.kind,
+        name: record.name,
+        confidence: 'possible',
+        reason: 'Mesmo nome e valor de um lançamento recorrente',
+        needsReceiptConfirmation,
+        needsPaymentConfirmation,
+        expectedUpdatedAt: needsReceiptConfirmation ? record.updatedAt : undefined,
+      }];
+    }
+
+    return [];
+  })
+    .sort((left, right) => Number(right.confidence === 'exact') - Number(left.confidence === 'exact'))
+    .slice(0, 3);
+}
+
+type RawTransaction = {
+  date: string;
+  description: string;
+  amount: string;
+  transactionId?: string;
+  direction?: 'credit' | 'debit';
+  rowNumber: number;
+};
+
+function normalizeHeader(value: string) {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function parseDate(value: string) {
+  const trimmed = value.trim();
+  let year: number;
+  let month: number;
+  let day: number;
+
+  const iso = trimmed.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:$|[T\s])/i);
+  const compact = trimmed.match(/^(\d{4})(\d{2})(\d{2})(?:$|T|\s|\[)/i);
+  const brazilian = trimmed.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:$|\s)/);
+  if (iso) {
+    year = Number(iso[1]);
+    month = Number(iso[2]);
+    day = Number(iso[3]);
+  } else if (compact) {
+    year = Number(compact[1]);
+    month = Number(compact[2]);
+    day = Number(compact[3]);
+  } else if (brazilian) {
+    day = Number(brazilian[1]);
+    month = Number(brazilian[2]);
+    year = Number(brazilian[3]);
+  } else {
+    return null;
+  }
+
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function parseMoney(value: string) {
+  let normalized = value
+    .replace(/\u00a0/g, ' ')
+    .trim()
+    .replace(/\b(?:BRL|R\$)\b/gi, '')
+    .replace(/R\$/gi, '')
+    .replace(/\s+/g, '');
+  let negative = false;
+
+  if (normalized.startsWith('(') && normalized.endsWith(')')) {
+    negative = true;
+    normalized = normalized.slice(1, -1);
+  }
+  if (normalized.startsWith('-')) {
+    negative = !negative;
+    normalized = normalized.slice(1);
+  } else if (normalized.startsWith('+')) {
+    normalized = normalized.slice(1);
+  }
+
+  const comma = normalized.lastIndexOf(',');
+  const dot = normalized.lastIndexOf('.');
+  let decimalSeparator: ',' | '.' | null = null;
+  if (comma >= 0 && dot >= 0) {
+    decimalSeparator = comma > dot ? ',' : '.';
+  } else if (comma >= 0 || dot >= 0) {
+    const separator = comma >= 0 ? ',' : '.';
+    const trailingDigits = normalized.length - (comma >= 0 ? comma : dot) - 1;
+    decimalSeparator = trailingDigits === 1 || trailingDigits === 2
+      ? separator
+      : null;
+  }
+
+  const wholeAndFraction = decimalSeparator
+    ? normalized.split(decimalSeparator)
+    : [normalized];
+  if (wholeAndFraction.length > 2) return null;
+
+  const whole = wholeAndFraction[0].replace(/[.,]/g, '');
+  const fraction = wholeAndFraction[1] ?? '';
+  if (!/^\d+$/.test(whole) || (fraction && !/^\d{1,2}$/.test(fraction))) {
+    return null;
+  }
+
+  const cents = fraction.padEnd(2, '0');
+  const canonicalWhole = whole.replace(/^0+(?=\d)/, '');
+  const canonical = `${canonicalWhole}.${cents || '00'}`;
+  if (canonical === '0.00') return null;
+  if (BigInt(canonicalWhole) * 100n + BigInt(cents || '00') > MAX_AMOUNT_CENTS) return null;
+  return `${negative ? '-' : ''}${canonical}`;
+}
+
+function absoluteAmount(value: string) {
+  return value.startsWith('-') ? value.slice(1) : value;
+}
+
+function isDebit(
+  amount: string,
+  options: StatementParseOptions,
+  sourceDirection?: 'credit' | 'debit',
+) {
+  if (sourceDirection) return sourceDirection === 'debit';
+  const isNegative = amount.startsWith('-');
+  if (options.kind === 'bank') return isNegative;
+  return options.cardPurchaseSign === 'positive' ? !isNegative : isNegative;
+}
+
+function identityFor(
+  raw: RawTransaction,
+  options: StatementParseOptions,
+  amount: string,
+  occurrences: Map<string, number>,
+) {
+  const descriptionKey = normalizeHeader(raw.description);
+  const signature = JSON.stringify([raw.date, amount, descriptionKey]);
+  const ordinal = occurrences.get(signature) ?? 0;
+  occurrences.set(signature, ordinal + 1);
+  const fallbackId = `row:${signature}:${ordinal}`;
+  const transactionId = raw.transactionId?.trim() || fallbackId;
+  const provider = `file:${options.kind}:${options.format}`;
+  const accountId = options.accountId.trim();
+
+  return {
+    transactionId,
+    recordIdentity: JSON.stringify([provider, accountId, transactionId]),
+  };
+}
+
+function normalizeRows(
+  rows: RawTransaction[],
+  options: StatementParseOptions,
+  initialErrors: StatementParseError[] = [],
+): StatementParseResult {
+  const transactions: StatementTransaction[] = [];
+  const errors = [...initialErrors];
+  const occurrences = new Map<string, number>();
+
+  for (const row of rows) {
+    const date = parseDate(row.date);
+    if (!date) {
+      errors.push({ rowNumber: row.rowNumber, message: 'Data inválida.' });
+      continue;
+    }
+
+    const amount = parseMoney(row.amount);
+    if (!amount) {
+      errors.push({ rowNumber: row.rowNumber, message: 'Valor inválido ou igual a zero.' });
+      continue;
+    }
+
+    const description = row.description.trim().slice(0, MAX_DESCRIPTION_LENGTH);
+    if (!description) {
+      errors.push({ rowNumber: row.rowNumber, message: 'Descrição obrigatória.' });
+      continue;
+    }
+
+    const debit = isDebit(amount, options, row.direction);
+    const signedAmount = `${debit ? '-' : ''}${absoluteAmount(amount)}`;
+    const { transactionId, recordIdentity } = identityFor(
+      { ...row, date, description },
+      options,
+      signedAmount,
+      occurrences,
+    );
+
+    transactions.push({
+      date,
+      description,
+      direction: debit ? 'debit' : 'credit',
+      signedAmount,
+      transactionId,
+      recordIdentity,
+      billId: null,
+      rowNumber: row.rowNumber,
+    });
+  }
+
+  if (transactions.length > MAX_TRANSACTIONS) {
+    return {
+      transactions: [],
+      errors: [{ rowNumber: 0, message: `O arquivo excede o limite de ${MAX_TRANSACTIONS} movimentações.` }],
+    };
+  }
+
+  return { transactions, errors };
+}
+
+function decodeOfxText(value: string) {
+  return value
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .trim();
+}
+
+function ofxField(block: string, name: string) {
+  const match = block.match(new RegExp(`<${name}>([^<\\r\\n]*)`, 'i'));
+  return match ? decodeOfxText(match[1]) : '';
+}
+
+function parseOfx(contents: string, options: StatementParseOptions): StatementParseResult {
+  const pattern = /<STMTTRN(?:\s[^>]*)?>([\s\S]*?)(?=<STMTTRN(?:\s[^>]*)?>|<\/?BANKTRANLIST(?:\s[^>]*)?>|<\/?STMTRS(?:\s[^>]*)?>|$)/gi;
+  const blocks: RegExpMatchArray[] = [];
+  for (const match of contents.matchAll(pattern)) {
+    if (blocks.length === MAX_TRANSACTIONS) {
+      return {
+        transactions: [],
+        errors: [{ rowNumber: 0, message: `O arquivo excede o limite de ${MAX_TRANSACTIONS} movimentações.` }],
+      };
+    }
+    blocks.push(match);
+  }
+  if (blocks.length === 0) {
+    return {
+      transactions: [],
+      errors: [{ rowNumber: 0, message: 'Nenhuma movimentação OFX foi encontrada.' }],
+    };
+  }
+
+  const rows = blocks.map((match, index): RawTransaction => {
+    const block = match[1];
+    const postedDate = ofxField(block, 'DTPOSTED');
+    return {
+      date: postedDate.slice(0, 8),
+      description: ofxField(block, 'NAME') || ofxField(block, 'MEMO'),
+      amount: ofxField(block, 'TRNAMT'),
+      transactionId: ofxField(block, 'FITID') || undefined,
+      rowNumber: index + 1,
+    };
+  });
+
+  return normalizeRows(rows, options);
+}
+
+function detectDelimiter(header: string) {
+  const counts = new Map<string, number>([[';', 0], [',', 0], ['\t', 0]]);
+  let quoted = false;
+  for (let index = 0; index < header.length; index += 1) {
+    const character = header[index];
+    if (character === '"') {
+      if (quoted && header[index + 1] === '"') index += 1;
+      else quoted = !quoted;
+    } else if (!quoted && counts.has(character)) {
+      counts.set(character, (counts.get(character) ?? 0) + 1);
+    }
+  }
+  return [...counts].sort((a, b) => b[1] - a[1])[0][0];
+}
+
+function parseCsvRows(contents: string, delimiter: string) {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let quoted = false;
+
+  for (let index = 0; index < contents.length; index += 1) {
+    const character = contents[index];
+    if (character === '"') {
+      if (quoted && contents[index + 1] === '"') {
+        cell += '"';
+        index += 1;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (!quoted && character === delimiter) {
+      row.push(cell.trim());
+      cell = '';
+    } else if (!quoted && (character === '\n' || character === '\r')) {
+      if (character === '\r' && contents[index + 1] === '\n') index += 1;
+      row.push(cell.trim());
+      if (row.some((value) => value !== '')) rows.push(row);
+      if (rows.length > MAX_TRANSACTIONS + 1) {
+        return { rows: [], hasUnclosedQuote: false, tooManyRows: true };
+      }
+      row = [];
+      cell = '';
+    } else {
+      cell += character;
+    }
+  }
+
+  if (cell !== '' || row.length > 0) {
+    row.push(cell.trim());
+    if (row.some((value) => value !== '')) rows.push(row);
+    if (rows.length > MAX_TRANSACTIONS + 1) {
+      return { rows: [], hasUnclosedQuote: false, tooManyRows: true };
+    }
+  }
+
+  return { rows, hasUnclosedQuote: quoted, tooManyRows: false };
+}
+
+function columnIndex(headers: string[], aliases: string[]) {
+  return headers.findIndex((header) => aliases.includes(header));
+}
+
+function csvDirection(value: string): 'credit' | 'debit' | undefined {
+  const normalized = normalizeHeader(value);
+  if (['debit', 'debito', 'saida', 'outflow', 'd'].includes(normalized)) return 'debit';
+  if (['credit', 'credito', 'entrada', 'inflow', 'c'].includes(normalized)) return 'credit';
+  return undefined;
+}
+
+function parseCsv(contents: string, options: StatementParseOptions): StatementParseResult {
+  const firstLine = contents.split(/\r?\n/, 1)[0]?.replace(/^\uFEFF/, '') ?? '';
+  const delimiter = detectDelimiter(firstLine);
+  const { rows, hasUnclosedQuote, tooManyRows } = parseCsvRows(contents.replace(/^\uFEFF/, ''), delimiter);
+  if (tooManyRows) {
+    return {
+      transactions: [],
+      errors: [{ rowNumber: 0, message: `O arquivo excede o limite de ${MAX_TRANSACTIONS} movimentações.` }],
+    };
+  }
+  if (hasUnclosedQuote) {
+    return {
+      transactions: [],
+      errors: [{ rowNumber: 0, message: 'O CSV tem aspas sem fechamento.' }],
+    };
+  }
+  if (rows.length < 2) {
+    return {
+      transactions: [],
+      errors: [{ rowNumber: 0, message: 'O CSV precisa ter cabeçalho e pelo menos uma linha.' }],
+    };
+  }
+  if (rows.length - 1 > MAX_TRANSACTIONS) {
+    return {
+      transactions: [],
+      errors: [{ rowNumber: 0, message: `O arquivo excede o limite de ${MAX_TRANSACTIONS} movimentações.` }],
+    };
+  }
+
+  const headers = rows[0].map(normalizeHeader);
+  const dateColumn = columnIndex(headers, [
+    'date', 'data', 'dtposted', 'bookingdate', 'operationdate', 'posteddate', 'transactiondate',
+    'datalancamento', 'datadelancamento', 'datamovimento', 'dataoperacao', 'datatransacao',
+  ]);
+  const descriptionColumn = columnIndex(headers, [
+    'description', 'transactiondescription', 'descricao', 'descricaolancamento', 'historico', 'memo',
+    'merchant', 'estabelecimento', 'name', 'nome', 'detalhe', 'title', 'lancamento',
+  ]);
+  const amountColumn = columnIndex(headers, [
+    'amount', 'amountbrl', 'valor', 'valorbrl', 'valorr', 'value', 'transactionamount', 'valortransacao',
+  ]);
+  const debitColumn = columnIndex(headers, ['debit', 'debito', 'debitamount', 'debitbrl', 'debitor', 'valordebito', 'saida', 'outflow']);
+  const creditColumn = columnIndex(headers, ['credit', 'credito', 'creditamount', 'creditbrl', 'creditor', 'valorcredito', 'entrada', 'inflow']);
+  const idColumn = columnIndex(headers, [
+    'fitid', 'id', 'transactionid', 'idtransacao', 'identificador', 'uniqueid', 'reference', 'referencia',
+    'document', 'documento', 'doc', 'numero', 'codigo',
+  ]);
+  const directionColumn = columnIndex(headers, [
+    'direction', 'direcao', 'direcaotransacao', 'creditordebit', 'tipo', 'tipolancamento', 'tipooperacao',
+    'natureza', 'naturezaoperacao',
+  ]);
+  const amountColumnsAvailable = amountColumn >= 0 || debitColumn >= 0 || creditColumn >= 0;
+
+  if (dateColumn < 0 || descriptionColumn < 0 || !amountColumnsAvailable) {
+    return {
+      transactions: [],
+      errors: [{ rowNumber: 1, message: 'Cabeçalho inválido. Informe colunas de data, descrição e valor, débito ou crédito.' }],
+    };
+  }
+
+  const rawRows: RawTransaction[] = [];
+  const errors: StatementParseError[] = [];
+  for (let rowIndex = 1; rowIndex < rows.length; rowIndex += 1) {
+    const cells = rows[rowIndex];
+    if (cells.every((value) => value === '')) continue;
+    const rowNumber = rowIndex + 1;
+    if (cells.length !== headers.length) {
+      errors.push({ rowNumber, message: 'Quantidade de colunas diferente do cabeçalho.' });
+      continue;
+    }
+    const cellAt = (index: number) => (index >= 0 ? cells[index] ?? '' : '');
+    let amount = cellAt(amountColumn);
+    let direction = csvDirection(cellAt(directionColumn));
+
+    if (!amount && debitColumn >= 0 && cellAt(debitColumn)) {
+      amount = cellAt(debitColumn);
+      direction = 'debit';
+    } else if (!amount && creditColumn >= 0 && cellAt(creditColumn)) {
+      amount = cellAt(creditColumn);
+      direction = 'credit';
+    }
+
+    if (!amount) {
+      errors.push({ rowNumber, message: 'Valor não encontrado nesta linha.' });
+      continue;
+    }
+
+    rawRows.push({
+      date: cellAt(dateColumn),
+      description: cellAt(descriptionColumn),
+      amount,
+      transactionId: cellAt(idColumn) || undefined,
+      direction,
+      rowNumber,
+    });
+  }
+
+  return normalizeRows(rawRows, options, errors);
+}
+
+export function parseStatementText(
+  contents: string,
+  options: StatementParseOptions,
+): StatementParseResult {
+  if (contents.length > MAX_FILE_CHARACTERS) {
+    return {
+      transactions: [],
+      errors: [{ rowNumber: 0, message: 'O arquivo excede o limite de 5 MB.' }],
+    };
+  }
+  if (!options.accountId.trim()) {
+    return {
+      transactions: [],
+      errors: [{ rowNumber: 0, message: 'Informe um nome para identificar a conta ou cartão.' }],
+    };
+  }
+  return options.format === 'ofx'
+    ? parseOfx(contents, options)
+    : parseCsv(contents, options);
+}
+
+export async function createStatementImportMarker(transaction: StatementTransaction) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Não foi possível gerar a referência segura desta movimentação.');
+  }
+  const digest = await globalThis.crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(transaction.recordIdentity),
+  );
+  const marker = Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+  return `arquivo-import:${marker}`;
+}

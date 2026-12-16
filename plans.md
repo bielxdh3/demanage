@@ -89,6 +89,7 @@ Checklist vivo das features. Agents devem **sempre** ler este arquivo e seguir a
 ## P2+ — Backlog (não fazer sem pedido explícito)
 
 - [x] **Issue #126 — contrato sintético offline de importação** — Fixture e testes cobrem identidade estável entre páginas/reentregas, sinal do valor pela direção e `billId` nulo quando ausente; sem integração real.
+- [x] **Issue #126 — importação gratuita por arquivo OFX/CSV** — Leitura local de extratos e faturas, revisão por linha, deduplicação sintética e conciliação com despesas/entradas existentes; sem conexão com provedor.
 - [ ] [HUMAN] **Issue #126 — aceitação real do provedor** — **PRECISA DO DONO** confirmar elegibilidade, custo e cobertura antes de qualquer conta, credencial ou conexão real.
 
 - [x] ~~Auth / login real~~ — JWT em cookie httpOnly; `POST /auth/register|login|logout`, `GET /auth/me`; telas `/login` e `/register` (shadcn Field/Card); rotas do app protegidas.
