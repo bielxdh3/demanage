@@ -85,8 +85,6 @@ export function OpenFinanceSection() {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setLoadError(null);
     void api
       .get<OpenFinanceState>('/open-finance')
       .then(({ data }) => {
@@ -220,7 +218,16 @@ export function OpenFinanceSection() {
       ) : loadError ? (
         <div className='space-y-3'>
           <p role='alert' className='text-sm text-destructive'>{loadError}</p>
-          <Button type='button' variant='outline' className='min-h-11' onClick={() => setReloadKey((value) => value + 1)}>
+          <Button
+            type='button'
+            variant='outline'
+            className='min-h-11'
+            onClick={() => {
+              setLoading(true);
+              setLoadError(null);
+              setReloadKey((value) => value + 1);
+            }}
+          >
             Tentar novamente
           </Button>
         </div>
