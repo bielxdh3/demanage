@@ -1,11 +1,11 @@
+import '@/test-support/db-env';
+
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 
 import { createApp } from '@/app';
-
-import '@/test-support/db-env';
 
 test('Open Finance status and mutations require an authenticated session', async () => {
   const server = createApp({ logRequests: false }).listen(0, '127.0.0.1');
