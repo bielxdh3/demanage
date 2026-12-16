@@ -24,10 +24,13 @@ test('local fake Pluggy state is private, redacted, repeatable, and separate fro
   const createdUserIds: string[] = [];
   let server: ReturnType<ReturnType<typeof createApp>['listen']> | undefined;
   const originalLog = console.log;
+  const originalError = console.error;
   const logLines: string[] = [];
-  console.log = (...values: unknown[]) => {
+  const collectLog = (...values: unknown[]) => {
     logLines.push(values.map(String).join(' '));
   };
+  console.log = collectLog;
+  console.error = collectLog;
 
   try {
     const owner = await prisma.user.create({
@@ -238,6 +241,7 @@ test('local fake Pluggy state is private, redacted, repeatable, and separate fro
     assert.doesNotMatch(logLines.join('\n'), /fake_(client|secret)_/);
   } finally {
     console.log = originalLog;
+    console.error = originalError;
     if (server) {
       await new Promise<void>((resolve, reject) =>
         server!.close((error) => (error ? reject(error) : resolve())),
