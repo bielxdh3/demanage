@@ -2,10 +2,24 @@
 import '@/test-support/db-env';
 
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import test from 'node:test';
 import type { Client } from 'oidc-provider';
 
-import { allowedCimdHosts, classifyOAuthGrantFailure, isAllowedCimdClient, isAllowedCimdClientId } from './provider';
+import { allowedCimdHosts, classifyOAuthGrantFailure, createOAuthProvider, isAllowedCimdClient, isAllowedCimdClientId } from './provider';
+
+test('OAuth provider initializes with the current CIMD draft acknowledgement', () => {
+  const signingKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'jwk' });
+  const provider = createOAuthProvider({
+    issuer: 'https://example.test/oauth',
+    resource: 'https://example.test/api/mcp',
+    cookieKeys: ['test-only-oauth-cookie-key-0123456789'],
+    jwks: { keys: [{ ...signingKey, alg: 'RS256', use: 'sig', kid: 'cimd-ack-test' }] },
+    clients: [],
+  });
+
+  assert.ok(provider);
+});
 
 test('OAuth grant diagnostic classifies auth failures without exposing assertion contents', () => {
   assert.equal(classifyOAuthGrantFailure({ statusCode: 401, error_detail: 'the provided authentication mechanism does not match the registered client authentication method' }), 'auth_method_mismatch');
