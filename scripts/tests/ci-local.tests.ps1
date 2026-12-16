@@ -21,8 +21,6 @@ function Assert-Succeeds([scriptblock]$Action, [string]$Case) {
 }
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$nodeImage = 'node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818'
-$pgAdminImage = 'dpage/pgadmin4:9.20.0@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077'
 if (-not (Get-Command Assert-CiPinnedDependencyReferences -ErrorAction SilentlyContinue)) {
   throw 'The local CI runner does not validate the grouped Docker and Go pins.'
 }
@@ -43,27 +41,49 @@ try {
     Copy-Item -LiteralPath $source -Destination $destination
   }
 
-  $futureNodeImage = 'node:26.16.0-trixie-slim@sha256:' + ('a' * 64)
+  $fixtureSuffix = [guid]::NewGuid().ToString('N')
+  $futureNodeImage = 'node:26.16.0-trixie-slim-fixture-' + $fixtureSuffix + '@sha256:' + ('a' * 64)
   $backendDockerfile = Join-Path $fixtureRoot 'backend/Dockerfile'
   $backendText = Get-Content -LiteralPath $backendDockerfile -Raw
   $frontendDockerfile = Join-Path $fixtureRoot 'frontend/Dockerfile'
   $frontendText = Get-Content -LiteralPath $frontendDockerfile -Raw
+  $backendNodeMatch = [regex]::Match($backendText, '(?m)^FROM\s+(?<reference>node:\S+)')
+  $frontendNodeMatch = [regex]::Match($frontendText, '(?m)^FROM\s+(?<reference>node:\S+)')
+  if (-not $backendNodeMatch.Success -or -not $frontendNodeMatch.Success) { throw 'Node image references are missing from the upgrade fixture.' }
+  $nodeImage = $backendNodeMatch.Groups['reference'].Value
+  $frontendNodeImage = $frontendNodeMatch.Groups['reference'].Value
   $futureBackend = $backendText.Replace($nodeImage, $futureNodeImage)
-  $futureFrontend = $frontendText.Replace($nodeImage, $futureNodeImage)
+  $futureFrontend = $frontendText.Replace($frontendNodeImage, $futureNodeImage)
   if ($futureBackend -ceq $backendText -or $futureFrontend -ceq $frontendText) { throw 'Node upgrade fixture was not changed.' }
   [System.IO.File]::WriteAllText($backendDockerfile, $futureBackend)
   [System.IO.File]::WriteAllText($frontendDockerfile, $futureFrontend)
 
   $composeFile = Join-Path $fixtureRoot 'docker-compose.yml'
   $composeText = Get-Content -LiteralPath $composeFile -Raw
-  $futurePgAdminImage = 'dpage/pgadmin4:9.21.0@sha256:' + ('b' * 64)
+  $futurePgAdminImage = 'dpage/pgadmin4:9.21.0-fixture-' + $fixtureSuffix + '@sha256:' + ('b' * 64)
+  $pgAdminMatch = [regex]::Match($composeText, '(?m)^\s+image:\s*(?<reference>dpage/pgadmin4:\S+)')
+  if (-not $pgAdminMatch.Success) { throw 'pgAdmin image reference is missing from the upgrade fixture.' }
+  $pgAdminImage = $pgAdminMatch.Groups['reference'].Value
   $futureCompose = $composeText.Replace($pgAdminImage, $futurePgAdminImage)
   if ($futureCompose -ceq $composeText) { throw 'pgAdmin upgrade fixture was not changed.' }
   [System.IO.File]::WriteAllText($composeFile, $futureCompose)
 
   $goWorkflow = Join-Path $fixtureRoot '.github/workflows/go.yml'
   $goText = Get-Content -LiteralPath $goWorkflow -Raw
-  $futureGo = $goText.Replace('actions/setup-go@v7', 'actions/setup-go@v8')
+  $setupGoMatches = [regex]::Matches($goText, '(?m)^\s*-\s*uses:\s*(?<reference>actions/setup-go@\S+)')
+  if ($setupGoMatches.Count -eq 0) { throw 'setup-go references are missing from the upgrade fixture.' }
+  $setupGoReferences = @($setupGoMatches | ForEach-Object { $_.Groups['reference'].Value } | Select-Object -Unique)
+  $setupGoMajors = @($setupGoReferences | ForEach-Object {
+    $majorMatch = [regex]::Match($_, '^actions/setup-go@v(?<major>[1-9][0-9]*)$')
+    if (-not $majorMatch.Success) { throw 'Cannot derive a major-version setup-go pin from the upgrade fixture.' }
+    [int]$majorMatch.Groups['major'].Value
+  })
+  $futureSetupGoMajor = [int](($setupGoMajors | Measure-Object -Maximum).Maximum) + 1
+  $futureSetupGoReference = "actions/setup-go@v$futureSetupGoMajor"
+  $futureGo = $goText
+  foreach ($setupGoReference in $setupGoReferences) {
+    $futureGo = $futureGo.Replace($setupGoReference, $futureSetupGoReference)
+  }
   if ($futureGo -ceq $goText) { throw 'setup-go upgrade fixture was not changed.' }
   [System.IO.File]::WriteAllText($goWorkflow, $futureGo)
   Assert-Succeeds { Assert-CiPinnedDependencyReferences $fixtureRoot } 'valid future Docker and Go pins accepted'
@@ -90,7 +110,7 @@ try {
   Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'pgAdmin image without digest rejected'
   [System.IO.File]::WriteAllText($composeFile, $futureCompose)
 
-  $unpinnedGo = $futureGo.Replace('actions/setup-go@v8', 'actions/setup-go@main')
+  $unpinnedGo = $futureGo.Replace($futureSetupGoReference, 'actions/setup-go@main')
   if ($unpinnedGo -ceq $futureGo) { throw 'setup-go pin fixture was not changed.' }
   [System.IO.File]::WriteAllText($goWorkflow, $unpinnedGo)
   Assert-Throws { Assert-CiPinnedDependencyReferences $fixtureRoot } 'unpinned setup-go action rejected'
