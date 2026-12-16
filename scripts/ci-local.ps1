@@ -57,6 +57,83 @@ function Assert-MigrationTimestamps([string]$MigrationsDirectory) {
   }
 }
 
+function Assert-CiDependabotDockerNodeUpdatesGrouped([string]$RepositoryRoot) {
+  $dependabotPath = Join-Path $RepositoryRoot '.github/dependabot.yml'
+  $dependabotConfig = Get-Content -LiteralPath $dependabotPath -Raw
+  $dockerUpdates = [regex]::Matches(
+    $dependabotConfig,
+    '(?ms)^  - package-ecosystem:[ \t]*"docker"[ \t]*\r?\n(?<block>.*?)(?=^  - package-ecosystem:|\z)'
+  )
+  if ($dockerUpdates.Count -ne 1) {
+    throw 'Dependabot must group Docker updates for both Node image directories in one entry.'
+  }
+
+  $dockerBlock = $dockerUpdates[0].Groups['block'].Value
+  $directoryMatches = [regex]::Matches($dockerBlock, '(?m)^      -[ \t]*"(?<path>/[^"\r\n]+)"[ \t]*$')
+  $directories = @($directoryMatches | ForEach-Object { $_.Groups['path'].Value } | Sort-Object -Unique)
+  if ($directories.Count -ne 2 -or $directories -cnotcontains '/backend' -or $directories -cnotcontains '/frontend') {
+    throw 'Dependabot Docker updates must cover both /backend and /frontend.'
+  }
+
+  $nodeImageGroup = [regex]::Match(
+    $dockerBlock,
+    '(?ms)^      node-images:[ \t]*\r?\n(?<group>.*?)(?=^      [A-Za-z0-9_-]+:|\z)'
+  )
+  $group = $nodeImageGroup.Groups['group'].Value
+  if (-not $nodeImageGroup.Success -or
+      $group -cnotmatch '(?m)^        group-by:[ \t]*"?dependency-name"?[ \t]*$' -or
+      $group -cnotmatch '(?m)^          -[ \t]*"\*"[ \t]*$' -or
+      $group -cnotmatch '(?m)^          -[ \t]*"major"[ \t]*$' -or
+      $group -cnotmatch '(?m)^          -[ \t]*"minor"[ \t]*$' -or
+      $group -cnotmatch '(?m)^          -[ \t]*"patch"[ \t]*$') {
+    throw 'Dependabot Docker Node image updates must group major, minor, and patch versions across both directories.'
+  }
+}
+
+function Assert-CiPinnedDependencyReferences([string]$RepositoryRoot) {
+  $nodeImages = @()
+  foreach ($relativePath in @('backend/Dockerfile', 'frontend/Dockerfile')) {
+    $dockerfile = Get-Content -LiteralPath (Join-Path $RepositoryRoot $relativePath) -Raw
+    $nodeMatches = [regex]::Matches($dockerfile, '(?m)^FROM\s+(?<reference>node:\S+)')
+    if ($nodeMatches.Count -ne 1) {
+      throw "Expected one Node image in $relativePath."
+    }
+    $nodeImage = $nodeMatches[0].Groups['reference'].Value
+    if ($nodeImage -cnotmatch '^node:[^@\s]+@sha256:[0-9a-f]{64}$') {
+      throw "Node image in $relativePath must include a SHA-256 digest."
+    }
+    $nodeImages += $nodeImage
+  }
+  if ($nodeImages[0] -cne $nodeImages[1]) {
+    throw 'Backend and frontend Node images must use the same tag and digest.'
+  }
+
+  $service = ''
+  $pgAdminImages = @()
+  foreach ($line in Get-Content -LiteralPath (Join-Path $RepositoryRoot 'docker-compose.yml')) {
+    if ($line -match '^  (?<name>[A-Za-z0-9_-]+):\s*$') {
+      $service = $Matches.name
+      continue
+    }
+    if ($service -ceq 'pgadmin' -and $line -match '^\s+image:\s*(?<reference>\S+)\s*$') {
+      $pgAdminImages += $Matches.reference
+    }
+  }
+  if ($pgAdminImages.Count -ne 1 -or $pgAdminImages[0] -cnotmatch '^dpage/pgadmin4:[^@\s]+@sha256:[0-9a-f]{64}$') {
+    throw 'The pgAdmin image in docker-compose.yml must include a SHA-256 digest.'
+  }
+
+  $goWorkflow = Get-Content -LiteralPath (Join-Path $RepositoryRoot '.github/workflows/go.yml') -Raw
+  $setupGoMatches = [regex]::Matches($goWorkflow, '(?m)^\s*-\s*uses:\s*(?<reference>actions/setup-go@\S+)')
+  $setupGoReferences = @($setupGoMatches | ForEach-Object { $_.Groups['reference'].Value })
+  $unpinnedSetupGoReferences = @($setupGoReferences | Where-Object { $_ -cnotmatch '^actions/setup-go@v[1-9][0-9]*$' })
+  if ($setupGoReferences.Count -lt 1 -or $unpinnedSetupGoReferences.Count -gt 0) {
+    throw 'The Go workflow must use a major-version pin for actions/setup-go.'
+  }
+
+  Assert-CiDependabotDockerNodeUpdatesGrouped $RepositoryRoot
+}
+
 function Invoke-CiStep(
   [string]$Name,
   [string]$Executable,
@@ -167,8 +244,9 @@ $ciCommit = $null
 
 try {
   Assert-NoInheritedDatabaseUrls
+  Assert-CiPinnedDependencyReferences $repoRoot
   if ($GuardOnly) {
-    Write-Host 'CI guard OK: no inherited database URLs. Full runs provision both disposable databases.'
+    Write-Host 'CI guards OK: grouped Docker and Go pins valid; no inherited database URLs.'
     exit 0
   }
 
