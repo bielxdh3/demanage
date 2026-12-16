@@ -15,7 +15,10 @@ import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
 import { formatCurrency } from '@/lib/format';
-import { isFakePluggyKey } from '@/lib/open-finance-validation';
+import {
+  clearSubmittedCredentialValue,
+  isFakePluggyKey,
+} from '@/lib/open-finance-validation';
 
 type FakePluggySnapshot = {
   provider: 'fake-pluggy-local';
@@ -135,17 +138,20 @@ export function OpenFinanceSection() {
 
     setShowErrorSummary(false);
     setBusy('save');
+    const submittedCredentials = { clientId, clientSecret };
     try {
       const { data } = await api.put<OpenFinanceState>('/open-finance/credentials', {
-        clientId,
-        clientSecret,
+        ...submittedCredentials,
       });
       setStatus(data);
-      setClientId('');
-      setClientSecret('');
+      setClientId((currentValue) =>
+        clearSubmittedCredentialValue(currentValue, submittedCredentials.clientId),
+      );
+      setClientSecret((currentValue) =>
+        clearSubmittedCredentialValue(currentValue, submittedCredentials.clientSecret),
+      );
       setShowSecret(false);
-      setFieldErrors({});
-      setNotice('Chaves sintéticas salvas. Elas não serão exibidas novamente.');
+      setNotice('Chaves enviadas foram salvas. Os valores enviados não serão exibidos novamente.');
     } catch (error) {
       setActionError(getApiErrorMessage(error, 'Não foi possível salvar as chaves sintéticas. Revise os valores e tente novamente.'));
     } finally {

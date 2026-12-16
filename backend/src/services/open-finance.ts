@@ -19,8 +19,48 @@ export type OpenFinanceState = {
   snapshot: FakePluggySnapshot | null;
 };
 
+type SnapshotUpdateArgs = {
+  where: {
+    id: string;
+    userId: string;
+    credentialsCiphertext: string;
+  };
+  data: {
+    snapshot: Prisma.InputJsonValue;
+    syncedAt: Date;
+  };
+};
+
+type SnapshotUpdater = (args: SnapshotUpdateArgs) => Promise<{ count: number }>;
+
 function emptyState(enabled: boolean): OpenFinanceState {
   return { enabled, configured: false, syncedAt: null, snapshot: null };
+}
+
+export async function persistFakePluggySnapshotIfCurrent(
+  userId: string,
+  connection: { id: string; credentialsCiphertext: string },
+  snapshot: FakePluggySnapshot,
+  syncedAt: Date,
+  update: SnapshotUpdater = (args) =>
+    prisma.openFinanceConnection.updateMany(args),
+) {
+  const result = await update({
+    where: {
+      id: connection.id,
+      userId,
+      credentialsCiphertext: connection.credentialsCiphertext,
+    },
+    data: {
+      snapshot: snapshot as Prisma.InputJsonValue,
+      syncedAt,
+    },
+  });
+  if (result.count !== 1) {
+    throw conflict(
+      'As chaves foram alteradas durante a sincronização; tente novamente',
+    );
+  }
 }
 
 export function isOpenFinanceLocalDemoEnabled() {
@@ -117,13 +157,12 @@ export async function syncFakePluggy(
   }
 
   const syncedAt = new Date();
-  await prisma.openFinanceConnection.update({
-    where: { userId },
-    data: {
-      snapshot: snapshot as Prisma.InputJsonValue,
-      syncedAt,
-    },
-  });
+  await persistFakePluggySnapshotIfCurrent(
+    userId,
+    connection,
+    snapshot,
+    syncedAt,
+  );
 
   return {
     enabled: true,

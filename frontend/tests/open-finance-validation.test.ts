@@ -20,3 +20,15 @@ test('fake Pluggy keys accept bounded synthetic values only', async () => {
   assert.equal(isFakePluggyKey(`fake_${'a'.repeat(124)}`), false);
   assert.equal(isFakePluggyKey('fake_client_with spaces'), false);
 });
+
+test('successful save clears only credential values included in that request', async () => {
+  const { clearSubmittedCredentialValue } = await loadValidation();
+  const submitted = 'fake_client_12345678';
+  const editedWhileSaving = 'fake_client_87654321';
+
+  assert.equal(clearSubmittedCredentialValue(submitted, submitted), '');
+  assert.equal(
+    clearSubmittedCredentialValue(editedWhileSaving, submitted),
+    editedWhileSaving,
+  );
+});

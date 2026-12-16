@@ -35,3 +35,37 @@ test('local demo is disabled by default and cannot be enabled in production', as
     else process.env.OPEN_FINANCE_LOCAL_DEMO_ENABLED = previousEnabled;
   }
 });
+
+test('snapshot write conflicts if credentials changed after the sync read', async () => {
+  const { persistFakePluggySnapshotIfCurrent } = await loadOpenFinanceService();
+  const connection = {
+    id: 'synthetic-connection-id',
+    credentialsCiphertext: 'old-ciphertext',
+  };
+  const snapshot = {
+    provider: 'fake-pluggy-local' as const,
+    accounts: [],
+    transactions: [],
+    bills: [],
+  };
+  let writeWhere: unknown;
+
+  await assert.rejects(
+    persistFakePluggySnapshotIfCurrent(
+      'synthetic-user',
+      connection,
+      snapshot,
+      new Date(),
+      async (args) => {
+        writeWhere = args.where;
+        return { count: 0 };
+      },
+    ),
+    /As chaves foram alteradas durante a sincronização/,
+  );
+  assert.deepEqual(writeWhere, {
+    id: connection.id,
+    userId: 'synthetic-user',
+    credentialsCiphertext: connection.credentialsCiphertext,
+  });
+});
