@@ -1,4 +1,3 @@
-import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -11,6 +10,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -223,14 +223,14 @@ export function FileStatementImportDialog({
   const [readError, setReadError] = useState('');
   const [billingWarning, setBillingWarning] = useState('');
 
-  const expenses = expensesQuery.data ?? [];
-  const entries = entriesQuery.data ?? [];
+  const expenses = expensesQuery.data;
+  const entries = entriesQuery.data;
   const records = useMemo(
-    () => makeExistingRecords(expenses, entries),
+    () => makeExistingRecords(expenses ?? [], entries ?? []),
     [expenses, entries],
   );
   const importedMarkers = useMemo(
-    () => readImportedMarkers(expenses, entries),
+    () => readImportedMarkers(expenses ?? [], entries ?? []),
     [expenses, entries],
   );
 
