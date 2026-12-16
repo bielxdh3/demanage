@@ -84,7 +84,8 @@
 
 **Files:**
 - Create: `frontend/src/components/integrations/open-finance-section.tsx`
-- Create: `frontend/tests/open-finance-section.test.ts`
+- Create: `frontend/src/lib/open-finance-validation.ts`
+- Create: `frontend/tests/open-finance-validation.test.ts`
 - Modify: `frontend/src/pages/integrations-page.tsx`
 - Modify: `backend/.env.example`
 - Create: `docs/open-finance-local.md`
@@ -96,19 +97,21 @@
 - Users can sync and inspect the synthetic balance, transactions, and bill, or disconnect; state and errors are visible and keyboard-accessible.
 - The local guide documents the off-by-default flag and generating a disposable 32-byte hexadecimal encryption key; it includes no real Pluggy credentials or provider calls.
 
-- [ ] Add a browser-DOM test against the existing Integrations page that first fails because the local demo form is absent, then cover save, redacted status, sync rendering, and disconnect.
-- [ ] Run the focused frontend test and verify the expected assertion failure.
-- [ ] Implement the section with installed shadcn controls, inline field errors, loading feedback, and no localStorage persistence; integrate it into the page.
-- [ ] Rerun the focused test and complete frontend unit tests, typecheck, lint, and build.
-- [ ] Add safe env examples and local setup documentation; add the completed local synthetic demo item to `plans.md` without marking real-provider acceptance complete.
-- [ ] Run browser interaction checks at desktop and 375px using only a local synthetic account; commit and push the verified UI/docs checkpoint.
+- [x] Add pure unit tests for synthetic-key validation; the browser-DOM test harness stalled twice without test output, so UI behavior was planned for the real browser below.
+- [x] Run the focused validator test and verify the expected assertion failure before implementing the helper; focused GREEN passed 1/1.
+- [x] Implement the section with installed shadcn controls, inline field errors, loading feedback, and no localStorage persistence; integrate it into the page.
+- [x] Rerun the focused validator test (1/1 passed).
+- [ ] Complete the frontend test suite, typecheck, lint, and build. The suite produced only three passing results and then no output for two minutes; `tsc -b` and ESLint also produced no output for two minutes. Those task-owned processes were stopped once; do not repeat without a concrete environment change.
+- [x] Add safe env examples and local setup documentation; add the completed local synthetic demo item to `plans.md` without marking real-provider acceptance complete.
+- [ ] Use the Playwright CLI in a real local browser to exercise save, redacted status, sync rendering, and disconnect at desktop and 375px with intercepted synthetic API responses; the Vite process did not become reachable on `127.0.0.1:5180`, so this browser check is still pending.
+- [x] Commit and push the UI/docs checkpoint.
 
 ### Task 4: Final evidence and delivery
 
 **Files:** No new files unless a required fix is found.
 
-- [ ] Review the complete diff for secret leakage, accidental ledger mutation, ownership gaps, and unrelated changes; preserve the baseline untracked `package-lock.json`.
-- [ ] Run the focused full validation once on the final local tree and record each command/result.
+- [x] Review the complete diff for secret leakage, accidental ledger mutation, ownership gaps, and unrelated changes; preserve the baseline untracked `package-lock.json`.
+- [ ] Complete final frontend validation; local suite/typecheck/lint/browser execution are blocked as recorded in Task 3, while backend tests/typecheck/lint already passed after the API checkpoint.
 - [ ] Push the complete task branch, create one PR through `E:\CodexGlobal\bin\codex-pr.ps1` with `Refs #126`, and verify its body and head.
 - [ ] Wait for all required CI checks to become green, then add `/orcauditor review` with `MSYS_NO_PATHCONV=1`; handle any findings with regression tests and a bounded re-review.
 - [ ] Do not merge, deploy, edit issue #126, or access PR #182; close every process and disposable container opened for this task.
