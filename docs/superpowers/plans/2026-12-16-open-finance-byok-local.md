@@ -52,7 +52,7 @@
 - [x] Run `pnpm --dir backend exec tsx --test src/lib/open-finance-credentials.test.ts src/lib/fake-pluggy.test.ts`; expect assertion failures because the helpers do not exist yet.
 - [x] Implement only the tested AES-GCM, credential parser, and in-process fixture behavior using Node crypto and checked-in synthetic values.
 - [x] Rerun those tests, then run `pnpm --dir backend test:unit`.
-- [ ] Commit and push the verified backend helper checkpoint.
+- [x] Commit and push the verified backend helper checkpoint (`e2181a0`).
 
 ### Task 2: Per-user persistence and authenticated API
 
@@ -60,8 +60,10 @@
 - Modify: `backend/prisma/schema.prisma`, `backend/src/routes/index.ts`
 - Create: `backend/prisma/migrations/20261216170000_open_finance_local_demo/migration.sql`
 - Create: `backend/src/routes/open-finance.ts`
-- Create: `backend/src/lib/open-finance.test.ts`
-- Create: `backend/src/lib/open-finance.itest.ts`
+- Create: `backend/src/routes/open-finance.test.ts`
+- Create: `backend/src/services/open-finance.ts`
+- Create: `backend/src/services/open-finance.test.ts`
+- Create: `backend/src/services/open-finance.itest.ts`
 - Modify: `backend/src/app.test.ts` only if route mounting needs a focused contract assertion.
 
 **Interfaces:**
@@ -71,11 +73,12 @@
 - `DELETE /open-finance/credentials` removes the current user's encrypted credentials and snapshot; deletion remains available when the feature flag is off.
 - `OpenFinanceConnection` is unique per user, cascades with the user, and stores encrypted credential text, nullable JSON snapshot, and nullable sync time.
 
-- [ ] Write authenticated API tests first for unauthenticated denial, feature flag behavior, credential redaction, owner isolation, repeated sync, disconnect, and unchanged ledger row counts; use only the disposable database and fake credentials.
-- [ ] Run the focused integration test and confirm expected HTTP assertion failures while the routes are absent.
-- [ ] Add the additive Prisma model/migration and implement the routes using `requireAuth`, existing CSRF middleware, the local-only flag, and per-user Prisma predicates.
-- [ ] Generate the Prisma client, apply migrations only to `demanage_backend_test`, and rerun the focused integration tests; then run backend unit tests, typecheck, and lint.
-- [ ] Commit and push the verified API checkpoint.
+- [x] Write route boundary and feature-gate unit tests first, plus PostgreSQL integration tests for credential redaction, owner isolation, repeated sync, disconnect, and unchanged ledger rows; use only the disposable database and fake credentials.
+- [x] Run the route boundary tests and confirm expected HTTP assertion failures while the routes are absent. The local PostgreSQL container did not finish `initdb`; do not try another local container variant.
+- [x] Add the additive Prisma model/migration and implement the routes using `requireAuth`, existing CSRF middleware, the local-only flag, and per-user Prisma predicates.
+- [x] Generate the Prisma client, run `prisma validate`, backend unit tests, typecheck, and lint locally.
+- [x] Commit and push the API checkpoint.
+- [ ] Verify hosted CI applies migrations only to `demanage_backend_test` and passes the PostgreSQL integration tests before marking this task complete.
 
 ### Task 3: User interface, local setup, and roadmap
 

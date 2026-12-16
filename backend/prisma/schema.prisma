@@ -116,6 +116,7 @@ model User {
   assetTransactions     AssetTransaction[]
   patrimonySettings     PatrimonySettings?
   trustedLoginDevices   TrustedLoginDevice[]
+  openFinanceConnection OpenFinanceConnection?
 }
 
 // Explicitly enrolled, high-entropy possession factor. Only the keyed hash
@@ -268,6 +269,17 @@ model OAuthConnection {
 
   @@unique([userId, clientId])
   @@index([userId, revokedAt])
+}
+
+model OpenFinanceConnection {
+  id                    String    @id @default(uuid())
+  userId                String    @unique
+  credentialsCiphertext String    @db.Text
+  snapshot              Json?
+  syncedAt              DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Expense {
