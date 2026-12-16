@@ -53,6 +53,25 @@ export type StatementMatch = {
   expectedUpdatedAt?: string;
 };
 
+export type StatementRowDecision = 'import' | 'ignore' | `match:${string}`;
+
+export function defaultStatementDecision(row: {
+  matches: StatementMatch[];
+  duplicatedInFile: boolean;
+  importedBefore: boolean;
+}): StatementRowDecision {
+  if (row.duplicatedInFile) return 'ignore';
+  const pendingUpdate = row.matches.find((match) =>
+    match.confidence === 'exact' && (row.importedBefore
+      ? match.needsReceiptConfirmation
+      : match.needsReceiptConfirmation || match.needsPaymentConfirmation),
+  );
+  if (pendingUpdate) return `match:${pendingUpdate.id}`;
+  if (row.importedBefore) return 'ignore';
+  const exact = row.matches.find((match) => match.confidence === 'exact');
+  return exact ? `match:${exact.id}` : 'import';
+}
+
 const MAX_FILE_CHARACTERS = 5 * 1024 * 1024;
 const MAX_TRANSACTIONS = 2_000;
 const MAX_DESCRIPTION_LENGTH = 160;

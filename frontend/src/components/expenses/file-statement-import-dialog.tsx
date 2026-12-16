@@ -38,10 +38,12 @@ import { createExpense, markExpensePaid } from '@/lib/expenses-api';
 import { invalidateDomain, queryKeys } from '@/lib/query-keys';
 import {
   createStatementImportMarker,
+  defaultStatementDecision,
   type ExistingStatementRecord,
   findStatementMatches,
   parseStatementText,
   type StatementMatch,
+  type StatementRowDecision as RowDecision,
   type StatementTransaction,
 } from '@/lib/statement-file-import';
 import type { Card } from '@/types/finance';
@@ -53,7 +55,6 @@ type FileImportDialogProps = {
 };
 
 type ImportKind = 'bank' | 'card';
-type RowDecision = 'import' | 'ignore' | `match:${string}`;
 type RowOutcome = {
   state: 'imported' | 'reconciled' | 'failed' | 'confirm-receipt';
   message?: string;
@@ -101,17 +102,6 @@ function apiErrorMessage(error: unknown) {
   return 'Não foi possível salvar esta movimentação. Tente novamente.';
 }
 
-function defaultDecision(row: Omit<ReviewRow, 'decision' | 'outcome'>): RowDecision {
-  if (row.duplicatedInFile) return 'ignore';
-  const pendingUpdate = row.matches.find((match) =>
-    match.needsReceiptConfirmation || match.needsPaymentConfirmation,
-  );
-  if (pendingUpdate) return `match:${pendingUpdate.id}`;
-  if (row.importedBefore) return 'ignore';
-  const exact = row.matches.find((match) => match.confidence === 'exact');
-  return exact ? `match:${exact.id}` : 'import';
-}
-
 function outcomeLabel(row: ReviewRow, decision: RowDecision, kind: ImportKind) {
   if (row.outcome?.state === 'imported') return 'Importada';
   if (row.outcome?.state === 'reconciled') return 'Conciliada';
@@ -140,11 +130,6 @@ function decisionFor(row: ReviewRow, kind: ImportKind, value: string) {
     return value as RowDecision;
   }
   return 'ignore' as const;
-}
-
-function initialDecision(row: Omit<ReviewRow, 'decision' | 'outcome'>, kind: ImportKind): RowDecision {
-  if (kind === 'card' && row.transaction.direction === 'credit') return 'ignore';
-  return defaultDecision(row);
 }
 
 function makeExistingRecords(
@@ -249,15 +234,10 @@ export function FileStatementImportDialog({
         duplicatedInFile,
         importedBefore: importedMarkers.has(row.marker),
       };
-      const pendingReceipt = base.matches.find((match) => match.needsReceiptConfirmation);
       const savedDecision = decisions[row.key];
       const decision: RowDecision = base.duplicatedInFile || isCardCredit(base, kind)
         ? 'ignore'
-        : base.importedBefore
-          ? pendingReceipt
-            ? `match:${pendingReceipt.id}`
-            : 'ignore'
-          : savedDecision ?? initialDecision(base, kind);
+        : savedDecision ?? defaultStatementDecision(base);
       const storedOutcome = outcomes[row.key];
       const outcome = base.importedBefore &&
         storedOutcome?.state === 'failed'

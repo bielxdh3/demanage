@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   createStatementImportMarker,
+  defaultStatementDecision,
   findStatementMatches,
   parseStatementText,
 } from '../src/lib/statement-file-import.ts';
@@ -318,6 +319,100 @@ test('matching an unpaid monthly expense can register the statement payment', ()
   );
 
   assert.equal(itemAt(matches, 0).needsPaymentConfirmation, true);
+});
+
+test('possible payment matches are not selected for financial updates by default', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount\n2026-12-15,Café do bairro,-25.40',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+
+  const matches = findStatementMatches(
+    transaction,
+    [
+      {
+        id: 'expense-unrelated',
+        kind: 'expense',
+        name: 'Aluguel',
+        amount: 25.4,
+        frequency: 'mensal',
+        hasCashComponent: true,
+        occurredAt: '2026-12-14',
+      },
+    ],
+    { kind: 'bank' },
+  );
+
+  assert.equal(itemAt(matches, 0).confidence, 'possible');
+  assert.equal(itemAt(matches, 0).needsPaymentConfirmation, true);
+  assert.equal(defaultStatementDecision({
+    matches,
+    duplicatedInFile: false,
+    importedBefore: false,
+  }), 'import');
+});
+
+test('possible pending receipts on previously imported rows require explicit selection', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount\n2026-12-15,Bônus inesperado,130.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+
+  const matches = findStatementMatches(
+    transaction,
+    [
+      {
+        id: 'entry-unrelated',
+        kind: 'entry',
+        name: 'Freelance mensal',
+        amount: 130,
+        frequency: 'mensal',
+        date: '2026-12-14',
+        updatedAt: '2026-12-15T12:00:00.000Z',
+        receipts: [],
+      },
+    ],
+    { kind: 'bank' },
+  );
+
+  assert.equal(itemAt(matches, 0).confidence, 'possible');
+  assert.equal(itemAt(matches, 0).needsReceiptConfirmation, true);
+  assert.equal(defaultStatementDecision({
+    matches,
+    duplicatedInFile: false,
+    importedBefore: true,
+  }), 'ignore');
+});
+
+test('exact pending receipts remain selected for previously imported rows', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount\n2026-12-14,Freelance exemplo,130.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+
+  const matches = findStatementMatches(
+    transaction,
+    [
+      {
+        id: 'entry-exact',
+        kind: 'entry',
+        name: 'Freelance exemplo',
+        amount: 130,
+        frequency: 'mensal',
+        date: '2026-12-14',
+        updatedAt: '2026-12-15T12:00:00.000Z',
+        receipts: [],
+      },
+    ],
+    { kind: 'bank' },
+  );
+
+  assert.equal(itemAt(matches, 0).confidence, 'exact');
+  assert.equal(defaultStatementDecision({
+    matches,
+    duplicatedInFile: false,
+    importedBefore: true,
+  }), 'match:entry-exact');
 });
 
 test('matching an already received entry does not ask to record it twice', () => {
