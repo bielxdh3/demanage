@@ -10,6 +10,7 @@ import financialHistoryRoutes from './financial-history';
 import healthRoutes from './health';
 import jobsRoutes from './jobs';
 import marketRoutes from './market';
+import openFinanceRoutes from './open-finance';
 import patrimonyRoutes from './patrimony';
 import piggyBanksRoutes from './piggy-banks';
 
@@ -25,6 +26,7 @@ api.use('/cards', cardsRoutes);
 api.use('/custom-tags', customTagsRoutes);
 api.use('/piggy-banks', piggyBanksRoutes);
 api.use('/market', marketRoutes);
+api.use('/open-finance', openFinanceRoutes);
 api.use('/assets', assetsRoutes);
 api.use('/patrimony', patrimonyRoutes);
 
