@@ -56,12 +56,13 @@ updates:
       timezone: "America/Porto_Velho"
     open-pull-requests-limit: 5
     groups:
-      minor-and-patch:
+      node-images:
         applies-to: "version-updates"
         group-by: "dependency-name"
         patterns:
           - "*"
         update-types:
+          - "major"
           - "minor"
           - "patch"
 

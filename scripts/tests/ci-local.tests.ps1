@@ -60,6 +60,11 @@ updates:
   Assert-Throws { Assert-CiDependabotDockerNodeUpdatesGrouped $fixtureRoot } 'separate Dependabot Docker updates rejected'
   [System.IO.File]::WriteAllText($dependabotFile, $groupedDependabotConfig)
 
+  $majorUpdatesMissing = $groupedDependabotConfig.Replace('          - "major"', '')
+  [System.IO.File]::WriteAllText($dependabotFile, $majorUpdatesMissing)
+  Assert-Throws { Assert-CiDependabotDockerNodeUpdatesGrouped $fixtureRoot } 'Docker major updates must be grouped across both files'
+  [System.IO.File]::WriteAllText($dependabotFile, $groupedDependabotConfig)
+
   $fixtureSuffix = [guid]::NewGuid().ToString('N')
   $futureNodeImage = 'node:26.16.0-trixie-slim-fixture-' + $fixtureSuffix + '@sha256:' + ('a' * 64)
   $backendDockerfile = Join-Path $fixtureRoot 'backend/Dockerfile'

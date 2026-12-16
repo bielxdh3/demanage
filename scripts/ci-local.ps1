@@ -75,17 +75,18 @@ function Assert-CiDependabotDockerNodeUpdatesGrouped([string]$RepositoryRoot) {
     throw 'Dependabot Docker updates must cover both /backend and /frontend.'
   }
 
-  $minorAndPatchGroup = [regex]::Match(
+  $nodeImageGroup = [regex]::Match(
     $dockerBlock,
-    '(?ms)^      minor-and-patch:[ \t]*\r?\n(?<group>.*?)(?=^      [A-Za-z0-9_-]+:|\z)'
+    '(?ms)^      node-images:[ \t]*\r?\n(?<group>.*?)(?=^      [A-Za-z0-9_-]+:|\z)'
   )
-  $group = $minorAndPatchGroup.Groups['group'].Value
-  if (-not $minorAndPatchGroup.Success -or
+  $group = $nodeImageGroup.Groups['group'].Value
+  if (-not $nodeImageGroup.Success -or
       $group -cnotmatch '(?m)^        group-by:[ \t]*"?dependency-name"?[ \t]*$' -or
       $group -cnotmatch '(?m)^          -[ \t]*"\*"[ \t]*$' -or
+      $group -cnotmatch '(?m)^          -[ \t]*"major"[ \t]*$' -or
       $group -cnotmatch '(?m)^          -[ \t]*"minor"[ \t]*$' -or
       $group -cnotmatch '(?m)^          -[ \t]*"patch"[ \t]*$') {
-    throw 'Dependabot minor and patch Docker updates must group matching image names across directories.'
+    throw 'Dependabot Docker Node image updates must group major, minor, and patch versions across both directories.'
   }
 }
 
