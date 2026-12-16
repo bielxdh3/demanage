@@ -1,3 +1,4 @@
+/* eslint-disable simple-import-sort/imports -- db-env must load before importing the Prisma-backed service */
 import '@/test-support/db-env';
 
 import assert from 'node:assert/strict';
