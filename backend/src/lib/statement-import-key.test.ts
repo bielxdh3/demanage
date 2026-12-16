@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   isStatementImportKey,
   statementImportKeyFromNotes,
-} from './statement-import-key.ts';
+} from './statement-import-key';
 
 test('statement import keys are fixed-format and recoverable from legacy notes', () => {
   const marker = `arquivo-import:${'b'.repeat(64)}`;
