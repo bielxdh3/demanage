@@ -7,6 +7,12 @@ import {
   parseStatementText,
 } from '../src/lib/statement-file-import.ts';
 
+function itemAt<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  assert.ok(item, `Expected an item at index ${index}`);
+  return item;
+}
+
 test('OFX statement rows keep stable identities and signed BRL values', async () => {
   const ofx = `
     <OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS>
@@ -25,17 +31,19 @@ test('OFX statement rows keep stable identities and signed BRL values', async ()
 
   assert.deepEqual(result.errors, []);
   assert.equal(result.transactions.length, 2);
-  assert.equal(result.transactions[0].date, '2026-12-14');
-  assert.equal(result.transactions[0].description, 'Mercado exemplo');
-  assert.equal(result.transactions[0].signedAmount, '-25.40');
-  assert.equal(result.transactions[0].direction, 'debit');
-  assert.equal(result.transactions[0].billId, null);
+  const first = itemAt(result.transactions, 0);
+  const second = itemAt(result.transactions, 1);
+  assert.equal(first.date, '2026-12-14');
+  assert.equal(first.description, 'Mercado exemplo');
+  assert.equal(first.signedAmount, '-25.40');
+  assert.equal(first.direction, 'debit');
+  assert.equal(first.billId, null);
   assert.equal(
-    result.transactions[0].recordIdentity,
+    first.recordIdentity,
     JSON.stringify(['file:bank:ofx', 'synthetic-account', 'synthetic-001']),
   );
-  assert.equal(result.transactions[1].signedAmount, '130.00');
-  assert.equal(result.transactions[1].direction, 'credit');
+  assert.equal(second.signedAmount, '130.00');
+  assert.equal(second.direction, 'credit');
 });
 
 test('OFX SGML rows without closing tags are parsed as separate transactions', () => {
@@ -76,6 +84,16 @@ test('OFX SGML rows without closing tags are parsed as separate transactions', (
   ]);
 });
 
+test('OFX entity decoding does not decode nested entities twice', () => {
+  const result = parseStatementText(
+    '<STMTTRN><DTPOSTED>20261214<TRNAMT>-2.00<NAME>&amp;lt;tag&amp;gt;</STMTTRN>',
+    { format: 'ofx', kind: 'bank', accountId: 'synthetic-account' },
+  );
+  const transaction = itemAt(result.transactions, 0);
+
+  assert.equal(transaction.description, '&lt;tag&gt;');
+});
+
 test('CSV supports Brazilian amounts and positive card purchases', () => {
   const csv = [
     'Data;Descrição;Valor;ID',
@@ -91,11 +109,13 @@ test('CSV supports Brazilian amounts and positive card purchases', () => {
   });
 
   assert.deepEqual(result.errors, []);
-  assert.equal(result.transactions[0].description, 'Mercado, centro');
-  assert.equal(result.transactions[0].signedAmount, '-1234.56');
-  assert.equal(result.transactions[0].direction, 'debit');
-  assert.equal(result.transactions[1].signedAmount, '35.90');
-  assert.equal(result.transactions[1].direction, 'credit');
+  const first = itemAt(result.transactions, 0);
+  const second = itemAt(result.transactions, 1);
+  assert.equal(first.description, 'Mercado, centro');
+  assert.equal(first.signedAmount, '-1234.56');
+  assert.equal(first.direction, 'debit');
+  assert.equal(second.signedAmount, '35.90');
+  assert.equal(second.direction, 'credit');
 });
 
 test('CSV accepts common bank headings with separate debit and credit columns', () => {
@@ -157,8 +177,8 @@ test('CSV reports malformed rows instead of silently treating them as zero', () 
 
   assert.equal(result.transactions.length, 0);
   assert.equal(result.errors.length, 2);
-  assert.match(result.errors[0].message, /valor|colunas/i);
-  assert.match(result.errors[1].message, /data/i);
+  assert.match(itemAt(result.errors, 0).message, /valor|colunas/i);
+  assert.match(itemAt(result.errors, 1).message, /data/i);
 });
 
 test('CSV rejects dates with trailing invalid characters', () => {
@@ -168,7 +188,7 @@ test('CSV rejects dates with trailing invalid characters', () => {
   );
 
   assert.equal(result.transactions.length, 0);
-  assert.match(result.errors[0].message, /data/i);
+  assert.match(itemAt(result.errors, 0).message, /data/i);
 });
 
 test('CSV rejects amounts above the finance API decimal limit', () => {
@@ -178,7 +198,7 @@ test('CSV rejects amounts above the finance API decimal limit', () => {
   );
 
   assert.equal(result.transactions.length, 0);
-  assert.match(result.errors[0].message, /valor/i);
+  assert.match(itemAt(result.errors, 0).message, /valor/i);
 });
 
 test('CSV rejects files above the transaction row limit before building review data', () => {
@@ -195,14 +215,14 @@ test('CSV rejects files above the transaction row limit before building review d
 
   assert.equal(result.transactions.length, 0);
   assert.equal(result.errors.length, 1);
-  assert.match(result.errors[0].message, /2000 movimentações/);
+  assert.match(itemAt(result.errors, 0).message, /2000 movimentações/);
 });
 
 test('import marker is stable for a normalized transaction identity', async () => {
-  const transaction = parseStatementText(
+  const transaction = itemAt(parseStatementText(
     'date,description,amount,id\n2026-12-14,Compra exemplo,-5.00,synthetic-001',
     { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
-  ).transactions[0];
+  ).transactions, 0);
 
   assert.equal(
     await createStatementImportMarker(transaction),
@@ -211,10 +231,10 @@ test('import marker is stable for a normalized transaction identity', async () =
 });
 
 test('reconciliation only suggests same-side records with matching amount and nearby dates', () => {
-  const transaction = parseStatementText(
+  const transaction = itemAt(parseStatementText(
     'date,description,amount\n2026-12-14,Mercado exemplo,-25.40',
     { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
-  ).transactions[0];
+  ).transactions, 0);
 
   const matches = findStatementMatches(
     transaction,
@@ -227,14 +247,14 @@ test('reconciliation only suggests same-side records with matching amount and ne
   );
 
   assert.deepEqual(matches.map((match) => match.id), ['expense-exact']);
-  assert.equal(matches[0].confidence, 'exact');
+  assert.equal(itemAt(matches, 0).confidence, 'exact');
 });
 
 test('card purchase reconciliation stays within the selected card', () => {
-  const transaction = parseStatementText(
+  const transaction = itemAt(parseStatementText(
     'date,description,amount\n2026-12-14,Compra exemplo,25.40',
     { format: 'csv', kind: 'card', accountId: 'synthetic-card-a', cardPurchaseSign: 'positive' },
-  ).transactions[0];
+  ).transactions, 0);
 
   const matches = findStatementMatches(
     transaction,
@@ -249,10 +269,10 @@ test('card purchase reconciliation stays within the selected card', () => {
 });
 
 test('matching an unconfirmed one-off entry marks the imported receipt as confirmable', () => {
-  const transaction = parseStatementText(
+  const transaction = itemAt(parseStatementText(
     'date,description,amount\n2026-12-14,Freelance exemplo,130.00',
     { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
-  ).transactions[0];
+  ).transactions, 0);
 
   const matches = findStatementMatches(
     transaction,
@@ -271,15 +291,16 @@ test('matching an unconfirmed one-off entry marks the imported receipt as confir
     { kind: 'bank' },
   );
 
-  assert.equal(matches[0].needsReceiptConfirmation, true);
-  assert.equal(matches[0].expectedUpdatedAt, '2026-12-15T12:00:00.000Z');
+  const match = itemAt(matches, 0);
+  assert.equal(match.needsReceiptConfirmation, true);
+  assert.equal(match.expectedUpdatedAt, '2026-12-15T12:00:00.000Z');
 });
 
 test('matching an unpaid monthly expense can register the statement payment', () => {
-  const transaction = parseStatementText(
+  const transaction = itemAt(parseStatementText(
     'date,description,amount\n2026-12-14,Aluguel exemplo,-1300.00',
     { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
-  ).transactions[0];
+  ).transactions, 0);
 
   const matches = findStatementMatches(
     transaction,
@@ -296,14 +317,14 @@ test('matching an unpaid monthly expense can register the statement payment', ()
     { kind: 'bank' },
   );
 
-  assert.equal(matches[0].needsPaymentConfirmation, true);
+  assert.equal(itemAt(matches, 0).needsPaymentConfirmation, true);
 });
 
 test('matching an already received entry does not ask to record it twice', () => {
-  const transaction = parseStatementText(
+  const transaction = itemAt(parseStatementText(
     'date,description,amount\n2026-12-14,Freelance exemplo,130.00',
     { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
-  ).transactions[0];
+  ).transactions, 0);
 
   const matches = findStatementMatches(
     transaction,
@@ -322,14 +343,14 @@ test('matching an already received entry does not ask to record it twice', () =>
     { kind: 'bank' },
   );
 
-  assert.equal(matches[0].needsReceiptConfirmation, false);
+  assert.equal(itemAt(matches, 0).needsReceiptConfirmation, false);
 });
 
 test('matching a card charge never marks a cash payment from the bank account', () => {
-  const transaction = parseStatementText(
+  const transaction = itemAt(parseStatementText(
     'date,description,amount\n2026-12-14,Compra exemplo,25.40',
     { format: 'csv', kind: 'card', accountId: 'synthetic-card', cardPurchaseSign: 'positive' },
-  ).transactions[0];
+  ).transactions, 0);
 
   const matches = findStatementMatches(
     transaction,
@@ -347,5 +368,5 @@ test('matching a card charge never marks a cash payment from the bank account', 
     { kind: 'card', cardId: 'synthetic-card' },
   );
 
-  assert.equal(matches[0].needsPaymentConfirmation, false);
+  assert.equal(itemAt(matches, 0).needsPaymentConfirmation, false);
 });

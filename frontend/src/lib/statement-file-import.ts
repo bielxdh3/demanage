@@ -57,7 +57,6 @@ const MAX_FILE_CHARACTERS = 5 * 1024 * 1024;
 const MAX_TRANSACTIONS = 2_000;
 const MAX_DESCRIPTION_LENGTH = 160;
 const MAX_AMOUNT_CENTS = 999_999_999_999n;
-
 export function findStatementMatches(
   transaction: StatementTransaction,
   records: ExistingStatementRecord[],
@@ -125,7 +124,7 @@ export function findStatementMatches(
         id: record.id,
         kind: record.kind,
         name: record.name,
-        confidence: exact ? 'exact' : 'possible',
+        confidence: exact ? 'exact' as const : 'possible' as const,
         reason: nearestEventDays === 0
           ? 'Mesmo dia e valor'
           : `Mesmo valor, a ${nearestEventDays} ${nearestEventDays === 1 ? 'dia' : 'dias'}`,
@@ -149,7 +148,7 @@ export function findStatementMatches(
         id: record.id,
         kind: record.kind,
         name: record.name,
-        confidence: 'possible',
+        confidence: 'possible' as const,
         reason: 'Mesmo nome e valor de um lançamento recorrente',
         needsReceiptConfirmation,
         needsPaymentConfirmation,
@@ -255,7 +254,7 @@ function parseMoney(value: string) {
     : [normalized];
   if (wholeAndFraction.length > 2) return null;
 
-  const whole = wholeAndFraction[0].replace(/[.,]/g, '');
+  const whole = (wholeAndFraction[0] ?? '').replace(/[.,]/g, '');
   const fraction = wholeAndFraction[1] ?? '';
   if (!/^\d+$/.test(whole) || (fraction && !/^\d{1,2}$/.test(fraction))) {
     return null;
@@ -376,7 +375,7 @@ function decodeOfxText(value: string) {
 
 function ofxField(block: string, name: string) {
   const match = block.match(new RegExp(`<${name}>([^<\\r\\n]*)`, 'i'));
-  return match ? decodeOfxText(match[1]) : '';
+  return decodeOfxText(match?.[1] ?? '');
 }
 
 function parseOfx(contents: string, options: StatementParseOptions): StatementParseResult {
@@ -399,7 +398,7 @@ function parseOfx(contents: string, options: StatementParseOptions): StatementPa
   }
 
   const rows = blocks.map((match, index): RawTransaction => {
-    const block = match[1];
+    const block = match[1] ?? '';
     const postedDate = ofxField(block, 'DTPOSTED');
     return {
       date: postedDate.slice(0, 8),
@@ -417,7 +416,7 @@ function detectDelimiter(header: string) {
   const counts = new Map<string, number>([[';', 0], [',', 0], ['\t', 0]]);
   let quoted = false;
   for (let index = 0; index < header.length; index += 1) {
-    const character = header[index];
+    const character = header[index] ?? '';
     if (character === '"') {
       if (quoted && header[index + 1] === '"') index += 1;
       else quoted = !quoted;
@@ -425,7 +424,8 @@ function detectDelimiter(header: string) {
       counts.set(character, (counts.get(character) ?? 0) + 1);
     }
   }
-  return [...counts].sort((a, b) => b[1] - a[1])[0][0];
+  const mostCommon = [...counts].sort((a, b) => b[1] - a[1])[0];
+  return mostCommon?.[0] ?? ';';
 }
 
 function parseCsvRows(contents: string, delimiter: string) {
@@ -511,7 +511,7 @@ function parseCsv(contents: string, options: StatementParseOptions): StatementPa
     };
   }
 
-  const headers = rows[0].map(normalizeHeader);
+  const headers = (rows[0] ?? []).map(normalizeHeader);
   const dateColumn = columnIndex(headers, [
     'date', 'data', 'dtposted', 'bookingdate', 'operationdate', 'posteddate', 'transactiondate',
     'datalancamento', 'datadelancamento', 'datamovimento', 'dataoperacao', 'datatransacao',
@@ -546,6 +546,10 @@ function parseCsv(contents: string, options: StatementParseOptions): StatementPa
   const errors: StatementParseError[] = [];
   for (let rowIndex = 1; rowIndex < rows.length; rowIndex += 1) {
     const cells = rows[rowIndex];
+    if (!cells) {
+      errors.push({ rowNumber: rowIndex + 1, message: 'Linha invÃ¡lida.' });
+      continue;
+    }
     if (cells.every((value) => value === '')) continue;
     const rowNumber = rowIndex + 1;
     if (cells.length !== headers.length) {

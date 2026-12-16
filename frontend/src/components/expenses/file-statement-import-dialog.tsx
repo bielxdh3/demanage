@@ -251,7 +251,7 @@ export function FileStatementImportDialog({
       };
       const pendingReceipt = base.matches.find((match) => match.needsReceiptConfirmation);
       const savedDecision = decisions[row.key];
-      const decision = base.duplicatedInFile || isCardCredit(base, kind)
+      const decision: RowDecision = base.duplicatedInFile || isCardCredit(base, kind)
         ? 'ignore'
         : base.importedBefore
           ? pendingReceipt
