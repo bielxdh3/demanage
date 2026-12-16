@@ -166,6 +166,8 @@ jobs:
       - uses: ./.github/actions/setup-pnpm
         with:
           package-dir: frontend
+      - name: Check repository pnpm lockfiles for duplicate mapping keys
+        run: node --test ../scripts/tests/pnpm-lockfiles.test.mjs
       - name: Audit dependencies
         run: pnpm audit --audit-level moderate
       - name: Typecheck
