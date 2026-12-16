@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
+import { OpenFinanceSection } from '@/components/integrations/open-finance-section';
 import { PageHeader } from '@/components/layout/page-header';
 import { api } from '@/lib/api';
 
@@ -63,6 +64,7 @@ export function IntegrationsPage() {
       <title>Integrações | deManage</title>
       <PageHeader title='Integrações' description='Gerencie os aplicativos autorizados a acessar seus dados financeiros.' />
       <p className='text-sm text-muted-foreground'>A emissão de um token confirma a etapa OAuth no deManage, mas não confirma a instalação no aplicativo externo.</p>
+      <OpenFinanceSection />
       {error && <p role='alert' className='text-sm text-destructive'>{error}</p>}
       {loading ? <p>Carregando integrações…</p> : connections.length === 0 ? (
         <div className='rounded-xl border border-border p-6 text-sm text-muted-foreground'>Você não possui aplicativos autorizados.</div>
