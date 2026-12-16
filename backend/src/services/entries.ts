@@ -61,8 +61,10 @@ type EntryCreateClient = Pick<Prisma.TransactionClient, 'customTag' | 'entry' | 
 
 /** Resposta única de entradas: valores monetários sempre como número. */
 export function serializeEntry(entry: EntryRow) {
+  const serializedEntry = { ...entry };
+  Reflect.deleteProperty(serializedEntry, 'statementImportKey');
   return {
-    ...entry,
+    ...serializedEntry,
     amount: Number(entry.amount),
     ...(entry.salaryVersions
       ? {

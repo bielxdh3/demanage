@@ -199,8 +199,10 @@ export function serializeExpense(
     payments?: ExpensePayment[];
   },
 ) {
+  const serializedExpense = { ...expense };
+  Reflect.deleteProperty(serializedExpense, 'statementImportKey');
   return {
-    ...expense,
+    ...serializedExpense,
     amount: Number(expense.amount),
     splits: serializeExpenseSplits(expense.splits ?? []),
     payments: expense.payments?.map((payment) => ({

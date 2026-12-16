@@ -457,7 +457,7 @@ test('reimport only resumes the entry that holds its transaction marker', () => 
       amount: 130,
       frequency: 'unica',
       date: '2026-12-14',
-      statementImportKey: marker,
+      notes: `Importado por arquivo · ${marker}`,
       receipts: [{ month: '2026-12', amount: 130, receivedAt: '2026-12-14' }],
     },
     {

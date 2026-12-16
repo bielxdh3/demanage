@@ -31,7 +31,6 @@ export type ExistingStatementRecord = {
   kind: 'expense' | 'entry';
   name: string;
   notes?: string | null;
-  statementImportKey?: string | null;
   amount: number;
   frequency?: string;
   cardId?: string | null;
@@ -79,9 +78,7 @@ export function findStatementImportRecord(
   marker: string,
   month: string,
 ) {
-  const marked = records.filter((record) =>
-    record.statementImportKey === marker || record.notes?.includes(marker),
-  );
+  const marked = records.filter((record) => record.notes?.includes(marker));
   return marked.find((record) =>
     record.kind === 'entry' && record.receipts?.some((receipt) => receipt.month === month),
   ) ?? marked[0];

@@ -19,6 +19,7 @@ import {
   isSafeOneOffCashCorrection,
   projectedRecurringEndAt,
   requiresVersionedCardProjection,
+  serializeExpense,
 } from './expenses';
 
 function status(fn: () => unknown) {
@@ -30,6 +31,17 @@ function status(fn: () => unknown) {
   }
   return null;
 }
+
+test('serializeExpense keeps the internal statement import key out of API responses', () => {
+  const expense = {
+    id: 'expense-1',
+    amount: 12,
+    statementImportKey: null,
+    splits: [],
+  } as unknown as Parameters<typeof serializeExpense>[0];
+
+  assert.equal('statementImportKey' in serializeExpense(expense), false);
+});
 
 test('schedule-only edits with historical versions must validate the full card cycle', () => {
   assert.equal(requiresVersionedCardProjection(true, false, 2, 'semanal'), true);
