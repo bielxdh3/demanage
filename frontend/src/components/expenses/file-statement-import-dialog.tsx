@@ -1,3 +1,4 @@
+import { type ChangeEvent, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -10,7 +11,6 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
-import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -35,15 +35,15 @@ import { useExpenses } from '@/hooks/use-expenses';
 import { processCardBilling } from '@/lib/cards-api';
 import { createEntry, setEntryReceiptState } from '@/lib/entries-api';
 import { createExpense, markExpensePaid } from '@/lib/expenses-api';
+import { invalidateDomain, queryKeys } from '@/lib/query-keys';
 import {
   createStatementImportMarker,
+  type ExistingStatementRecord,
   findStatementMatches,
   parseStatementText,
-  type ExistingStatementRecord,
   type StatementMatch,
   type StatementTransaction,
 } from '@/lib/statement-file-import';
-import { invalidateDomain, queryKeys } from '@/lib/query-keys';
 import type { Card } from '@/types/finance';
 
 type FileImportDialogProps = {
