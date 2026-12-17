@@ -57,7 +57,10 @@ type EntryRow = Entry & {
   }[];
 };
 
-type EntryCreateClient = Pick<Prisma.TransactionClient, 'customTag' | 'entry' | 'expense'>;
+type EntryCreateClient = Pick<
+  Prisma.TransactionClient,
+  'customTag' | 'entry' | 'entryReceipt' | 'expense' | 'expensePayment'
+>;
 
 /** Resposta única de entradas: valores monetários sempre como número. */
 export function serializeEntry(entry: EntryRow) {
@@ -201,6 +204,7 @@ export function parseReceiptStateBody(body: Record<string, unknown>): {
   state: ReceiptState;
   receivedOn?: string;
   expectedUpdatedAt?: string;
+  statementImportKey?: string;
 } {
   const month = parseMonthKey(body.month);
   const state = body.state;
@@ -212,6 +216,14 @@ export function parseReceiptStateBody(body: Record<string, unknown>): {
   }
   const receivedOn = body.receivedOn;
   const expectedUpdatedAt = body.expectedUpdatedAt;
+  const statementImportKey = body.statementImportKey;
+  if (
+    statementImportKey !== undefined &&
+    statementImportKey !== null &&
+    (state !== 'received' || !isStatementImportKey(statementImportKey))
+  ) {
+    throw badRequest('Referência de importação inválida');
+  }
   if (receivedOn !== undefined) {
     if (
       state !== 'received' ||
@@ -240,6 +252,7 @@ export function parseReceiptStateBody(body: Record<string, unknown>): {
     state,
     ...(receivedOn !== undefined ? { receivedOn } : {}),
     ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+    ...(typeof statementImportKey === 'string' ? { statementImportKey } : {}),
   };
 }
 
@@ -261,7 +274,7 @@ export async function createEntry(userId: string, input: CreateEntryInput) {
   });
   const create = async (db: EntryCreateClient) => {
     if (input.statementImportKey) {
-      const [existingEntry, existingExpense] = await Promise.all([
+      const [existingEntry, existingExpense, existingPayment, existingReceipt] = await Promise.all([
         db.entry.findFirst({
           where: { userId, statementImportKey: input.statementImportKey },
           include: entryInclude,
@@ -270,10 +283,27 @@ export async function createEntry(userId: string, input: CreateEntryInput) {
           where: { userId, statementImportKey: input.statementImportKey },
           select: { id: true },
         }),
+        db.expensePayment.findFirst({
+          where: {
+            statementImportKey: input.statementImportKey,
+            expense: { is: { userId } },
+          },
+          select: { expenseId: true, month: true },
+        }),
+        db.entryReceipt.findFirst({
+          where: {
+            statementImportKey: input.statementImportKey,
+            entry: { is: { userId } },
+          },
+          select: { entryId: true, month: true },
+        }),
       ]);
       if (existingEntry) return existingEntry;
       if (existingExpense) {
         throw conflict('A referência do arquivo já pertence a uma despesa');
+      }
+      if (existingPayment || existingReceipt) {
+        throw conflict('A referência do arquivo já está vinculada a outro movimento');
       }
     }
 
@@ -427,7 +457,11 @@ export async function setReceiptState(
   id: string,
   month: string,
   state: ReceiptState,
-  options: { receivedOn?: string; expectedUpdatedAt?: string } = {},
+  options: {
+    receivedOn?: string;
+    expectedUpdatedAt?: string;
+    statementImportKey?: string;
+  } = {},
 ) {
   return withUserWriteLockTransaction(userId, async (tx) => {
     const existing = await tx.entry.findFirst({
@@ -447,6 +481,14 @@ export async function setReceiptState(
       throw badRequest(
         'Entrada avulsa exige confirmação explícita de recebimento',
       );
+    }
+
+    const statementImportKey = options.statementImportKey;
+    if (
+      statementImportKey &&
+      (state !== 'received' || !isStatementImportKey(statementImportKey))
+    ) {
+      throw badRequest('Referência de importação inválida');
     }
 
     let oneOffReceipt: EntryReceipt | null = null;
@@ -474,13 +516,74 @@ export async function setReceiptState(
       oneOffReceipt = await tx.entryReceipt.findFirst({
         where: { entryId: id },
       });
+    } else if (
+      options.receivedOn !== undefined ||
+      options.expectedUpdatedAt !== undefined
+    ) {
+      throw badRequest(
+        'Data e versão explícitas são reservadas às entradas avulsas',
+      );
+    }
+
+    const receiptForMonth = statementImportKey
+      ? await tx.entryReceipt.findUnique({
+          where: { entryId_month: { entryId: id, month } },
+        })
+      : null;
+    if (statementImportKey) {
+      if (receiptForMonth?.statementImportKey === statementImportKey) {
+        if (
+          isOneTimeIncome &&
+          dayKeyInSaoPaulo(receiptForMonth.receivedAt) !== options.receivedOn
+        ) {
+          throw conflict('A referência do arquivo já está vinculada a outro recebimento');
+        }
+        return tx.entry.findFirstOrThrow({
+          where: { id, userId, archivedAt: null, systemOrigin: 'manual' },
+          include: entryInclude,
+        });
+      }
+      if (receiptForMonth?.statementImportKey) {
+        throw conflict('Esse recebimento já está vinculado a outra referência do arquivo');
+      }
+
+      const [existingEntry, existingExpense, existingPayment, existingReceipt] = await Promise.all([
+        tx.entry.findFirst({
+          where: { userId, statementImportKey },
+          select: { id: true },
+        }),
+        tx.expense.findFirst({
+          where: { userId, statementImportKey },
+          select: { id: true },
+        }),
+        tx.expensePayment.findFirst({
+          where: { statementImportKey, expense: { is: { userId } } },
+          select: { expenseId: true, month: true },
+        }),
+        tx.entryReceipt.findFirst({
+          where: { statementImportKey, entry: { is: { userId } } },
+          select: { entryId: true, month: true },
+        }),
+      ]);
+      if (
+        (existingEntry && existingEntry.id !== id) ||
+        existingExpense ||
+        existingPayment ||
+        existingReceipt
+      ) {
+        throw conflict('A referência do arquivo já pertence a outro movimento');
+      }
+    }
+
+    if (isOneTimeIncome) {
       if (existing.updatedAt.toISOString() !== options.expectedUpdatedAt) {
         // A retried confirmation is safe only when it already has the exact
         // recorded effect. A stale request cannot recreate an undone receipt.
         if (
           state === 'received' &&
           oneOffReceipt?.month === month &&
-          dayKeyInSaoPaulo(oneOffReceipt.receivedAt) === options.receivedOn
+          dayKeyInSaoPaulo(oneOffReceipt.receivedAt) === options.receivedOn &&
+          (!statementImportKey || oneOffReceipt.statementImportKey === statementImportKey)
         ) {
           return tx.entry.findFirstOrThrow({
             where: { id, userId, archivedAt: null, systemOrigin: 'manual' },
@@ -503,13 +606,6 @@ export async function setReceiptState(
       ) {
         throw conflict('Essa entrada avulsa já tem um recebimento registrado');
       }
-    } else if (
-      options.receivedOn !== undefined ||
-      options.expectedUpdatedAt !== undefined
-    ) {
-      throw badRequest(
-        'Data e versão explícitas são reservadas às entradas avulsas',
-      );
     }
 
     if (isMonthlySalary) {
@@ -544,7 +640,7 @@ export async function setReceiptState(
     if (state === 'received') {
       const receipt = await tx.entryReceipt.upsert({
         where: { entryId_month: { entryId: id, month } },
-        update: {},
+        update: statementImportKey ? { statementImportKey } : {},
         create: {
           entryId: id,
           month,
@@ -555,6 +651,7 @@ export async function setReceiptState(
           receivedAt: isOneTimeIncome
             ? dayKeyToDate(options.receivedOn!, 'noon')
             : new Date(),
+          statementImportKey: statementImportKey ?? null,
         },
       });
       receivedAt = receipt.receivedAt;

@@ -411,15 +411,17 @@ model Entry {
 }
 
 model EntryReceipt {
-  id         String   @id @default(uuid())
-  entryId    String
-  month      String
-  amount     Decimal  @db.Decimal(12, 2)
-  receivedAt DateTime
-  createdAt  DateTime @default(now())
-  entry      Entry    @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  id                 String   @id @default(uuid())
+  entryId            String
+  month              String
+  amount             Decimal  @db.Decimal(12, 2)
+  receivedAt         DateTime
+  statementImportKey String?
+  createdAt          DateTime @default(now())
+  entry              Entry    @relation(fields: [entryId], references: [id], onDelete: Restrict)
 
   @@unique([entryId, month])
+  @@index([statementImportKey])
 }
 
 // Salary changes take effect in the São Paulo civil month, keeping older projections stable.

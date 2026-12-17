@@ -125,6 +125,7 @@ export type EntryReceiptOccurrence = {
   month: string;
   amount: number;
   receivedAt: string;
+  statementImportKey?: string | null;
 };
 
 export type Income = {

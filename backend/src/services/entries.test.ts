@@ -237,6 +237,35 @@ test('receipt state body and salary fields', () => {
       expectedUpdatedAt: '2026-10-08T12:00:00.000Z',
     },
   );
+  const statementImportKey = `arquivo-import:${'a'.repeat(64)}`;
+  assert.deepEqual(
+    parseReceiptStateBody({
+      month: '2026-10',
+      state: 'received',
+      statementImportKey,
+    }),
+    {
+      month: '2026-10',
+      state: 'received',
+      statementImportKey,
+    },
+  );
+  assert.equal(
+    status(() => parseReceiptStateBody({
+      month: '2026-10',
+      state: 'received',
+      statementImportKey: 'invalid',
+    })),
+    400,
+  );
+  assert.equal(
+    status(() => parseReceiptStateBody({
+      month: '2026-10',
+      state: 'waiting',
+      statementImportKey,
+    })),
+    400,
+  );
   for (const expectedUpdatedAt of [
     'invalid',
     '2026-10-08',

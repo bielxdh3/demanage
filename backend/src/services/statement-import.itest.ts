@@ -6,7 +6,7 @@ import { AppError } from '@/http/errors';
 import { todayKeyInSaoPaulo } from '@/lib/civil-date';
 import { prisma } from '@/lib/prisma';
 
-import { createEntry, parseCreateEntry } from './entries';
+import { createEntry, parseCreateEntry, setReceiptState } from './entries';
 import { parseCreateExpense } from './expense-input';
 import { createExpense, payExpense } from './expenses';
 
@@ -175,6 +175,78 @@ test('statement keys cannot be reused between recurring payments and new expense
     assert.equal(
       await prisma.expensePayment.count({
         where: { expenseId: expenseFirstRecurring.id, statementImportKey: expenseFirstMarker },
+      }),
+      0,
+    );
+  } finally {
+    await cleanup([user.id]);
+  }
+});
+
+test('statement receipt keys bind a confirmed entry and prevent duplicate ledger writes', async () => {
+  const user = await createTestUser();
+  const day = todayKeyInSaoPaulo();
+  const month = day.slice(0, 7);
+  const statementImportKey = marker();
+
+  try {
+    const [confirmedEntry, competingEntry] = await Promise.all([1, 2].map(() =>
+      prisma.entry.create({
+        data: {
+          userId: user.id,
+          name: 'Freelance sintético',
+          amount: '130.00',
+          frequency: 'unica',
+          type: 'outro',
+          date: new Date(`${day}T12:00:00.000Z`),
+        },
+      }),
+    ));
+    const request = {
+      receivedOn: day,
+      expectedUpdatedAt: confirmedEntry.updatedAt.toISOString(),
+      statementImportKey,
+    };
+
+    const received = await setReceiptState(
+      user.id,
+      confirmedEntry.id,
+      month,
+      'received',
+      request,
+    );
+    const receipt = received.receipts?.[0] as { statementImportKey?: string } | undefined;
+    assert.equal(receipt?.statementImportKey, statementImportKey);
+
+    await assert.rejects(
+      () => setReceiptState(user.id, competingEntry.id, month, 'received', {
+        receivedOn: day,
+        expectedUpdatedAt: competingEntry.updatedAt.toISOString(),
+        statementImportKey,
+      }),
+      (error: unknown) => error instanceof AppError && error.status === 409,
+    );
+    await assert.rejects(
+      () => createExpense(user.id, parseCreateExpense({
+        name: 'Crédito duplicado como despesa',
+        amount: 130,
+        category: 'outro',
+        frequency: 'unica',
+        date: day,
+        statementImportKey,
+      })),
+      (error: unknown) => error instanceof AppError && error.status === 409,
+    );
+
+    assert.equal(
+      await prisma.entryReceipt.count({
+        where: { entryId: { in: [confirmedEntry.id, competingEntry.id] } },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.entryReceipt.count({
+        where: { entryId: competingEntry.id },
       }),
       0,
     );

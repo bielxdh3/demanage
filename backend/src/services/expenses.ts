@@ -266,7 +266,7 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
 
   return withUserWriteLockTransaction(userId, async (tx) => {
     if (input.statementImportKey) {
-      const [existingExpense, existingEntry, existingPayment] = await Promise.all([
+      const [existingExpense, existingEntry, existingPayment, existingReceipt] = await Promise.all([
         tx.expense.findFirst({
           where: { userId, statementImportKey: input.statementImportKey },
           include: expenseInclude,
@@ -282,6 +282,13 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
           },
           select: { expenseId: true, month: true },
         }),
+        tx.entryReceipt.findFirst({
+          where: {
+            statementImportKey: input.statementImportKey,
+            entry: { is: { userId } },
+          },
+          select: { entryId: true, month: true },
+        }),
       ]);
       if (existingExpense) return existingExpense;
       if (existingEntry) {
@@ -289,6 +296,9 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
       }
       if (existingPayment) {
         throw conflict('A referência do arquivo já está vinculada a um pagamento recorrente');
+      }
+      if (existingReceipt) {
+        throw conflict('A referência do arquivo já pertence a um recebimento');
       }
     }
 
@@ -972,7 +982,7 @@ export async function payExpense(
     if (!existing) throw notFound(NOT_FOUND_MESSAGE);
 
     if (statementImportKey) {
-      const [importedExpense, importedEntry, importedPayment] = await Promise.all([
+      const [importedExpense, importedEntry, importedPayment, importedReceipt] = await Promise.all([
         tx.expense.findFirst({
           where: { userId, statementImportKey },
           select: { id: true },
@@ -985,8 +995,12 @@ export async function payExpense(
           where: { statementImportKey, expense: { is: { userId } } },
           select: { expenseId: true, month: true },
         }),
+        tx.entryReceipt.findFirst({
+          where: { statementImportKey, entry: { is: { userId } } },
+          select: { entryId: true, month: true },
+        }),
       ]);
-      if (importedExpense || importedEntry) {
+      if (importedExpense || importedEntry || importedReceipt) {
         throw conflict('A referência do arquivo já pertence a outro lançamento');
       }
       if (importedPayment) {

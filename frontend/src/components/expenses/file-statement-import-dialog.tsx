@@ -183,6 +183,7 @@ function makeExistingRecords(
         month: receipt.month,
         amount: receipt.amount,
         receivedAt: receipt.receivedAt,
+        statementImportKey: receipt.statementImportKey,
       })),
     })),
   ];
@@ -439,7 +440,10 @@ export function FileStatementImportDialog({
     entryId: string,
     receiptOptions: { receivedOn?: string; expectedUpdatedAt?: string },
   ) {
-    await setEntryReceiptState(entryId, row.transaction.date.slice(0, 7), 'received', receiptOptions);
+    await setEntryReceiptState(entryId, row.transaction.date.slice(0, 7), 'received', {
+      ...receiptOptions,
+      statementImportKey: row.marker,
+    });
   }
 
   async function applyImport() {
@@ -496,13 +500,21 @@ export function FileStatementImportDialog({
         }
 
         if (match) {
-          if (match.needsReceiptConfirmation) {
-            if (!match.receiptOptions ||
-              (match.receiptOptions.receivedOn !== undefined && !match.receiptOptions.expectedUpdatedAt)
+          if (
+            match.needsReceiptConfirmation ||
+            (match.kind === 'entry' && match.receiptOptions !== undefined)
+          ) {
+            if (
+              !match.receiptOptions ||
+              (match.receiptOptions.receivedOn !== undefined &&
+                !match.receiptOptions.expectedUpdatedAt)
             ) {
               setOutcomes((current) => ({
                 ...current,
-                [row.key]: { state: 'failed', message: 'Atualize Entradas antes de confirmar este recebimento.' },
+                [row.key]: {
+                  state: 'failed',
+                  message: 'Atualize Entradas antes de confirmar este recebimento.',
+                },
               }));
               refreshEntries = true;
               continue;

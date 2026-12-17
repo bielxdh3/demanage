@@ -221,6 +221,7 @@ test('createExpense rejects a statement key already linked to a same-user recurr
       },
       create: async () => ({}),
     },
+    entryReceipt: { findFirst: async () => null },
     expenseSplit: { deleteMany: async () => ({ count: 0 }) },
   };
 

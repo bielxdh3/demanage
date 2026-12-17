@@ -351,6 +351,28 @@ test('card purchase reconciliation stays within the selected card', () => {
   assert.deepEqual(matches.map((match) => match.id), ['expense-card-a']);
 });
 
+test('bank reconciliation does not suggest a purchase paid entirely by card', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount\n2026-12-14,Compra exemplo,-25.40',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+
+  assert.deepEqual(findStatementMatches(
+    transaction,
+    [{
+      id: 'expense-card-only',
+      kind: 'expense',
+      name: 'Compra exemplo',
+      amount: 25.4,
+      frequency: 'mensal',
+      cardId: 'card-a',
+      hasCashComponent: false,
+      occurredAt: '2026-12-14',
+    }],
+    { kind: 'bank' },
+  ), []);
+});
+
 test('a reopened import stays linked to the recurring expense that its payment marked', () => {
   const transaction = itemAt(parseStatementText(
     'date,description,amount,id\n2026-12-14,Aluguel exemplo,-1300.00,synthetic-payment-001',
@@ -390,6 +412,50 @@ test('a reopened import stays linked to the recurring expense that its payment m
     importedRecordId: importedRecord?.id,
   });
   assert.deepEqual(matches.map((match) => match.id), ['expense-already-paid']);
+  assert.equal(defaultStatementDecision({
+    matches,
+    duplicatedInFile: false,
+    importedBefore: true,
+  }), 'ignore');
+});
+
+test('a reopened import stays linked to the one-off entry receipt that it confirmed', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount,id\n2026-12-14,Freelance exemplo,130.00,synthetic-income-001',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+  const marker = `arquivo-import:${'b'.repeat(64)}`;
+  const records = [{
+    id: 'entry-already-confirmed',
+    kind: 'entry' as const,
+    name: 'Freelance exemplo',
+    amount: 130,
+    frequency: 'unica',
+    date: '2026-12-14',
+    receipts: [{
+      month: '2026-12',
+      amount: 130,
+      receivedAt: '2026-12-14T12:00:00.000Z',
+      statementImportKey: marker,
+    }],
+  }, {
+    id: 'entry-still-pending',
+    kind: 'entry' as const,
+    name: 'Freelance exemplo',
+    amount: 130,
+    frequency: 'unica',
+    date: '2026-12-14',
+    receipts: [],
+  }] as Parameters<typeof findStatementImportRecord>[0];
+
+  const importedRecord = findStatementImportRecord(records, marker, '2026-12');
+  assert.equal(importedRecord?.id, 'entry-already-confirmed');
+
+  const matches = findStatementMatches(transaction, records, {
+    kind: 'bank',
+    importedRecordId: importedRecord?.id,
+  });
+  assert.deepEqual(matches.map((match) => match.id), ['entry-already-confirmed']);
   assert.equal(defaultStatementDecision({
     matches,
     duplicatedInFile: false,

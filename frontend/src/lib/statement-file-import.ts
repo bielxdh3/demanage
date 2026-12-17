@@ -46,7 +46,12 @@ export type ExistingStatementRecord = {
     paidAt: string;
     statementImportKey?: string | null;
   }>;
-  receipts?: Array<{ month?: string; amount: number; receivedAt: string }>;
+  receipts?: Array<{
+    month?: string;
+    amount: number;
+    receivedAt: string;
+    statementImportKey?: string | null;
+  }>;
   updatedAt?: string;
 };
 
@@ -91,7 +96,8 @@ export function findStatementImportRecord(
 ) {
   const marked = records.filter((record) =>
     record.notes?.includes(marker) ||
-    record.payments?.some((payment) => payment.statementImportKey === marker),
+    record.payments?.some((payment) => payment.statementImportKey === marker) ||
+    record.receipts?.some((receipt) => receipt.statementImportKey === marker),
   );
   return marked.find((record) =>
     record.kind === 'entry' && record.receipts?.some((receipt) => receipt.month === month),
@@ -184,6 +190,13 @@ export function findStatementMatches(
   }
 
   return candidateRecords.flatMap((record) => {
+    if (
+      options.kind === 'bank' &&
+      record.kind === 'expense' &&
+      record.hasCashComponent === false
+    ) {
+      return [];
+    }
     const cashAmount = record.kind === 'expense' && options.kind === 'bank' && record.hasCashComponent === true
       ? record.cashAmount ?? record.amount
       : record.amount;
@@ -203,7 +216,7 @@ export function findStatementMatches(
         : undefined;
     const needsReceiptConfirmation = allowedReceiptOptions !== undefined &&
       !(record.receipts ?? []).some((receipt) => receipt.month === transactionMonth);
-    const receiptOptions = needsReceiptConfirmation ? allowedReceiptOptions : undefined;
+    const receiptOptions = allowedReceiptOptions;
 
     const events = [
       ...(record.date ? [{ date: record.date, amount: cashAmount }] : []),
