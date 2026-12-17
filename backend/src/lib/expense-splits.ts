@@ -205,8 +205,9 @@ export function serializeExpense(
     ...serializedExpense,
     amount: Number(expense.amount),
     splits: serializeExpenseSplits(expense.splits ?? []),
-    payments: expense.payments?.map((payment) => ({
+    payments: expense.payments?.map(({ statementImportKey, ...payment }) => ({
       ...payment,
+      ...(statementImportKey ? { statementImportKey } : {}),
       amount: Number(payment.amount),
     })),
   };

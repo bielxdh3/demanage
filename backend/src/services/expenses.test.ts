@@ -44,12 +44,18 @@ test('serializeExpense returns payment import keys but keeps the expense key int
       amount: 12,
       paidAt: new Date('2026-09-14T12:00:00.000Z'),
       statementImportKey: paymentImportKey,
+    }, {
+      month: '2026-10',
+      amount: 8,
+      paidAt: new Date('2026-10-14T12:00:00.000Z'),
+      statementImportKey: null,
     }],
   } as unknown as Parameters<typeof serializeExpense>[0];
 
   const serialized = serializeExpense(expense);
   assert.equal('statementImportKey' in serialized, false);
   assert.equal(serialized.payments?.[0]?.statementImportKey, paymentImportKey);
+  assert.equal('statementImportKey' in (serialized.payments?.[1] ?? {}), false);
 });
 
 test('schedule-only edits with historical versions must validate the full card cycle', () => {

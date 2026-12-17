@@ -53,6 +53,7 @@ CREATE TEMP TABLE "ExpensePayment" (
     "month" TEXT NOT NULL,
     "amount" NUMERIC(12, 2) NOT NULL,
     "paidAt" TIMESTAMP(3) NOT NULL,
+    "statementImportKey" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL
 ) ON COMMIT DROP;
 
