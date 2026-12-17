@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { api } from '@/lib/api';
 
-test('lost create response keeps the imported entry available for receipt confirmation', async () => {
+test('reopening after a conflicting receipt keeps the lost create pending until marked', async () => {
   const browser = new Window({ url: 'http://localhost:5180/' });
   const dom = browser.document as unknown as Document;
   const globalKeys = [
@@ -34,6 +34,10 @@ test('lost create response keeps the imported entry available for receipt confir
   let createRequests = 0;
   let createdEntry: Record<string, unknown> | undefined;
   let concurrentReceiptExists = false;
+  let receiptDate: string | null = null;
+  let receiptImportKey: string | null = null;
+  let entryUpdatedAt = '2026-12-14T12:00:00.000Z';
+  let dialogOpen = true;
   let root: import('react-dom/client').Root | undefined;
   const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
   const waitFor = async (predicate: () => boolean, message: string) => {
@@ -59,14 +63,14 @@ test('lost create response keeps the imported entry available for receipt confir
         if (!createdEntry) return response(config, []);
         return response(config, [{
           ...createdEntry,
-          updatedAt: '2026-12-15T12:00:00.000Z',
+          updatedAt: entryUpdatedAt,
           receipts: concurrentReceiptExists
             ? [{
               id: 'receipt-concurrent',
               month: '2026-12',
               amount: 130,
-              receivedAt: '2026-12-15T12:00:00.000Z',
-              statementImportKey: null,
+              receivedAt: `${receiptDate}T12:00:00.000Z`,
+              statementImportKey: receiptImportKey,
             }]
             : [],
         }]);
@@ -81,15 +85,20 @@ test('lost create response keeps the imported entry available for receipt confir
           type: 'outro',
           frequency: 'unica',
           date: '2026-12-14',
-          updatedAt: '2026-12-14T12:00:00.000Z',
+          updatedAt: entryUpdatedAt,
           receipts: [],
         };
         throw new AxiosError('Network Error', 'ERR_NETWORK', config);
       }
       if (method === 'POST' && config.url === '/entries/entry-imported/receipt-state') {
-        receiptRequests.push(JSON.parse(String(config.data ?? '{}')) as Record<string, unknown>);
-        if (receiptRequests.length === 1) {
+        const request = JSON.parse(String(config.data ?? '{}')) as Record<string, unknown>;
+        receiptRequests.push(request);
+        if (!concurrentReceiptExists) {
           concurrentReceiptExists = true;
+          receiptDate = '2026-12-15';
+          entryUpdatedAt = '2026-12-15T12:00:00.000Z';
+        }
+        if (receiptDate !== request.receivedOn) {
           const conflictResponse = response(config, { message: 'Recebimento registrado em outra data.' }, 409);
           throw new AxiosError(
             'Request failed with status code 409',
@@ -99,6 +108,10 @@ test('lost create response keeps the imported entry available for receipt confir
             conflictResponse,
           );
         }
+        receiptImportKey = typeof request.statementImportKey === 'string'
+          ? request.statementImportKey
+          : null;
+        entryUpdatedAt = '2026-12-16T12:00:00.000Z';
         return response(config, {});
       }
       return response(config, []);
@@ -109,13 +122,20 @@ test('lost create response keeps the imported entry available for receipt confir
     const host = browser.document.createElement('div') as unknown as HTMLDivElement;
     browser.document.body.appendChild(host as unknown as InstanceType<typeof browser.HTMLElement>);
     root = createRoot(host);
-    await act(async () => {
-      root!.render(createElement(
-        QueryClientProvider,
-        { client: queryClient },
-        createElement(FileStatementImportDialog, { open: true, onOpenChange: () => {}, cards: [] }),
-      ));
-    });
+    const renderDialog = async () => {
+      await act(async () => {
+        root!.render(createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(FileStatementImportDialog, {
+            open: dialogOpen,
+            onOpenChange: () => {},
+            cards: [],
+          }),
+        ));
+      });
+    };
+    await renderDialog();
     await waitFor(
       () => {
         const input = dom.querySelector<HTMLInputElement>('#statement-file');
@@ -178,20 +198,80 @@ test('lost create response keeps the imported entry available for receipt confir
     assert.equal(receiptRequests[0]?.receivedOn, '2026-12-14');
     assert.equal(typeof receiptRequests[0]?.statementImportKey, 'string');
     assert.match(browser.document.body.textContent ?? '', /0 de 1/);
-    const conflictRetryButton = findButton('Tentar confirma');
-    assert.ok(conflictRetryButton);
-    await act(async () => { conflictRetryButton.click(); });
+
+    dialogOpen = false;
+    await renderDialog();
+    dialogOpen = true;
+    await renderDialog();
+    await waitFor(
+      () => {
+        const input = dom.querySelector<HTMLInputElement>('#statement-file');
+        return Boolean(input && !input.disabled);
+      },
+      'statement file input should be enabled after reopening and reloading entries',
+    );
+
+    const reopenedAccountInput = dom.querySelector<HTMLInputElement>('#statement-account');
+    const reopenedFileInput = dom.querySelector<HTMLInputElement>('#statement-file');
+    assert.ok(reopenedAccountInput);
+    assert.ok(reopenedFileInput);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')?.set;
+      assert.ok(setter);
+      setter.call(reopenedAccountInput, 'conta-sintetica');
+      reopenedAccountInput.dispatchEvent(new browser.Event('input', { bubbles: true }) as unknown as Event);
+    });
+
+    const reopenedFile = new browser.File([
+      'date,description,amount\n2026-12-14,Freelance exemplo,130.00',
+    ], 'statement.csv', { type: 'text/csv' }) as unknown as File;
+    Object.defineProperty(reopenedFileInput, 'files', { value: [reopenedFile], configurable: true });
+    await act(async () => {
+      reopenedFileInput.dispatchEvent(new browser.Event('change', { bubbles: true }) as unknown as Event);
+    });
+    await waitFor(
+      () => browser.document.body.textContent?.includes('Freelance exemplo') ?? false,
+      'the same statement row should be visible after reopening the dialog',
+    );
+    assert.match(browser.document.body.textContent ?? '', /0 de 1/);
+
+    const reopenedRetryButton = findButton('Tentar confirma');
+    assert.ok(
+      reopenedRetryButton,
+      'the pending receipt should remain confirmable after the dialog state resets',
+    );
+    await act(async () => { reopenedRetryButton.click(); });
     await waitFor(
       () =>
         receiptRequests.length === 2 &&
-        (browser.document.body.textContent?.includes('1 de 1') ?? false),
-      'the import should show success only after the server confirms the receipt',
+        (browser.document.body.textContent?.includes('Recebimento registrado em outra data.') ?? false),
+      'the reopened row should remain pending when the server still reports a receipt conflict',
     );
+    assert.match(browser.document.body.textContent ?? '', /0 de 1/);
     assert.equal(receiptRequests[1]?.receivedOn, '2026-12-14');
     assert.equal(
       receiptRequests[1]?.statementImportKey,
       receiptRequests[0]?.statementImportKey,
     );
+
+    receiptDate = '2026-12-14';
+    entryUpdatedAt = '2026-12-16T12:00:00.000Z';
+    const resolvedConflictRetryButton = findButton('Tentar confirma');
+    assert.ok(resolvedConflictRetryButton);
+    await act(async () => { resolvedConflictRetryButton.click(); });
+    await waitFor(
+      () =>
+        receiptRequests.length === 3 &&
+        (browser.document.body.textContent?.includes('1 de 1') ?? false),
+      'the row should finish only after the server persists the receipt marker',
+    );
+    assert.equal(createRequests, 1);
+    assert.equal(receiptRequests[2]?.receivedOn, '2026-12-14');
+    assert.equal(
+      receiptRequests[2]?.statementImportKey,
+      receiptRequests[0]?.statementImportKey,
+    );
+    assert.equal(receiptImportKey, receiptRequests[2]?.statementImportKey);
     assert.equal(findButton('Tentar confirma'), undefined);
   } finally {
     if (root) await act(async () => { root!.unmount(); });

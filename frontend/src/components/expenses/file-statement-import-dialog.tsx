@@ -298,15 +298,20 @@ export function FileStatementImportDialog({
             receipt.statementImportKey === base.marker,
         );
       const outcome =
-        base.importedBefore && storedOutcome?.state === 'failed'
-          ? base.importedRecord?.kind === 'entry' && !receiptConfirmed
-            ? {
+        base.importedRecord?.kind === 'entry'
+          ? receiptConfirmed
+            ? { state: 'imported' as const }
+            : {
+                ...(storedOutcome?.state === 'confirm-receipt' ? storedOutcome : {}),
                 state: 'confirm-receipt' as const,
                 entryId: base.importedRecord.id,
-                expectedUpdatedAt: base.importedRecord.updatedAt,
+                ...(base.importedRecord.updatedAt
+                  ? { expectedUpdatedAt: base.importedRecord.updatedAt }
+                  : {}),
               }
-            : { state: 'imported' as const }
-          : storedOutcome;
+          : base.importedBefore && storedOutcome?.state === 'failed'
+            ? { state: 'imported' as const }
+            : storedOutcome;
       return {
         ...base,
         matchCollision,
