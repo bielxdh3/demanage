@@ -45,6 +45,7 @@ import {
   getStatementRowsToApply,
   parseStatementText,
   reserveStatementMatches,
+  statementMatchOccurrenceKey,
   type StatementMatch,
   type StatementRowDecision as RowDecision,
   type StatementTransaction,
@@ -62,6 +63,8 @@ type RowOutcome = {
   state: 'imported' | 'reconciled' | 'failed' | 'confirm-receipt';
   message?: string;
   entryId?: string;
+  recordId?: string;
+  occurrenceMonth?: string;
   expectedUpdatedAt?: string;
 };
 
@@ -226,20 +229,33 @@ export function FileStatementImportDialog({
         matches,
         duplicatedInFile,
         importedBefore: Boolean(importedRecord),
+        outcome: outcomes[row.key],
       };
       return base;
     });
     const allocated = reserveStatementMatches(candidates, (row, matches) => {
-      if (row.importedBefore) return matches[0]?.id;
+      if (row.outcome?.state === 'reconciled' && row.outcome.recordId && row.outcome.occurrenceMonth) {
+        return statementMatchOccurrenceKey({
+          id: row.outcome.recordId,
+          occurrenceMonth: row.outcome.occurrenceMonth,
+        });
+      }
+      if (row.importedBefore) {
+        const importedMatch = matches[0];
+        return importedMatch ? statementMatchOccurrenceKey(importedMatch) : undefined;
+      }
       if (row.duplicatedInFile || isCardCredit(row, kind)) return undefined;
       const savedDecision = decisions[row.key];
       if (savedDecision?.startsWith('match:')) {
         const matchId = savedDecision.slice('match:'.length);
-        return matches.some((match) => match.id === matchId) ? matchId : undefined;
+        const selectedMatch = matches.find((match) => match.id === matchId);
+        return selectedMatch ? statementMatchOccurrenceKey(selectedMatch) : undefined;
       }
       if (savedDecision) return undefined;
       const suggested = defaultStatementDecision({ ...row, matches });
-      return suggested.startsWith('match:') ? suggested.slice('match:'.length) : undefined;
+      if (!suggested.startsWith('match:')) return undefined;
+      const selectedMatch = matches.find((match) => `match:${match.id}` === suggested);
+      return selectedMatch ? statementMatchOccurrenceKey(selectedMatch) : undefined;
     });
     return allocated.map((base): ReviewRow => {
       const savedDecision = decisions[base.key];
@@ -470,7 +486,14 @@ export function FileStatementImportDialog({
             try {
               refreshEntries = true;
               await confirmEntry(row, match.id, match.expectedUpdatedAt);
-              setOutcomes((current) => ({ ...current, [row.key]: { state: 'reconciled' } }));
+              setOutcomes((current) => ({
+                ...current,
+                [row.key]: {
+                  state: 'reconciled',
+                  recordId: match.id,
+                  occurrenceMonth: match.occurrenceMonth,
+                },
+              }));
             } catch (error) {
               setOutcomes((current) => ({
                 ...current,
@@ -481,7 +504,14 @@ export function FileStatementImportDialog({
             try {
               refreshExpenses = true;
               await markExpensePaid(match.id, row.transaction.date.slice(0, 7));
-              setOutcomes((current) => ({ ...current, [row.key]: { state: 'reconciled' } }));
+              setOutcomes((current) => ({
+                ...current,
+                [row.key]: {
+                  state: 'reconciled',
+                  recordId: match.id,
+                  occurrenceMonth: match.occurrenceMonth,
+                },
+              }));
             } catch (error) {
               setOutcomes((current) => ({
                 ...current,
@@ -489,7 +519,14 @@ export function FileStatementImportDialog({
               }));
             }
           } else {
-            setOutcomes((current) => ({ ...current, [row.key]: { state: 'reconciled' } }));
+            setOutcomes((current) => ({
+              ...current,
+              [row.key]: {
+                state: 'reconciled',
+                recordId: match.id,
+                occurrenceMonth: match.occurrenceMonth,
+              },
+            }));
           }
           continue;
         }

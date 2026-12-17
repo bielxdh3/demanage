@@ -9,6 +9,7 @@ import {
   getStatementRowsToApply,
   parseStatementText,
   reserveStatementMatches,
+  statementMatchOccurrenceKey,
 } from '../src/lib/statement-file-import.ts';
 
 function itemAt<T>(items: readonly T[], index: number): T {
@@ -55,6 +56,7 @@ test('OFX SGML rows without closing tags are parsed as separate transactions', (
     '<OFX>',
     '<BANKMSGSRSV1>',
     '<STMTTRS>',
+    '<CURDEF>BRL',
     '<BANKTRANLIST>',
     '<STMTTRN>',
     '<TRNTYPE>DEBIT',
@@ -124,7 +126,7 @@ test('CSV supports Brazilian amounts and positive card purchases', () => {
 
 test('OFX statements in a foreign currency expose no importable transactions', () => {
   const result = parseStatementText(
-    '<OFX><BANKMSGSRSV1><STMTTRS><CURDEF>USD<BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261214<TRNAMT>-25.40<FITID>usd-001<NAME>Mercado exemplo</STMTTRN></BANKTRANLIST></STMTTRS></BANKMSGSRSV1></OFX>',
+    '<OFX><BANKMSGSRSV1><STMTTRS><CURDEF>\n  USD\n</CURDEF><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261214<TRNAMT>-25.40<FITID>usd-001<NAME>Mercado exemplo</STMTTRN></BANKTRANLIST></STMTTRS></BANKMSGSRSV1></OFX>',
     { format: 'ofx', kind: 'bank', accountId: 'synthetic-account' },
   );
 
@@ -528,11 +530,12 @@ test('one existing occurrence cannot be reserved for two statement rows', () => 
     reason: 'Mesmo dia e valor',
     needsReceiptConfirmation: false,
     needsPaymentConfirmation: false,
+    occurrenceMonth: '2026-12',
   };
   const allocated = reserveStatementMatches([
     { id: 'row-1', matches: [sharedMatch] },
     { id: 'row-2', matches: [sharedMatch] },
-  ], (_row, matches) => matches[0]?.id);
+  ], (_row, matches) => matches[0] ? statementMatchOccurrenceKey(matches[0]) : undefined);
 
   assert.deepEqual(allocated[0]?.matches.map((match) => match.id), ['expense-shared']);
   assert.equal(allocated[0]?.matchCollision, false);
@@ -544,6 +547,55 @@ test('one existing occurrence cannot be reserved for two statement rows', () => 
     importedBefore: false,
     matchCollision: allocated[1]?.matchCollision,
   }), 'ignore');
+});
+
+test('a reconciled occurrence stays reserved by record and month after refetch', () => {
+  const matchA = {
+    id: 'expense-a',
+    kind: 'expense' as const,
+    name: 'Mercado exemplo',
+    confidence: 'exact' as const,
+    reason: 'Mesmo dia e valor',
+    needsReceiptConfirmation: false,
+    needsPaymentConfirmation: false,
+    occurrenceMonth: '2026-12',
+  };
+  const matchB = { ...matchA, id: 'expense-b' };
+  const allocated = reserveStatementMatches([
+    {
+      id: 'row-1',
+      matches: [matchB, matchA],
+      outcome: {
+        state: 'reconciled',
+        recordId: 'expense-a',
+        occurrenceMonth: '2026-12',
+      },
+    },
+    { id: 'row-2', matches: [matchA] },
+  ], (row, matches) => {
+    if (row.outcome?.state === 'reconciled') {
+      return statementMatchOccurrenceKey({
+        id: row.outcome.recordId,
+        occurrenceMonth: row.outcome.occurrenceMonth,
+      });
+    }
+    const selectedMatch = matches.find((match) => match.confidence === 'exact');
+    return selectedMatch ? statementMatchOccurrenceKey(selectedMatch) : undefined;
+  });
+
+  assert.deepEqual(allocated[0]?.matches.map((match) => match.id), ['expense-b', 'expense-a']);
+  assert.deepEqual(allocated[1]?.matches, []);
+  assert.equal(allocated[1]?.matchCollision, true);
+  assert.notEqual(
+    statementMatchOccurrenceKey({ id: 'expense-a', occurrenceMonth: '2027-01' }),
+    statementMatchOccurrenceKey(matchA),
+  );
+  const separateMonths = reserveStatementMatches([
+    { id: 'december-row', matches: [matchA] },
+    { id: 'january-row', matches: [{ ...matchA, occurrenceMonth: '2027-01' }] },
+  ], (_row, matches) => matches[0] ? statementMatchOccurrenceKey(matches[0]) : undefined);
+  assert.equal(separateMonths[0]?.matchCollision, false);
+  assert.equal(separateMonths[1]?.matchCollision, false);
 });
 
 test('matching a card charge never marks a cash payment from the bank account', () => {

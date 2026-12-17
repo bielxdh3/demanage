@@ -45,6 +45,7 @@ export type ExistingStatementRecord = {
 
 export type StatementMatch = {
   id: string;
+  occurrenceMonth: string;
   kind: ExistingStatementRecord['kind'];
   name: string;
   confidence: 'exact' | 'possible';
@@ -102,18 +103,24 @@ export function getStatementRowsToApply<T extends {
   });
 }
 
+export function statementMatchOccurrenceKey(match: Pick<StatementMatch, 'id' | 'occurrenceMonth'>) {
+  return JSON.stringify([match.id, match.occurrenceMonth]);
+}
+
 export function reserveStatementMatches<T extends { matches: StatementMatch[] }>(
   rows: readonly T[],
-  selectMatchId: (row: T, matches: StatementMatch[]) => string | undefined,
+  selectMatchKey: (row: T, matches: StatementMatch[]) => string | undefined,
 ) {
-  const reservedRecordIds = new Set<string>();
+  const reservedOccurrenceKeys = new Set<string>();
   return rows.map((row) => {
-    const matches = row.matches.filter((match) => !reservedRecordIds.has(match.id));
-    const matchCollision = row.matches.some((match) => reservedRecordIds.has(match.id));
-    const selectedMatchId = selectMatchId(row, matches);
-    if (selectedMatchId && matches.some((match) => match.id === selectedMatchId)) {
-      reservedRecordIds.add(selectedMatchId);
-    }
+    const matches = row.matches.filter((match) =>
+      !reservedOccurrenceKeys.has(statementMatchOccurrenceKey(match)),
+    );
+    const matchCollision = row.matches.some((match) =>
+      reservedOccurrenceKeys.has(statementMatchOccurrenceKey(match)),
+    );
+    const selectedMatchKey = selectMatchKey(row, matches);
+    if (selectedMatchKey) reservedOccurrenceKeys.add(selectedMatchKey);
     return { ...row, matches, matchCollision };
   });
 }
@@ -190,6 +197,7 @@ export function findStatementMatches(
         !(record.payments ?? []).some((payment) => payment.month === transactionMonth);
       return [{
         id: record.id,
+        occurrenceMonth: transactionMonth,
         kind: record.kind,
         name: record.name,
         confidence: exact ? 'exact' as const : 'possible' as const,
@@ -214,6 +222,7 @@ export function findStatementMatches(
         !(record.payments ?? []).some((payment) => payment.month === transactionMonth);
       return [{
         id: record.id,
+        occurrenceMonth: transactionMonth,
         kind: record.kind,
         name: record.name,
         confidence: 'possible' as const,
@@ -447,8 +456,10 @@ function ofxField(block: string, name: string) {
 }
 
 function parseOfx(contents: string, options: StatementParseOptions): StatementParseResult {
-  const unsupportedCurrency = [...contents.matchAll(/<CURDEF>([^<\r\n]*)/gi)]
-    .map((match) => decodeOfxText(match[1] ?? '').toUpperCase())
+  const unsupportedCurrency = [...contents.matchAll(
+    /<CURDEF(?:\s[^>]*)?>([\s\S]*?)(?:<\/CURDEF>|(?=<\/?[A-Z][A-Z0-9_]*(?:\s[^>]*)?>)|$)/gi,
+  )]
+    .map((match) => decodeOfxText(match[1] ?? '').replace(/\s+/g, '').toUpperCase())
     .find((currency) => currency && currency !== 'BRL');
   if (unsupportedCurrency) {
     return {
