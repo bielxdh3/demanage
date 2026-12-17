@@ -32,13 +32,19 @@ export type ExistingStatementRecord = {
   name: string;
   notes?: string | null;
   amount: number;
+  cashAmount?: number;
   frequency?: string;
   cardId?: string | null;
   hasCashComponent?: boolean;
   date?: string | null;
   occurredAt?: string | null;
   billingPeriodEnd?: string | null;
-  payments?: Array<{ month?: string; amount: number; paidAt: string }>;
+  payments?: Array<{
+    month?: string;
+    amount: number;
+    paidAt: string;
+    statementImportKey?: string | null;
+  }>;
   receipts?: Array<{ month?: string; amount: number; receivedAt: string }>;
   updatedAt?: string;
 };
@@ -81,7 +87,10 @@ export function findStatementImportRecord(
   marker: string,
   month: string,
 ) {
-  const marked = records.filter((record) => record.notes?.includes(marker));
+  const marked = records.filter((record) =>
+    record.notes?.includes(marker) ||
+    record.payments?.some((payment) => payment.statementImportKey === marker),
+  );
   return marked.find((record) =>
     record.kind === 'entry' && record.receipts?.some((receipt) => receipt.month === month),
   ) ?? marked[0];
@@ -173,15 +182,21 @@ export function findStatementMatches(
   }
 
   return candidateRecords.flatMap((record) => {
-    if (record.kind !== targetKind || amountCents(record.amount) !== transactionCents) {
+    const cashAmount = record.kind === 'expense' && options.kind === 'bank' && record.hasCashComponent === true
+      ? record.cashAmount ?? record.amount
+      : record.amount;
+    const matchingAmounts = record.kind === 'expense' && options.kind === 'bank' && record.hasCashComponent === true
+      ? [cashAmount, ...(record.payments ?? []).map((payment) => payment.amount)]
+      : [record.amount];
+    if (record.kind !== targetKind || !matchingAmounts.some((amount) => amountCents(amount) === transactionCents)) {
       return [];
     }
     if (options.kind === 'card' && record.cardId !== options.cardId) return [];
 
     const events = [
-      ...(record.date ? [{ date: record.date, amount: record.amount }] : []),
-      ...(record.occurredAt ? [{ date: record.occurredAt, amount: record.amount }] : []),
-      ...(record.billingPeriodEnd ? [{ date: record.billingPeriodEnd, amount: record.amount }] : []),
+      ...(record.date ? [{ date: record.date, amount: cashAmount }] : []),
+      ...(record.occurredAt ? [{ date: record.occurredAt, amount: cashAmount }] : []),
+      ...(record.billingPeriodEnd ? [{ date: record.billingPeriodEnd, amount: cashAmount }] : []),
       ...(record.payments ?? []).map((payment) => ({ date: payment.paidAt, amount: payment.amount })),
       ...(record.receipts ?? []).map((receipt) => ({ date: receipt.receivedAt, amount: receipt.amount })),
     ];
@@ -673,12 +688,25 @@ function parseCsv(contents: string, options: StatementParseOptions): StatementPa
     let amount = cellAt(amountColumn);
     let direction = csvDirection(cellAt(directionColumn));
 
-    if (!amount && debitColumn >= 0 && cellAt(debitColumn)) {
-      amount = cellAt(debitColumn);
-      direction = 'debit';
-    } else if (!amount && creditColumn >= 0 && cellAt(creditColumn)) {
-      amount = cellAt(creditColumn);
-      direction = 'credit';
+    if (!amount && (debitColumn >= 0 || creditColumn >= 0)) {
+      const debit = cellAt(debitColumn);
+      const credit = cellAt(creditColumn);
+      const validDebit = debit ? parseMoney(debit) : null;
+      const validCredit = credit ? parseMoney(credit) : null;
+      if (validDebit && validCredit) {
+        errors.push({ rowNumber, message: 'Informe somente d\u00e9bito ou cr\u00e9dito nesta linha.' });
+        continue;
+      }
+      if (validDebit) {
+        amount = debit;
+        direction = 'debit';
+      } else if (validCredit) {
+        amount = credit;
+        direction = 'credit';
+      } else {
+        errors.push({ rowNumber, message: 'Valor inv\u00e1lido ou igual a zero.' });
+        continue;
+      }
     }
 
     if (!amount) {

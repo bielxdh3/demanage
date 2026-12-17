@@ -154,12 +154,18 @@ function makeExistingRecords(
       hasCashComponent: expense.splits?.length
         ? expense.splits.some((split) => split.kind === 'pix')
         : !expense.cardId,
+      cashAmount: expense.splits?.length
+        ? expense.splits
+          .filter((split) => split.kind === 'pix')
+          .reduce((sum, split) => sum + split.amount, 0)
+        : expense.cardId ? 0 : expense.amount,
       occurredAt: expense.occurredAt ?? null,
       billingPeriodEnd: expense.billingPeriodEnd ?? null,
       payments: expense.payments?.map((payment) => ({
         month: payment.month,
         amount: payment.amount,
         paidAt: payment.paidAt,
+        statementImportKey: payment.statementImportKey,
       })),
     })),
     ...entries.map((entry) => ({
@@ -511,7 +517,7 @@ export function FileStatementImportDialog({
           } else if (match.needsPaymentConfirmation) {
             try {
               refreshExpenses = true;
-              await markExpensePaid(match.id, row.transaction.date.slice(0, 7));
+              await markExpensePaid(match.id, row.transaction.date.slice(0, 7), row.marker);
               setOutcomes((current) => ({
                 ...current,
                 [row.key]: {

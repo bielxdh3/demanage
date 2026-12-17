@@ -88,6 +88,7 @@ export type ExpensePaymentOccurrence = {
   month: string;
   amount: number;
   paidAt: string;
+  statementImportKey?: string | null;
 };
 
 export type RecurringExpense = {

@@ -351,6 +351,94 @@ test('card purchase reconciliation stays within the selected card', () => {
   assert.deepEqual(matches.map((match) => match.id), ['expense-card-a']);
 });
 
+test('a reopened import stays linked to the recurring expense that its payment marked', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount,id\n2026-12-14,Aluguel exemplo,-1300.00,synthetic-payment-001',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+  const marker = `arquivo-import:${'a'.repeat(64)}`;
+  const records = [
+    {
+      id: 'expense-already-paid',
+      kind: 'expense' as const,
+      name: 'Aluguel exemplo',
+      amount: 1300,
+      frequency: 'mensal',
+      hasCashComponent: true,
+      payments: [{
+        month: '2026-12',
+        amount: 1300,
+        paidAt: '2026-12-14',
+        statementImportKey: marker,
+      }],
+    },
+    {
+      id: 'expense-still-pending',
+      kind: 'expense' as const,
+      name: 'Aluguel exemplo',
+      amount: 1300,
+      frequency: 'mensal',
+      hasCashComponent: true,
+      payments: [],
+    },
+  ];
+
+  const importedRecord = findStatementImportRecord(records, marker, '2026-12');
+  assert.equal(importedRecord?.id, 'expense-already-paid');
+  const matches = findStatementMatches(transaction, records, {
+    kind: 'bank',
+    importedRecordId: importedRecord?.id,
+  });
+  assert.deepEqual(matches.map((match) => match.id), ['expense-already-paid']);
+  assert.equal(defaultStatementDecision({
+    matches,
+    duplicatedInFile: false,
+    importedBefore: true,
+  }), 'ignore');
+});
+
+test('monthly bank matches use the PIX share of a split expense', () => {
+  const parse = (amount: string) => itemAt(parseStatementText(
+    `date,description,amount\n2026-12-14,Aluguel exemplo,${amount}`,
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+  const splitExpense = {
+    id: 'expense-split',
+    kind: 'expense' as const,
+    name: 'Aluguel exemplo',
+    amount: 100,
+    cashAmount: 40,
+    frequency: 'mensal',
+    hasCashComponent: true,
+    occurredAt: '2026-12-14',
+  };
+
+  const cashMatches = findStatementMatches(parse('-40.00'), [splitExpense], { kind: 'bank' });
+  assert.deepEqual(cashMatches.map((match) => match.id), ['expense-split']);
+  assert.equal(itemAt(cashMatches, 0).needsPaymentConfirmation, true);
+  assert.deepEqual(findStatementMatches(parse('-100.00'), [splitExpense], { kind: 'bank' }), []);
+});
+
+test('CSV debit and credit columns treat zero as absent and reject two nonzero sides', () => {
+  const options = { format: 'csv' as const, kind: 'bank' as const, accountId: 'synthetic-account' };
+  const result = parseStatementText([
+    'date,description,debit,credit',
+    '2026-12-14,Recebimento exemplo,0.00,250.00',
+    '2026-12-15,Pagamento exemplo,75.00,0.00',
+  ].join('\n'), options);
+
+  assert.deepEqual(result.transactions.map((transaction) => transaction.signedAmount), ['250.00', '-75.00']);
+  assert.deepEqual(result.transactions.map((transaction) => transaction.direction), ['credit', 'debit']);
+  assert.deepEqual(result.errors, []);
+
+  const ambiguous = parseStatementText([
+    'date,description,debit,credit',
+    '2026-12-16,Ambíguo exemplo,10.00,20.00',
+  ].join('\n'), options);
+  assert.deepEqual(ambiguous.transactions, []);
+  assert.equal(ambiguous.errors.length, 1);
+});
+
 test('matching an unconfirmed one-off entry marks the imported receipt as confirmable', () => {
   const transaction = itemAt(parseStatementText(
     'date,description,amount\n2026-12-14,Freelance exemplo,130.00',

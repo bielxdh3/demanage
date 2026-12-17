@@ -48,6 +48,7 @@ export type ApiExpense = {
     month: string;
     amount: string | number;
     paidAt: string;
+    statementImportKey?: string | null;
   }>;
 };
 
@@ -118,6 +119,7 @@ export function mapExpenseToLocal(expense: ApiExpense): RecurringExpense {
       month: payment.month,
       amount: Number(payment.amount),
       paidAt: payment.paidAt,
+      statementImportKey: payment.statementImportKey ?? null,
     })),
   };
 }
@@ -140,8 +142,11 @@ export async function updateExpense(
   return mapExpenseToLocal(data);
 }
 
-export async function markExpensePaid(id: string, month: string) {
-  const { data } = await api.post<ApiExpense>(`/expenses/${id}/pay`, { month });
+export async function markExpensePaid(id: string, month: string, statementImportKey?: string) {
+  const { data } = await api.post<ApiExpense>(`/expenses/${id}/pay`, {
+    month,
+    ...(statementImportKey ? { statementImportKey } : {}),
+  });
   return mapExpenseToLocal(data);
 }
 

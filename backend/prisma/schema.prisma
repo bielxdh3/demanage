@@ -362,15 +362,17 @@ model ExpenseObligationVersion {
 }
 
 model ExpensePayment {
-  id        String   @id @default(uuid())
-  expenseId String
-  month     String
-  amount    Decimal  @db.Decimal(12, 2)
-  paidAt    DateTime
-  createdAt DateTime @default(now())
-  expense   Expense  @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+  id                 String   @id @default(uuid())
+  expenseId          String
+  month              String
+  amount             Decimal  @db.Decimal(12, 2)
+  paidAt             DateTime
+  statementImportKey String?
+  createdAt          DateTime @default(now())
+  expense            Expense  @relation(fields: [expenseId], references: [id], onDelete: Restrict)
 
   @@unique([expenseId, month])
+  @@index([statementImportKey])
 }
 
 model Entry {

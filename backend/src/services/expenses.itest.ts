@@ -225,6 +225,46 @@ test('F01: a paid recurring PIX expense cannot turn into one-off and duplicate i
   }
 });
 
+test('statement import key stays with one paid recurring expense occurrence', async () => {
+  const user = await createTestUser();
+  try {
+    const first = await createExpense(user.id, parseCreateExpense({
+      name: 'Aluguel recorrente',
+      amount: 1300,
+      category: 'outro',
+      frequency: 'mensal',
+      startsAt: day,
+      dueDay: Number(day.slice(-2)),
+    }));
+    const second = await createExpense(user.id, parseCreateExpense({
+      name: 'Aluguel recorrente',
+      amount: 1300,
+      category: 'outro',
+      frequency: 'mensal',
+      startsAt: day,
+      dueDay: Number(day.slice(-2)),
+    }));
+    const paidMonth = day.slice(0, 7);
+    const statementImportKey = `arquivo-import:${'c'.repeat(64)}`;
+
+    await payExpense(user.id, first.id, paidMonth, statementImportKey);
+    const payment = await prisma.expensePayment.findUniqueOrThrow({
+      where: { expenseId_month: { expenseId: first.id, month: paidMonth } },
+    });
+    assert.equal(payment.statementImportKey, statementImportKey);
+
+    await payExpense(user.id, first.id, paidMonth, statementImportKey);
+    await assert.rejects(
+      () => payExpense(user.id, second.id, paidMonth, statementImportKey),
+      /referência.*pagamento|pagamento.*referência/i,
+    );
+    assert.equal(await prisma.expensePayment.count({ where: { expenseId: first.id } }), 1);
+    assert.equal(await prisma.expensePayment.count({ where: { expenseId: second.id } }), 0);
+  } finally {
+    await cleanup(user.id);
+  }
+});
+
 test('P2: card recurring debt cannot become one-off and lose an unbilled historical obligation', async () => {
   const user = await createTestUser();
   try {

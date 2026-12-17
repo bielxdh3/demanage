@@ -131,8 +131,15 @@ export function parseUpdateExpense(
   };
 }
 
-export function parsePayExpenseBody(body: Record<string, unknown>): string {
+export function parsePayExpenseBody(body: Record<string, unknown>) {
   const month = parseMonthKey(body.month);
   if (!month) throw badRequest('Mês de pagamento inválido');
-  return month;
+  const statementImportKey = body.statementImportKey;
+  if (statementImportKey !== undefined && statementImportKey !== null && !isStatementImportKey(statementImportKey)) {
+    throw badRequest('Referência de importação inválida');
+  }
+  return {
+    month,
+    statementImportKey: typeof statementImportKey === 'string' ? statementImportKey : null,
+  };
 }

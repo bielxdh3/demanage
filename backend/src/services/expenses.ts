@@ -948,13 +948,48 @@ export async function archiveExpense(userId: string, id: string) {
   });
 }
 
-export async function payExpense(userId: string, id: string, month: string) {
+export async function payExpense(
+  userId: string,
+  id: string,
+  month: string,
+  statementImportKey?: string | null,
+) {
   return withUserWriteLockTransaction(userId, async (tx) => {
     const existing = await tx.expense.findFirst({
       where: { id, userId, archivedAt: null, systemOrigin: 'manual' },
       include: expenseInclude,
     });
     if (!existing) throw notFound(NOT_FOUND_MESSAGE);
+
+    if (statementImportKey) {
+      const [importedExpense, importedEntry, importedPayment] = await Promise.all([
+        tx.expense.findFirst({
+          where: { userId, statementImportKey },
+          select: { id: true },
+        }),
+        tx.entry.findFirst({
+          where: { userId, statementImportKey },
+          select: { id: true },
+        }),
+        tx.expensePayment.findFirst({
+          where: { statementImportKey, expense: { is: { userId } } },
+          select: { expenseId: true, month: true },
+        }),
+      ]);
+      if (importedExpense || importedEntry) {
+        throw conflict('A referência do arquivo já pertence a outro lançamento');
+      }
+      if (importedPayment) {
+        if (importedPayment.expenseId !== id || importedPayment.month !== month) {
+          throw conflict('A referência do arquivo já está vinculada a outro pagamento');
+        }
+        return existing;
+      }
+      const existingOccurrence = existing.payments.find((payment) => payment.month === month);
+      if (existingOccurrence?.statementImportKey && existingOccurrence.statementImportKey !== statementImportKey) {
+        throw conflict('Esse pagamento já está vinculado a outra referência do arquivo');
+      }
+    }
 
     if (existing.isInvoice) {
       const periodEnd = existing.billingPeriodEnd ?? existing.occurredAt;
@@ -1004,11 +1039,12 @@ export async function payExpense(userId: string, id: string, month: string) {
 
     const payment = await tx.expensePayment.upsert({
       where: { expenseId_month: { expenseId: id, month } },
-      update: {},
+      update: statementImportKey ? { statementImportKey } : {},
       create: {
         expenseId: id,
         month,
         amount: cashAmount,
+        statementImportKey: statementImportKey ?? null,
         paidAt:
           existing.paidForMonth === month && existing.paidAt
             ? existing.paidAt

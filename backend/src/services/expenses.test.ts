@@ -32,15 +32,24 @@ function status(fn: () => unknown) {
   return null;
 }
 
-test('serializeExpense keeps the internal statement import key out of API responses', () => {
+test('serializeExpense returns payment import keys but keeps the expense key internal', () => {
+  const paymentImportKey = `arquivo-import:${'a'.repeat(64)}`;
   const expense = {
     id: 'expense-1',
     amount: 12,
     statementImportKey: null,
     splits: [],
+    payments: [{
+      month: '2026-09',
+      amount: 12,
+      paidAt: new Date('2026-09-14T12:00:00.000Z'),
+      statementImportKey: paymentImportKey,
+    }],
   } as unknown as Parameters<typeof serializeExpense>[0];
 
-  assert.equal('statementImportKey' in serializeExpense(expense), false);
+  const serialized = serializeExpense(expense);
+  assert.equal('statementImportKey' in serialized, false);
+  assert.equal(serialized.payments?.[0]?.statementImportKey, paymentImportKey);
 });
 
 test('schedule-only edits with historical versions must validate the full card cycle', () => {
@@ -187,9 +196,24 @@ test('update input keeps absent fields undefined', () => {
 });
 
 test('pay body needs a valid month', () => {
-  assert.equal(parsePayExpenseBody({ month: '2026-09' }), '2026-09');
+  assert.deepEqual(
+    parsePayExpenseBody({ month: '2026-09' }),
+    { month: '2026-09', statementImportKey: null },
+  );
   assert.equal(
     status(() => parsePayExpenseBody({ month: '2026-9' })),
+    400,
+  );
+});
+
+test('pay body validates and preserves an optional statement import key', () => {
+  const statementImportKey = `arquivo-import:${'b'.repeat(64)}`;
+  assert.deepEqual(
+    parsePayExpenseBody({ month: '2026-09', statementImportKey }),
+    { month: '2026-09', statementImportKey },
+  );
+  assert.equal(
+    status(() => parsePayExpenseBody({ month: '2026-09', statementImportKey: 'invalid' })),
     400,
   );
 });
