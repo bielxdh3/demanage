@@ -514,6 +514,22 @@ function ofxField(block: string, name: string) {
   return ofxFields(block, name)[0] ?? '';
 }
 
+function ofxSourceAccountKeys(contents: string) {
+  return Array.from(contents.matchAll(
+    /<(?:BANKACCTFROM|CCACCTFROM)(?:\s[^>]*)?>([\s\S]*?)(?=<\/?(?:BANKACCTFROM|CCACCTFROM|BANKTRANLIST|CCBANKTRANLIST|STMTRS|CCSTMTRS)(?:\s[^>]*)?>|$)/gi,
+  ), (match) => {
+    const block = match[1] ?? '';
+    const accountId = ofxField(block, 'ACCTID');
+    if (!accountId) return null;
+    return JSON.stringify([
+      ofxField(block, 'BANKID'),
+      ofxField(block, 'BRANCHID'),
+      accountId,
+      ofxField(block, 'ACCTTYPE'),
+    ]);
+  });
+}
+
 function parseOfx(contents: string, options: StatementParseOptions): StatementParseResult {
   const currencies = ofxFields(contents, 'CURDEF')
     .map((currency) => currency.replace(/\s+/g, '').toUpperCase());
@@ -524,6 +540,20 @@ function parseOfx(contents: string, options: StatementParseOptions): StatementPa
       errors: [{
         rowNumber: 0,
         message: `Moeda ${unsupportedCurrency} não suportada no OFX; importe somente arquivos em BRL.`,
+      }],
+    };
+  }
+
+  const sourceAccounts = ofxSourceAccountKeys(contents);
+  if (sourceAccounts.length > 1 && (
+    sourceAccounts.some((account) => account === null) ||
+    new Set(sourceAccounts).size > 1
+  )) {
+    return {
+      transactions: [],
+      errors: [{
+        rowNumber: 0,
+        message: 'Este OFX contém mais de uma conta de origem, ou não identifica todas as contas. Importe um arquivo por conta.',
       }],
     };
   }

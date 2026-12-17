@@ -291,10 +291,6 @@ export function FileStatementImportDialog({
       const outcome = base.importedBefore &&
         storedOutcome?.state === 'failed'
         ? { state: 'imported' as const }
-        : base.importedBefore &&
-          storedOutcome?.state === 'confirm-receipt' &&
-          !base.matches.some((match) => match.id === storedOutcome.entryId && match.needsReceiptConfirmation)
-        ? { state: 'imported' as const }
         : storedOutcome;
       return {
         ...base,
@@ -668,10 +664,6 @@ export function FileStatementImportDialog({
       const latest = await entriesQuery.refetch();
       const entry = latest.data?.find((candidate) => candidate.id === row.outcome?.entryId);
       if (!entry) throw new Error('Atualize Entradas para localizar o lançamento salvo.');
-      if (entry.receipts?.some((receipt) => receipt.month === row.transaction.date.slice(0, 7))) {
-        setOutcomes((current) => ({ ...current, [row.key]: { state: 'imported' } }));
-        return;
-      }
       if (!entry.updatedAt) throw new Error('A versão da entrada não está disponível. Atualize Entradas e tente novamente.');
       await confirmEntry(row, entry.id, {
         receivedOn: row.transaction.date,

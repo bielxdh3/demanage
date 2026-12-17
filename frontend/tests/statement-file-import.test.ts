@@ -51,6 +51,69 @@ test('OFX statement rows keep stable identities and signed BRL values', async ()
   assert.equal(second.direction, 'credit');
 });
 
+test('OFX rejects multiple source accounts that reuse a FITID', () => {
+  const ofx = [
+    '<OFX><BANKMSGSRSV1>',
+    '<STMTTRS><CURDEF>BRL</CURDEF><BANKACCTFROM><BANKID>0001<ACCTID>synthetic-account-a<BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261214<TRNAMT>-25.40<FITID>reused-fitid<NAME>Mercado exemplo</STMTTRN>',
+    '</BANKTRANLIST></STMTTRS>',
+    '<STMTTRS><CURDEF>BRL</CURDEF><BANKACCTFROM><BANKID>0002<ACCTID>synthetic-account-b<BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261215<TRNAMT>-10.00<FITID>reused-fitid<NAME>Farmácia exemplo</STMTTRN>',
+    '</BANKTRANLIST></STMTTRS></BANKMSGSRSV1></OFX>',
+  ].join('');
+
+  const result = parseStatementText(ofx, {
+    format: 'ofx',
+    kind: 'bank',
+    accountId: 'conta-importada',
+  });
+
+  assert.deepEqual(result.transactions, []);
+  assert.match(result.errors[0]?.message ?? '', /mais de uma conta de origem/i);
+});
+
+test('OFX allows separate statement blocks from the same source account', () => {
+  const ofx = [
+    '<OFX><BANKMSGSRSV1>',
+    '<STMTTRS><CURDEF>BRL</CURDEF><BANKACCTFROM><BANKID>0001<BRANCHID>0002<ACCTID>synthetic-account<ACCTTYPE>CHECKING<BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261214<TRNAMT>-25.40<FITID>synthetic-001<NAME>Mercado exemplo</STMTTRN>',
+    '</BANKTRANLIST></STMTTRS>',
+    '<STMTTRS><CURDEF>BRL</CURDEF><BANKACCTFROM><BANKID>0001<BRANCHID>0002<ACCTID>synthetic-account<ACCTTYPE>CHECKING<BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261215<TRNAMT>-10.00<FITID>synthetic-002<NAME>Farmácia exemplo</STMTTRN>',
+    '</BANKTRANLIST></STMTTRS></BANKMSGSRSV1></OFX>',
+  ].join('');
+
+  const result = parseStatementText(ofx, {
+    format: 'ofx',
+    kind: 'bank',
+    accountId: 'conta-importada',
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.transactions.length, 2);
+});
+
+test('OFX rejects multiple source accounts without account identifiers', () => {
+  const ofx = [
+    '<OFX><BANKMSGSRSV1>',
+    '<STMTTRS><CURDEF>BRL</CURDEF><BANKACCTFROM><BANKID>0001<BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261214<TRNAMT>-25.40<FITID>synthetic-001<NAME>Mercado exemplo</STMTTRN>',
+    '</BANKTRANLIST></STMTTRS>',
+    '<STMTTRS><CURDEF>BRL</CURDEF><BANKACCTFROM><BANKID>0002<BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261215<TRNAMT>-10.00<FITID>synthetic-002<NAME>Farmácia exemplo</STMTTRN>',
+    '</BANKTRANLIST></STMTTRS></BANKMSGSRSV1></OFX>',
+  ].join('');
+
+  const result = parseStatementText(ofx, {
+    format: 'ofx',
+    kind: 'bank',
+    accountId: 'conta-importada',
+  });
+
+  assert.deepEqual(result.transactions, []);
+  assert.match(result.errors[0]?.message ?? '', /não identifica todas as contas/i);
+});
+
 test('OFX SGML rows without closing tags are parsed as separate transactions', () => {
   const ofx = [
     '<OFX>',
