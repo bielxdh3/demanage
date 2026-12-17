@@ -109,7 +109,7 @@ export function statementMatchOccurrenceKey(match: Pick<StatementMatch, 'id' | '
 
 export function reserveStatementMatches<T extends { matches: StatementMatch[] }>(
   rows: readonly T[],
-  selectMatchKey: (row: T, matches: StatementMatch[]) => string | undefined,
+  selectMatchKey: (row: T, matches: StatementMatch[], matchCollision: boolean) => string | undefined,
   getPreReservedMatchKey: (row: T) => string | undefined = () => undefined,
 ) {
   const preReservedMatchKeys = rows.map(getPreReservedMatchKey);
@@ -126,7 +126,7 @@ export function reserveStatementMatches<T extends { matches: StatementMatch[] }>
       reservedOccurrenceKeys.has(statementMatchOccurrenceKey(match)) &&
       statementMatchOccurrenceKey(match) !== preReservedMatchKey,
     );
-    const selectedMatchKey = selectMatchKey(row, matches);
+    const selectedMatchKey = selectMatchKey(row, matches, matchCollision);
     if (selectedMatchKey) reservedOccurrenceKeys.add(selectedMatchKey);
     return { ...row, matches, matchCollision };
   });
@@ -338,11 +338,21 @@ function parseMoney(value: string) {
     : [normalized];
   if (wholeAndFraction.length > 2) return null;
 
-  const whole = (wholeAndFraction[0] ?? '').replace(/[.,]/g, '');
+  const wholeText = wholeAndFraction[0] ?? '';
   const fraction = wholeAndFraction[1] ?? '';
-  if (!/^\d+$/.test(whole) || (fraction && !/^\d{1,2}$/.test(fraction))) {
-    return null;
-  }
+  const groupingSeparator = decimalSeparator
+    ? decimalSeparator === ',' ? '.' : ','
+    : comma >= 0 ? ',' : dot >= 0 ? '.' : null;
+  const groups = groupingSeparator ? wholeText.split(groupingSeparator) : [wholeText];
+  const validGroupedWhole = Boolean(
+    groupingSeparator &&
+      groups.length > 1 &&
+      /^\d{1,3}$/.test(groups[0] ?? '') &&
+      groups.slice(1).every((group) => /^\d{3}$/.test(group)),
+  );
+  if (!/^\d+$/.test(wholeText) && !validGroupedWhole) return null;
+  const whole = groups.join('');
+  if (!/^\d+$/.test(whole) || (fraction && !/^\d{1,2}$/.test(fraction))) return null;
 
   const cents = fraction.padEnd(2, '0');
   const canonicalWhole = whole.replace(/^0+(?=\d)/, '');
@@ -457,17 +467,21 @@ function decodeOfxText(value: string) {
     .trim();
 }
 
-function ofxField(block: string, name: string) {
-  const match = block.match(new RegExp(
+function ofxFields(block: string, name: string) {
+  return Array.from(block.matchAll(new RegExp(
     '<' + name + '(?:\\s[^>]*)?>([\\s\\S]*?)(?=<\\/?[A-Z][A-Z0-9_]*(?:\\s[^>]*)?>|$)',
-    'i',
-  ));
-  return decodeOfxText(match?.[1] ?? '').replace(/\s+/g, ' ');
+    'gi',
+  )), (match) => decodeOfxText(match[1] ?? '').replace(/\s+/g, ' '));
+}
+
+function ofxField(block: string, name: string) {
+  return ofxFields(block, name)[0] ?? '';
 }
 
 function parseOfx(contents: string, options: StatementParseOptions): StatementParseResult {
-  const currency = ofxField(contents, 'CURDEF').replace(/\s+/g, '').toUpperCase();
-  const unsupportedCurrency = currency && currency !== 'BRL' ? currency : undefined;
+  const currencies = ofxFields(contents, 'CURDEF')
+    .map((currency) => currency.replace(/\s+/g, '').toUpperCase());
+  const unsupportedCurrency = currencies.find((currency) => currency && currency !== 'BRL');
   if (unsupportedCurrency) {
     return {
       transactions: [],

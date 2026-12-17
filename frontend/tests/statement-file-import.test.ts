@@ -158,6 +158,28 @@ test('OFX statements in a foreign currency expose no importable transactions', (
   assert.match(result.errors[0]?.message ?? '', /USD.*BRL/);
 });
 
+test('OFX rejects a foreign currency declared by a later statement block', () => {
+  const ofx = [
+    '<OFX>',
+    '<STMTTRS><CURDEF>BRL</CURDEF><BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261214<TRNAMT>-25.40<FITID>brl-001<NAME>Mercado exemplo</STMTTRN>',
+    '</BANKTRANLIST></STMTTRS>',
+    '<STMTTRS><CURDEF>USD</CURDEF><BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261215<TRNAMT>-10.00<FITID>usd-001<NAME>Compra exemplo</STMTTRN>',
+    '</BANKTRANLIST></STMTTRS>',
+    '</OFX>',
+  ].join('');
+
+  const result = parseStatementText(ofx, {
+    format: 'ofx',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.deepEqual(result.transactions, []);
+  assert.match(result.errors[0]?.message ?? '', /USD.*BRL/);
+});
+
 test('CSV accepts common bank headings with separate debit and credit columns', () => {
   const csv = [
     'Data de lançamento;Histórico;Débito (R$);Crédito (R$);Documento',
@@ -239,6 +261,27 @@ test('CSV rejects amounts above the finance API decimal limit', () => {
 
   assert.equal(result.transactions.length, 0);
   assert.match(itemAt(result.errors, 0).message, /valor/i);
+});
+
+test('CSV rejects invalid digit grouping and preserves both decimal conventions', () => {
+  const invalid = parseStatementText(
+    'date;description;amount\n2026-12-14;Invalid grouping;-1,2345',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  );
+  assert.deepEqual(invalid.transactions, []);
+  assert.deepEqual(invalid.errors.map((error) => error.rowNumber), [2]);
+
+  const valid = parseStatementText([
+    'date;description;amount',
+    '2026-12-14;Brazilian decimal;1.234,56',
+    '2026-12-15;US decimal;1,234.56',
+  ].join('\n'), { format: 'csv', kind: 'bank', accountId: 'synthetic-account' });
+
+  assert.deepEqual(valid.errors, []);
+  assert.deepEqual(valid.transactions.map((transaction) => transaction.signedAmount), [
+    '1234.56',
+    '1234.56',
+  ]);
 });
 
 test('CSV rejects files above the transaction row limit before building review data', () => {
@@ -571,6 +614,46 @@ test('one existing occurrence cannot be reserved for two statement rows', () => 
     importedBefore: false,
     matchCollision: allocated[1]?.matchCollision,
   }), 'ignore');
+});
+
+test('a candidate ignored after a collision does not reserve the next row match', () => {
+  const matchA = {
+    id: 'expense-a',
+    kind: 'expense' as const,
+    name: 'Mercado exemplo',
+    confidence: 'exact' as const,
+    reason: 'Mesmo dia e valor',
+    needsReceiptConfirmation: false,
+    needsPaymentConfirmation: false,
+    occurrenceMonth: '2026-12',
+  };
+  const matchB = { ...matchA, id: 'expense-b' };
+  const allocated = reserveStatementMatches([
+    { matches: [matchA], duplicatedInFile: false, importedBefore: false },
+    { matches: [matchA, matchB], duplicatedInFile: false, importedBefore: false },
+    { matches: [matchB], duplicatedInFile: false, importedBefore: false },
+  ], (row, matches, matchCollision) => {
+    const decision = defaultStatementDecision({ ...row, matches, matchCollision });
+    if (!decision.startsWith('match:')) return undefined;
+    const selectedMatch = matches.find((match) => `match:${match.id}` === decision);
+    return selectedMatch ? statementMatchOccurrenceKey(selectedMatch) : undefined;
+  });
+
+  assert.equal(allocated[1]?.matchCollision, true);
+  assert.equal(defaultStatementDecision({
+    matches: allocated[1]?.matches ?? [],
+    duplicatedInFile: false,
+    importedBefore: false,
+    matchCollision: allocated[1]?.matchCollision,
+  }), 'ignore');
+  assert.deepEqual(allocated[2]?.matches.map((match) => match.id), ['expense-b']);
+  assert.equal(allocated[2]?.matchCollision, false);
+  assert.equal(defaultStatementDecision({
+    matches: allocated[2]?.matches ?? [],
+    duplicatedInFile: false,
+    importedBefore: false,
+    matchCollision: allocated[2]?.matchCollision,
+  }), 'match:expense-b');
 });
 
 test('a reconciled occurrence stays reserved by record and month after refetch', () => {

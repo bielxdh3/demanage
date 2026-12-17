@@ -233,7 +233,7 @@ export function FileStatementImportDialog({
       };
       return base;
     });
-    const allocated = reserveStatementMatches(candidates, (row, matches) => {
+    const allocated = reserveStatementMatches(candidates, (row, matches, matchCollision) => {
       if (row.outcome?.state === 'reconciled' && row.outcome.recordId && row.outcome.occurrenceMonth) {
         return statementMatchOccurrenceKey({
           id: row.outcome.recordId,
@@ -252,7 +252,7 @@ export function FileStatementImportDialog({
         return selectedMatch ? statementMatchOccurrenceKey(selectedMatch) : undefined;
       }
       if (savedDecision) return undefined;
-      const suggested = defaultStatementDecision({ ...row, matches });
+      const suggested = defaultStatementDecision({ ...row, matches, matchCollision });
       if (!suggested.startsWith('match:')) return undefined;
       const selectedMatch = matches.find((match) => `match:${match.id}` === suggested);
       return selectedMatch ? statementMatchOccurrenceKey(selectedMatch) : undefined;
