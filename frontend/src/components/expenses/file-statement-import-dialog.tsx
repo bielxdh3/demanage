@@ -245,11 +245,15 @@ export function FileStatementImportDialog({
       const savedDecision = decisions[base.key];
       const savedMatchIsAvailable = savedDecision?.startsWith('match:') &&
         base.matches.some((match) => `match:${match.id}` === savedDecision);
+      const matchCollision = !base.importedBefore && base.matchCollision &&
+        (!savedDecision || (savedDecision.startsWith('match:') && !savedMatchIsAvailable));
       const decision: RowDecision = base.duplicatedInFile || isCardCredit(base, kind)
         ? 'ignore'
         : savedDecision?.startsWith('match:')
           ? savedMatchIsAvailable ? savedDecision : 'ignore'
-          : savedDecision ?? (base.matchCollision ? 'ignore' : defaultStatementDecision(base));
+          : savedDecision ?? (matchCollision
+            ? 'ignore'
+            : defaultStatementDecision({ ...base, matchCollision }));
       const storedOutcome = outcomes[base.key];
       const outcome = base.importedBefore &&
         storedOutcome?.state === 'failed'
@@ -261,6 +265,7 @@ export function FileStatementImportDialog({
         : storedOutcome;
       return {
         ...base,
+        matchCollision,
         decision,
         outcome,
       };
@@ -1028,9 +1033,9 @@ function RowFeedback({
       <span className={row.outcome?.state === 'failed' && !row.importedBefore ? 'text-destructive' : undefined}>
         {row.importedBefore && row.outcome?.state === 'failed'
           ? 'Encontrada nos lançamentos; nova gravação bloqueada.'
-          : row.matchCollision && !row.importedBefore
+          : message ?? (row.matchCollision
             ? 'Outra linha já reservou esta ocorrência. Escolha importar, ignorar ou conciliar com outro registro.'
-            : message ?? label}
+            : label)}
       </span>
       {selectedMatch?.needsPaymentConfirmation ? <span>· pagamento será registrado no mês da movimentação</span> : null}
       {selectedMatch && !selectedMatch.needsReceiptConfirmation ? (
