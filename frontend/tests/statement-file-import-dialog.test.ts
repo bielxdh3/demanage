@@ -1,8 +1,8 @@
+import { act, createElement } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { Window } from 'happy-dom';
 import assert from 'node:assert/strict';
-import { act, createElement } from 'react';
 import test from 'node:test';
 
 import { api } from '@/lib/api';
