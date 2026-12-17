@@ -44,6 +44,7 @@ import {
   findStatementMatches,
   getStatementRowsToApply,
   parseStatementText,
+  reserveStatementMatches,
   type StatementMatch,
   type StatementRowDecision as RowDecision,
   type StatementTransaction,
@@ -74,6 +75,7 @@ type ReviewRow = ParsedRow & {
   matches: StatementMatch[];
   duplicatedInFile: boolean;
   importedBefore: boolean;
+  matchCollision: boolean;
   decision: RowDecision;
   outcome?: RowOutcome;
 };
@@ -109,6 +111,7 @@ function outcomeLabel(row: ReviewRow, decision: RowDecision, kind: ImportKind) {
   if (row.outcome?.state === 'failed') return 'Falha ao salvar';
   if (row.duplicatedInFile) return 'Repetida no arquivo';
   if (row.importedBefore) return 'Importada anteriormente';
+  if (row.matchCollision) return 'Conciliação disputada · escolha uma ação';
   if (isCardCredit(row, kind)) return 'Crédito para revisão manual';
   if (decision.startsWith('match:')) return 'Sugestão de conciliação';
   return 'Nova movimentação';
@@ -205,7 +208,7 @@ export function FileStatementImportDialog({
   );
   const reviewRows = useMemo(() => {
     const seen = new Set<string>();
-    return parsedRows.map((row): ReviewRow => {
+    const candidates = parsedRows.map((row) => {
       const duplicatedInFile = seen.has(row.transaction.recordIdentity);
       seen.add(row.transaction.recordIdentity);
       const importedRecord = findStatementImportRecord(
@@ -224,11 +227,30 @@ export function FileStatementImportDialog({
         duplicatedInFile,
         importedBefore: Boolean(importedRecord),
       };
+      return base;
+    });
+    const allocated = reserveStatementMatches(candidates, (row, matches) => {
+      if (row.importedBefore) return matches[0]?.id;
+      if (row.duplicatedInFile || isCardCredit(row, kind)) return undefined;
       const savedDecision = decisions[row.key];
+      if (savedDecision?.startsWith('match:')) {
+        const matchId = savedDecision.slice('match:'.length);
+        return matches.some((match) => match.id === matchId) ? matchId : undefined;
+      }
+      if (savedDecision) return undefined;
+      const suggested = defaultStatementDecision({ ...row, matches });
+      return suggested.startsWith('match:') ? suggested.slice('match:'.length) : undefined;
+    });
+    return allocated.map((base): ReviewRow => {
+      const savedDecision = decisions[base.key];
+      const savedMatchIsAvailable = savedDecision?.startsWith('match:') &&
+        base.matches.some((match) => `match:${match.id}` === savedDecision);
       const decision: RowDecision = base.duplicatedInFile || isCardCredit(base, kind)
         ? 'ignore'
-        : savedDecision ?? defaultStatementDecision(base);
-      const storedOutcome = outcomes[row.key];
+        : savedDecision?.startsWith('match:')
+          ? savedMatchIsAvailable ? savedDecision : 'ignore'
+          : savedDecision ?? (base.matchCollision ? 'ignore' : defaultStatementDecision(base));
+      const storedOutcome = outcomes[base.key];
       const outcome = base.importedBefore &&
         storedOutcome?.state === 'failed'
         ? { state: 'imported' as const }
@@ -1006,7 +1028,9 @@ function RowFeedback({
       <span className={row.outcome?.state === 'failed' && !row.importedBefore ? 'text-destructive' : undefined}>
         {row.importedBefore && row.outcome?.state === 'failed'
           ? 'Encontrada nos lançamentos; nova gravação bloqueada.'
-          : message ?? label}
+          : row.matchCollision && !row.importedBefore
+            ? 'Outra linha já reservou esta ocorrência. Escolha importar, ignorar ou conciliar com outro registro.'
+            : message ?? label}
       </span>
       {selectedMatch?.needsPaymentConfirmation ? <span>· pagamento será registrado no mês da movimentação</span> : null}
       {selectedMatch && !selectedMatch.needsReceiptConfirmation ? (

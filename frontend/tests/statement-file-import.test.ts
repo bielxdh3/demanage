@@ -8,6 +8,7 @@ import {
   findStatementMatches,
   getStatementRowsToApply,
   parseStatementText,
+  reserveStatementMatches,
 } from '../src/lib/statement-file-import.ts';
 
 function itemAt<T>(items: readonly T[], index: number): T {
@@ -119,6 +120,16 @@ test('CSV supports Brazilian amounts and positive card purchases', () => {
   assert.equal(first.direction, 'debit');
   assert.equal(second.signedAmount, '35.90');
   assert.equal(second.direction, 'credit');
+});
+
+test('OFX statements in a foreign currency expose no importable transactions', () => {
+  const result = parseStatementText(
+    '<OFX><BANKMSGSRSV1><STMTTRS><CURDEF>USD<BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261214<TRNAMT>-25.40<FITID>usd-001<NAME>Mercado exemplo</STMTTRN></BANKTRANLIST></STMTTRS></BANKMSGSRSV1></OFX>',
+    { format: 'ofx', kind: 'bank', accountId: 'synthetic-account' },
+  );
+
+  assert.deepEqual(result.transactions, []);
+  assert.match(result.errors[0]?.message ?? '', /USD.*BRL/);
 });
 
 test('CSV accepts common bank headings with separate debit and credit columns', () => {
@@ -506,6 +517,33 @@ test('bulk apply only includes actionable rows that have been shown', () => {
 
   assert.equal(applyable.length, 50);
   assert.equal(applyable.some((row) => row.id === 50), false);
+});
+
+test('one existing occurrence cannot be reserved for two statement rows', () => {
+  const sharedMatch = {
+    id: 'expense-shared',
+    kind: 'expense' as const,
+    name: 'Mercado exemplo',
+    confidence: 'exact' as const,
+    reason: 'Mesmo dia e valor',
+    needsReceiptConfirmation: false,
+    needsPaymentConfirmation: false,
+  };
+  const allocated = reserveStatementMatches([
+    { id: 'row-1', matches: [sharedMatch] },
+    { id: 'row-2', matches: [sharedMatch] },
+  ], (_row, matches) => matches[0]?.id);
+
+  assert.deepEqual(allocated[0]?.matches.map((match) => match.id), ['expense-shared']);
+  assert.equal(allocated[0]?.matchCollision, false);
+  assert.deepEqual(allocated[1]?.matches, []);
+  assert.equal(allocated[1]?.matchCollision, true);
+  assert.equal(defaultStatementDecision({
+    matches: allocated[1]?.matches ?? [],
+    duplicatedInFile: false,
+    importedBefore: false,
+    matchCollision: allocated[1]?.matchCollision,
+  }), 'ignore');
 });
 
 test('matching a card charge never marks a cash payment from the bank account', () => {

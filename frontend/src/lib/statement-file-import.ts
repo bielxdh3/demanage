@@ -60,8 +60,10 @@ export function defaultStatementDecision(row: {
   matches: StatementMatch[];
   duplicatedInFile: boolean;
   importedBefore: boolean;
+  matchCollision?: boolean;
 }): StatementRowDecision {
   if (row.duplicatedInFile) return 'ignore';
+  if (row.matchCollision) return 'ignore';
   const pendingUpdate = row.matches.find((match) =>
     match.confidence === 'exact' && (row.importedBefore
       ? match.needsReceiptConfirmation
@@ -97,6 +99,22 @@ export function getStatementRowsToApply<T extends {
     if (row.decision === 'import') return !row.importedBefore;
     const match = row.matches.find((candidate) => `match:${candidate.id}` === row.decision);
     return Boolean(match && (!row.importedBefore || match.needsReceiptConfirmation));
+  });
+}
+
+export function reserveStatementMatches<T extends { matches: StatementMatch[] }>(
+  rows: readonly T[],
+  selectMatchId: (row: T, matches: StatementMatch[]) => string | undefined,
+) {
+  const reservedRecordIds = new Set<string>();
+  return rows.map((row) => {
+    const matches = row.matches.filter((match) => !reservedRecordIds.has(match.id));
+    const matchCollision = row.matches.some((match) => reservedRecordIds.has(match.id));
+    const selectedMatchId = selectMatchId(row, matches);
+    if (selectedMatchId && matches.some((match) => match.id === selectedMatchId)) {
+      reservedRecordIds.add(selectedMatchId);
+    }
+    return { ...row, matches, matchCollision };
   });
 }
 
@@ -429,6 +447,19 @@ function ofxField(block: string, name: string) {
 }
 
 function parseOfx(contents: string, options: StatementParseOptions): StatementParseResult {
+  const unsupportedCurrency = [...contents.matchAll(/<CURDEF>([^<\r\n]*)/gi)]
+    .map((match) => decodeOfxText(match[1] ?? '').toUpperCase())
+    .find((currency) => currency && currency !== 'BRL');
+  if (unsupportedCurrency) {
+    return {
+      transactions: [],
+      errors: [{
+        rowNumber: 0,
+        message: `Moeda ${unsupportedCurrency} não suportada no OFX; importe somente arquivos em BRL.`,
+      }],
+    };
+  }
+
   const pattern = /<STMTTRN(?:\s[^>]*)?>([\s\S]*?)(?=<STMTTRN(?:\s[^>]*)?>|<\/?BANKTRANLIST(?:\s[^>]*)?>|<\/?STMTRS(?:\s[^>]*)?>|$)/gi;
   const blocks: RegExpMatchArray[] = [];
   for (const match of contents.matchAll(pattern)) {
