@@ -389,6 +389,7 @@ async function seedFinancialFixtures() {
         month: '2026-11',
         amount: 0.2,
         receivedAt: new Date('2026-11-06T12:00:00.000Z'),
+        statementImportKey: `arquivo-import:${'c'.repeat(64)}`,
         createdAt: new Date('2026-11-05T12:00:00.000Z'),
       },
       {

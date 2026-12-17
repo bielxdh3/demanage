@@ -34,6 +34,7 @@ CREATE TEMP TABLE "EntryReceipt" (
 	"month" TEXT NOT NULL,
 	"amount" DECIMAL(12,2) NOT NULL,
 	"receivedAt" TIMESTAMP(3) NOT NULL,
+	"statementImportKey" TEXT,
 	"createdAt" TIMESTAMP(3) NOT NULL
 );
 
@@ -79,7 +80,7 @@ INSERT INTO "SalaryVersion" ("id", "entryId", "month", "amount", "receiveDay", "
 	('version-dec', 'entry-z-salary', '2026-12', 9999999999.99, 5, '2026-12-01 00:00:00.000'),
 	('version-nov', 'entry-z-salary', '2026-11', 1234567890.12, 4, '2026-11-01 00:00:00.000');
 
-INSERT INTO "EntryReceipt" ("id", "entryId", "month", "amount", "receivedAt", "createdAt") VALUES
-	('receipt-c', 'entry-z-salary', '2026-12', 0.30, '2026-11-05 12:00:00.000', '2026-11-05 12:00:00.000'),
-	('receipt-b', 'entry-z-salary', '2026-11', 0.20, '2026-11-05 12:00:00.000', '2026-11-05 12:00:00.000'),
-	('receipt-a', 'entry-z-salary', '2026-10', 0.10, '2026-11-05 12:00:00.000', '2026-11-04 12:00:00.000');
+INSERT INTO "EntryReceipt" ("id", "entryId", "month", "amount", "receivedAt", "statementImportKey", "createdAt") VALUES
+	('receipt-c', 'entry-z-salary', '2026-12', 0.30, '2026-11-05 12:00:00.000', NULL, '2026-11-05 12:00:00.000'),
+	('receipt-b', 'entry-z-salary', '2026-11', 0.20, '2026-11-05 12:00:00.000', 'arquivo-import:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '2026-11-05 12:00:00.000'),
+	('receipt-a', 'entry-z-salary', '2026-10', 0.10, '2026-11-05 12:00:00.000', NULL, '2026-11-04 12:00:00.000');

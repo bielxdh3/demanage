@@ -118,9 +118,10 @@ func TestPostgresEntriesProjectionIntegration(t *testing.T) {
 	wantReceiptIDs := []string{"receipt-a", "receipt-b", "receipt-c"}
 	wantReceiptMonths := []string{"2026-10", "2026-11", "2026-12"}
 	wantReceiptCreatedAt := []string{"2026-11-04T12:00:00.000Z", "2026-11-05T12:00:00.000Z", "2026-11-05T12:00:00.000Z"}
+	wantReceiptImportKeys := []any{nil, "arquivo-import:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", nil}
 	for index, receipt := range receipts {
 		row := entryProjectionObject(t, receipt)
-		if len(row) != 6 || row["id"] != wantReceiptIDs[index] || row["entryId"] != "entry-z-salary" || row["month"] != wantReceiptMonths[index] || row["createdAt"] != wantReceiptCreatedAt[index] {
+		if len(row) != 7 || row["id"] != wantReceiptIDs[index] || row["entryId"] != "entry-z-salary" || row["month"] != wantReceiptMonths[index] || row["createdAt"] != wantReceiptCreatedAt[index] || row["statementImportKey"] != wantReceiptImportKeys[index] {
 			t.Fatalf("receipt order = %#v, want %#v", receipts, wantReceiptIDs)
 		}
 		assertEntryJSONNumber(t, row["amount"], []string{"0.1", "0.2", "0.3"}[index])
