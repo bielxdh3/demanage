@@ -256,6 +256,14 @@ export function FileStatementImportDialog({
       if (!suggested.startsWith('match:')) return undefined;
       const selectedMatch = matches.find((match) => `match:${match.id}` === suggested);
       return selectedMatch ? statementMatchOccurrenceKey(selectedMatch) : undefined;
+    }, (row) => {
+      if (row.outcome?.state !== 'reconciled' || !row.outcome.recordId || !row.outcome.occurrenceMonth) {
+        return undefined;
+      }
+      return statementMatchOccurrenceKey({
+        id: row.outcome.recordId,
+        occurrenceMonth: row.outcome.occurrenceMonth,
+      });
     });
     return allocated.map((base): ReviewRow => {
       const savedDecision = decisions[base.key];

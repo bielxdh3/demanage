@@ -100,6 +100,30 @@ test('OFX entity decoding does not decode nested entities twice', () => {
   assert.equal(transaction.description, '&lt;tag&gt;');
 });
 
+test('OFX XML fields accept values that begin on the next line', () => {
+  const result = parseStatementText([
+    '<OFX><BANKMSGSRSV1><STMTTRS><CURDEF>BRL</CURDEF><BANKTRANLIST>',
+    '<STMTTRN>',
+    '  <DTPOSTED>\n    20261214\n  </DTPOSTED>',
+    '  <TRNAMT>\n    -25.40\n  </TRNAMT>',
+    '  <FITID>\n    synthetic-xml-multiline-001\n  </FITID>',
+    '  <NAME>\n    Mercado exemplo\n  </NAME>',
+    '</STMTTRN></BANKTRANLIST></STMTTRS></BANKMSGSRSV1></OFX>',
+  ].join('\n'), {
+    format: 'ofx',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.transactions.length, 1);
+  const transaction = itemAt(result.transactions, 0);
+  assert.equal(transaction.date, '2026-12-14');
+  assert.equal(transaction.signedAmount, '-25.40');
+  assert.equal(transaction.transactionId, 'synthetic-xml-multiline-001');
+  assert.equal(transaction.description, 'Mercado exemplo');
+});
+
 test('CSV supports Brazilian amounts and positive card purchases', () => {
   const csv = [
     'Data;Descrição;Valor;ID',
@@ -596,6 +620,51 @@ test('a reconciled occurrence stays reserved by record and month after refetch',
   ], (_row, matches) => matches[0] ? statementMatchOccurrenceKey(matches[0]) : undefined);
   assert.equal(separateMonths[0]?.matchCollision, false);
   assert.equal(separateMonths[1]?.matchCollision, false);
+});
+
+test('a later reconciled occurrence is reserved before earlier pending rows', () => {
+  const sharedMatch = {
+    id: 'expense-shared',
+    kind: 'expense' as const,
+    name: 'Mercado exemplo',
+    confidence: 'exact' as const,
+    reason: 'Mesmo dia e valor',
+    needsReceiptConfirmation: false,
+    needsPaymentConfirmation: false,
+    occurrenceMonth: '2026-12',
+  };
+  const allocated = reserveStatementMatches([
+    { id: 'pending-row', decision: 'ignore' as const, matches: [sharedMatch], outcome: undefined },
+    {
+      id: 'completed-row',
+      decision: 'ignore' as const,
+      matches: [sharedMatch],
+      outcome: {
+        state: 'reconciled',
+        recordId: 'expense-shared',
+        occurrenceMonth: '2026-12',
+      },
+    },
+  ], (row, matches) => {
+    if (row.outcome?.state === 'reconciled') {
+      return statementMatchOccurrenceKey({
+        id: row.outcome.recordId,
+        occurrenceMonth: row.outcome.occurrenceMonth,
+      });
+    }
+    if (row.decision === 'ignore') return undefined;
+    return matches[0] ? statementMatchOccurrenceKey(matches[0]) : undefined;
+  }, (row) => row.outcome?.state === 'reconciled' && row.outcome.recordId && row.outcome.occurrenceMonth
+    ? statementMatchOccurrenceKey({
+      id: row.outcome.recordId,
+      occurrenceMonth: row.outcome.occurrenceMonth,
+    })
+    : undefined);
+
+  assert.deepEqual(allocated[0]?.matches, []);
+  assert.equal(allocated[0]?.matchCollision, true);
+  assert.deepEqual(allocated[1]?.matches.map((match) => match.id), ['expense-shared']);
+  assert.equal(allocated[1]?.matchCollision, false);
 });
 
 test('matching a card charge never marks a cash payment from the bank account', () => {

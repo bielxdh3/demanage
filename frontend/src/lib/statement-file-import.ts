@@ -110,14 +110,21 @@ export function statementMatchOccurrenceKey(match: Pick<StatementMatch, 'id' | '
 export function reserveStatementMatches<T extends { matches: StatementMatch[] }>(
   rows: readonly T[],
   selectMatchKey: (row: T, matches: StatementMatch[]) => string | undefined,
+  getPreReservedMatchKey: (row: T) => string | undefined = () => undefined,
 ) {
-  const reservedOccurrenceKeys = new Set<string>();
-  return rows.map((row) => {
+  const preReservedMatchKeys = rows.map(getPreReservedMatchKey);
+  const reservedOccurrenceKeys = new Set(
+    preReservedMatchKeys.filter((key): key is string => key !== undefined),
+  );
+  return rows.map((row, index) => {
+    const preReservedMatchKey = preReservedMatchKeys[index];
     const matches = row.matches.filter((match) =>
-      !reservedOccurrenceKeys.has(statementMatchOccurrenceKey(match)),
+      !reservedOccurrenceKeys.has(statementMatchOccurrenceKey(match)) ||
+      statementMatchOccurrenceKey(match) === preReservedMatchKey,
     );
     const matchCollision = row.matches.some((match) =>
-      reservedOccurrenceKeys.has(statementMatchOccurrenceKey(match)),
+      reservedOccurrenceKeys.has(statementMatchOccurrenceKey(match)) &&
+      statementMatchOccurrenceKey(match) !== preReservedMatchKey,
     );
     const selectedMatchKey = selectMatchKey(row, matches);
     if (selectedMatchKey) reservedOccurrenceKeys.add(selectedMatchKey);
@@ -451,16 +458,16 @@ function decodeOfxText(value: string) {
 }
 
 function ofxField(block: string, name: string) {
-  const match = block.match(new RegExp(`<${name}>([^<\\r\\n]*)`, 'i'));
-  return decodeOfxText(match?.[1] ?? '');
+  const match = block.match(new RegExp(
+    '<' + name + '(?:\\s[^>]*)?>([\\s\\S]*?)(?=<\\/?[A-Z][A-Z0-9_]*(?:\\s[^>]*)?>|$)',
+    'i',
+  ));
+  return decodeOfxText(match?.[1] ?? '').replace(/\s+/g, ' ');
 }
 
 function parseOfx(contents: string, options: StatementParseOptions): StatementParseResult {
-  const unsupportedCurrency = [...contents.matchAll(
-    /<CURDEF(?:\s[^>]*)?>([\s\S]*?)(?:<\/CURDEF>|(?=<\/?[A-Z][A-Z0-9_]*(?:\s[^>]*)?>)|$)/gi,
-  )]
-    .map((match) => decodeOfxText(match[1] ?? '').replace(/\s+/g, '').toUpperCase())
-    .find((currency) => currency && currency !== 'BRL');
+  const currency = ofxField(contents, 'CURDEF').replace(/\s+/g, '').toUpperCase();
+  const unsupportedCurrency = currency && currency !== 'BRL' ? currency : undefined;
   if (unsupportedCurrency) {
     return {
       transactions: [],
