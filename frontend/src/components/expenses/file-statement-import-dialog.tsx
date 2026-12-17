@@ -39,14 +39,14 @@ import { invalidateDomain, queryKeys } from '@/lib/query-keys';
 import {
   createStatementImportMarker,
   defaultStatementDecision,
+  type ExistingStatementRecord,
   findStatementImportRecord,
   findStatementMatches,
   getStatementRowsToApply,
   parseStatementText,
   reserveStatementMatches,
-  statementMatchOccurrenceKey,
-  type ExistingStatementRecord,
   type StatementMatch,
+  statementMatchOccurrenceKey,
   type StatementRowDecision as RowDecision,
   type StatementTransaction,
 } from '@/lib/statement-file-import';
