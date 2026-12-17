@@ -419,6 +419,33 @@ test('monthly bank matches use the PIX share of a split expense', () => {
   assert.deepEqual(findStatementMatches(parse('-100.00'), [splitExpense], { kind: 'bank' }), []);
 });
 
+test('monthly bank matching uses only the payment amount for the statement month', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount\n2027-02-01,Aluguel exemplo,-40.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+  const expense = {
+    id: 'expense-monthly',
+    kind: 'expense' as const,
+    name: 'Aluguel exemplo',
+    amount: 60,
+    cashAmount: 60,
+    frequency: 'mensal',
+    hasCashComponent: true,
+    occurredAt: '2027-02-01',
+    payments: [{ month: '2027-01', amount: 40, paidAt: '2027-01-31' }],
+  };
+
+  assert.deepEqual(findStatementMatches(transaction, [expense], { kind: 'bank' }), []);
+
+  const currentMonthPayment = {
+    ...expense,
+    payments: [{ month: '2027-02', amount: 40, paidAt: '2027-02-01' }],
+  };
+  const match = itemAt(findStatementMatches(transaction, [currentMonthPayment], { kind: 'bank' }), 0);
+  assert.equal(match.needsPaymentConfirmation, false);
+});
+
 test('CSV debit and credit columns treat zero as absent and reject two nonzero sides', () => {
   const options = { format: 'csv' as const, kind: 'bank' as const, accountId: 'synthetic-account' };
   const result = parseStatementText([
@@ -465,6 +492,10 @@ test('matching an unconfirmed one-off entry marks the imported receipt as confir
   const match = itemAt(matches, 0);
   assert.equal(match.needsReceiptConfirmation, true);
   assert.equal(match.expectedUpdatedAt, '2026-12-15T12:00:00.000Z');
+  assert.deepEqual(
+    (match as unknown as { receiptOptions?: { receivedOn?: string; expectedUpdatedAt?: string } }).receiptOptions,
+    { receivedOn: '2026-12-14', expectedUpdatedAt: '2026-12-15T12:00:00.000Z' },
+  );
 });
 
 test('matching an unpaid monthly expense can register the statement payment', () => {
@@ -522,7 +553,7 @@ test('possible payment matches are not selected for financial updates by default
   }), 'import');
 });
 
-test('possible pending receipts on previously imported rows require explicit selection', () => {
+test('unsupported recurring entries do not offer manual receipt confirmation', () => {
   const transaction = itemAt(parseStatementText(
     'date,description,amount\n2026-12-15,Bônus inesperado,130.00',
     { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
@@ -546,12 +577,39 @@ test('possible pending receipts on previously imported rows require explicit sel
   );
 
   assert.equal(itemAt(matches, 0).confidence, 'possible');
-  assert.equal(itemAt(matches, 0).needsReceiptConfirmation, true);
+  assert.equal(itemAt(matches, 0).needsReceiptConfirmation, false);
+  assert.equal(itemAt(matches, 0).expectedUpdatedAt, undefined);
   assert.equal(defaultStatementDecision({
     matches,
     duplicatedInFile: false,
     importedBefore: true,
   }), 'ignore');
+});
+
+test('monthly salary matches use the salary receipt contract', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount\n2026-12-14,Salário,3000.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+  const salary = {
+    id: 'entry-salary',
+    kind: 'entry' as const,
+    type: 'salario',
+    name: 'Salário',
+    amount: 3000,
+    frequency: 'mensal',
+    date: '2026-12-14',
+    updatedAt: '2026-12-15T12:00:00.000Z',
+    receipts: [],
+  } as Parameters<typeof findStatementMatches>[1][number];
+
+  const match = itemAt(findStatementMatches(transaction, [salary], { kind: 'bank' }), 0);
+  assert.equal(match.needsReceiptConfirmation, true);
+  assert.equal(match.expectedUpdatedAt, undefined);
+  assert.deepEqual(
+    (match as unknown as { receiptOptions?: Record<string, never> }).receiptOptions,
+    {},
+  );
 });
 
 test('exact pending receipts remain selected for previously imported rows', () => {
@@ -568,7 +626,7 @@ test('exact pending receipts remain selected for previously imported rows', () =
         kind: 'entry',
         name: 'Freelance exemplo',
         amount: 130,
-        frequency: 'mensal',
+        frequency: 'unica',
         date: '2026-12-14',
         updatedAt: '2026-12-15T12:00:00.000Z',
         receipts: [],

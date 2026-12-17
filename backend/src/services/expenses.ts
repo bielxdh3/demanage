@@ -266,7 +266,7 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
 
   return withUserWriteLockTransaction(userId, async (tx) => {
     if (input.statementImportKey) {
-      const [existingExpense, existingEntry] = await Promise.all([
+      const [existingExpense, existingEntry, existingPayment] = await Promise.all([
         tx.expense.findFirst({
           where: { userId, statementImportKey: input.statementImportKey },
           include: expenseInclude,
@@ -275,10 +275,20 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
           where: { userId, statementImportKey: input.statementImportKey },
           select: { id: true },
         }),
+        tx.expensePayment.findFirst({
+          where: {
+            statementImportKey: input.statementImportKey,
+            expense: { is: { userId } },
+          },
+          select: { expenseId: true, month: true },
+        }),
       ]);
       if (existingExpense) return existingExpense;
       if (existingEntry) {
         throw conflict('A referência do arquivo já pertence a uma entrada');
+      }
+      if (existingPayment) {
+        throw conflict('A referência do arquivo já está vinculada a um pagamento recorrente');
       }
     }
 

@@ -34,6 +34,7 @@ export type ExistingStatementRecord = {
   amount: number;
   cashAmount?: number;
   frequency?: string;
+  type?: string;
   cardId?: string | null;
   hasCashComponent?: boolean;
   date?: string | null;
@@ -59,6 +60,7 @@ export type StatementMatch = {
   needsReceiptConfirmation: boolean;
   needsPaymentConfirmation: boolean;
   expectedUpdatedAt?: string;
+  receiptOptions?: { receivedOn?: string; expectedUpdatedAt?: string };
 };
 
 export type StatementRowDecision = 'import' | 'ignore' | `match:${string}`;
@@ -185,13 +187,23 @@ export function findStatementMatches(
     const cashAmount = record.kind === 'expense' && options.kind === 'bank' && record.hasCashComponent === true
       ? record.cashAmount ?? record.amount
       : record.amount;
+    const paymentForTransactionMonth = record.payments?.find((payment) => payment.month === transactionMonth);
     const matchingAmounts = record.kind === 'expense' && options.kind === 'bank' && record.hasCashComponent === true
-      ? [cashAmount, ...(record.payments ?? []).map((payment) => payment.amount)]
+      ? [paymentForTransactionMonth?.amount ?? cashAmount]
       : [record.amount];
     if (record.kind !== targetKind || !matchingAmounts.some((amount) => amountCents(amount) === transactionCents)) {
       return [];
     }
     if (options.kind === 'card' && record.cardId !== options.cardId) return [];
+
+    const allowedReceiptOptions = record.kind === 'entry' && record.frequency === 'unica'
+      ? { receivedOn: transaction.date, expectedUpdatedAt: record.updatedAt }
+      : record.kind === 'entry' && record.type === 'salario' && record.frequency === 'mensal'
+        ? {}
+        : undefined;
+    const needsReceiptConfirmation = allowedReceiptOptions !== undefined &&
+      !(record.receipts ?? []).some((receipt) => receipt.month === transactionMonth);
+    const receiptOptions = needsReceiptConfirmation ? allowedReceiptOptions : undefined;
 
     const events = [
       ...(record.date ? [{ date: record.date, amount: cashAmount }] : []),
@@ -208,9 +220,6 @@ export function findStatementMatches(
 
     if (nearestEventDays !== undefined) {
       const exact = nearestEventDays === 0 && namesOverlap(record.name);
-      const needsReceiptConfirmation =
-        record.kind === 'entry' &&
-        !(record.receipts ?? []).some((receipt) => receipt.month === transactionMonth);
       const needsPaymentConfirmation =
         options.kind === 'bank' &&
         record.kind === 'expense' &&
@@ -228,14 +237,12 @@ export function findStatementMatches(
           : `Mesmo valor, a ${nearestEventDays} ${nearestEventDays === 1 ? 'dia' : 'dias'}`,
         needsReceiptConfirmation,
         needsPaymentConfirmation,
-        expectedUpdatedAt: needsReceiptConfirmation ? record.updatedAt : undefined,
+        expectedUpdatedAt: receiptOptions?.expectedUpdatedAt,
+        ...(receiptOptions ? { receiptOptions } : {}),
       }];
     }
 
     if (record.frequency && record.frequency !== 'unica' && namesOverlap(record.name)) {
-      const needsReceiptConfirmation =
-        record.kind === 'entry' &&
-        !(record.receipts ?? []).some((receipt) => receipt.month === transactionMonth);
       const needsPaymentConfirmation =
         options.kind === 'bank' &&
         record.kind === 'expense' &&
@@ -251,7 +258,8 @@ export function findStatementMatches(
         reason: 'Mesmo nome e valor de um lançamento recorrente',
         needsReceiptConfirmation,
         needsPaymentConfirmation,
-        expectedUpdatedAt: needsReceiptConfirmation ? record.updatedAt : undefined,
+        expectedUpdatedAt: receiptOptions?.expectedUpdatedAt,
+        ...(receiptOptions ? { receiptOptions } : {}),
       }];
     }
 

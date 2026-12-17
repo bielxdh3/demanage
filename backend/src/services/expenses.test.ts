@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { AppError } from '@/http/errors';
+import { todayKeyInSaoPaulo } from '@/lib/civil-date';
+import { prisma } from '@/lib/prisma';
 
 import {
   parseCreateExpense,
@@ -15,6 +17,7 @@ import {
   assertExpenseFrequencyTransitionSafe,
   assertOneOffMutationSafe,
   cashAmountOf,
+  createExpense,
   existingSplitInputs,
   isSafeOneOffCashCorrection,
   projectedRecurringEndAt,
@@ -177,6 +180,77 @@ test('expense creation validates and recovers statement import keys', () => {
     status(() => parseCreateExpense({ ...base, statementImportKey: 'invalid' })),
     400,
   );
+});
+
+test('createExpense rejects a statement key already linked to a same-user recurring payment', async (t) => {
+  const userId = 'synthetic-user';
+  const statementImportKey = `arquivo-import:${'e'.repeat(64)}`;
+  const today = todayKeyInSaoPaulo();
+  let createCalls = 0;
+  let paymentLookupUserId: string | undefined;
+
+  const fakeTransaction = {
+    $queryRaw: async () => [],
+    expense: {
+      findFirst: async () => null,
+      create: async () => {
+        createCalls += 1;
+        return {
+          id: 'new-expense',
+          frequency: 'unica',
+          amount: 25,
+          createdAt: new Date(`${today}T12:00:00.000Z`),
+          occurredAt: new Date(`${today}T12:00:00.000Z`),
+        };
+      },
+      findUniqueOrThrow: async () => ({ id: 'new-expense' }),
+    },
+    entry: { findFirst: async () => null },
+    expensePayment: {
+      findFirst: async (args: {
+        where?: {
+          statementImportKey?: string;
+          expense?: { is?: { userId?: string } };
+        };
+      }) => {
+        paymentLookupUserId = args.where?.expense?.is?.userId;
+        return args.where?.statementImportKey === statementImportKey &&
+          paymentLookupUserId === userId
+          ? { expenseId: 'paid-recurring-expense', month: today.slice(0, 7) }
+          : null;
+      },
+      create: async () => ({}),
+    },
+    expenseSplit: { deleteMany: async () => ({ count: 0 }) },
+  };
+
+  const prismaInstance = prisma as unknown as Record<string, unknown>;
+  const transactionDescriptor = Object.getOwnPropertyDescriptor(prismaInstance, '$transaction');
+  Object.defineProperty(prismaInstance, '$transaction', {
+    configurable: true,
+    value: async (operation: (tx: unknown) => Promise<unknown>) => operation(fakeTransaction),
+  });
+  t.after(() => {
+    if (transactionDescriptor) {
+      Object.defineProperty(prismaInstance, '$transaction', transactionDescriptor);
+    } else {
+      Reflect.deleteProperty(prismaInstance, '$transaction');
+    }
+  });
+
+  await assert.rejects(
+    () => createExpense(userId, parseCreateExpense({
+      name: 'Débito sintético repetido',
+      amount: 25,
+      category: 'outro',
+      frequency: 'unica',
+      date: today,
+      statementImportKey,
+    })),
+    (error: unknown) => error instanceof AppError && error.status === 409,
+  );
+  assert.equal(createCalls, 0);
+  assert.equal(paymentLookupUserId, userId);
 });
 
 test('update input keeps absent fields undefined', () => {

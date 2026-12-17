@@ -8,7 +8,7 @@ import { prisma } from '@/lib/prisma';
 
 import { createEntry, parseCreateEntry } from './entries';
 import { parseCreateExpense } from './expense-input';
-import { createExpense } from './expenses';
+import { createExpense, payExpense } from './expenses';
 
 async function createTestUser() {
   return prisma.user.create({
@@ -111,5 +111,74 @@ test('statement import writes are idempotent per user and transaction', async ()
     );
   } finally {
     await cleanup(users.map((user) => user.id));
+  }
+});
+
+test('statement keys cannot be reused between recurring payments and new expenses in either order', async () => {
+  const user = await createTestUser();
+  const day = todayKeyInSaoPaulo();
+  const month = day.slice(0, 7);
+  const paymentFirstMarker = marker();
+  const expenseFirstMarker = marker();
+
+  try {
+    const paymentFirstRecurring = await createExpense(user.id, parseCreateExpense({
+      name: 'Despesa recorrente sintética',
+      amount: 80,
+      category: 'outro',
+      frequency: 'mensal',
+      startsAt: day,
+      dueDay: Number(day.slice(-2)),
+    }));
+    await payExpense(user.id, paymentFirstRecurring.id, month, paymentFirstMarker);
+
+    await assert.rejects(
+      () => createExpense(user.id, parseCreateExpense({
+        name: 'Débito importado duplicado',
+        amount: 80,
+        category: 'outro',
+        frequency: 'unica',
+        date: day,
+        statementImportKey: paymentFirstMarker,
+      })),
+      (error: unknown) => error instanceof AppError && error.status === 409,
+    );
+
+    const expenseFirstRecurring = await createExpense(user.id, parseCreateExpense({
+      name: 'Outra despesa recorrente sintética',
+      amount: 90,
+      category: 'outro',
+      frequency: 'mensal',
+      startsAt: day,
+      dueDay: Number(day.slice(-2)),
+    }));
+    await createExpense(user.id, parseCreateExpense({
+      name: 'Débito importado sintético',
+      amount: 90,
+      category: 'outro',
+      frequency: 'unica',
+      date: day,
+      statementImportKey: expenseFirstMarker,
+    }));
+
+    await assert.rejects(
+      () => payExpense(user.id, expenseFirstRecurring.id, month, expenseFirstMarker),
+      (error: unknown) => error instanceof AppError && error.status === 409,
+    );
+
+    assert.equal(
+      await prisma.expensePayment.count({
+        where: { expenseId: paymentFirstRecurring.id, statementImportKey: paymentFirstMarker },
+      }),
+      1,
+    );
+    assert.equal(
+      await prisma.expensePayment.count({
+        where: { expenseId: expenseFirstRecurring.id, statementImportKey: expenseFirstMarker },
+      }),
+      0,
+    );
+  } finally {
+    await cleanup([user.id]);
   }
 });

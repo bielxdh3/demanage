@@ -66,6 +66,7 @@ type RowOutcome = {
   recordId?: string;
   occurrenceMonth?: string;
   expectedUpdatedAt?: string;
+  receiptOptions?: { receivedOn?: string; expectedUpdatedAt?: string };
 };
 
 type ParsedRow = {
@@ -175,6 +176,7 @@ function makeExistingRecords(
       notes: entry.notes,
       amount: entry.amount,
       frequency: entry.frequency,
+      type: entry.type,
       date: entry.date ?? null,
       updatedAt: entry.updatedAt,
       receipts: entry.receipts?.map((receipt) => ({
@@ -432,11 +434,12 @@ export function FileStatementImportDialog({
     }));
   }
 
-  async function confirmEntry(row: ReviewRow, entryId: string, expectedUpdatedAt: string) {
-    await setEntryReceiptState(entryId, row.transaction.date.slice(0, 7), 'received', {
-      receivedOn: row.transaction.date,
-      expectedUpdatedAt,
-    });
+  async function confirmEntry(
+    row: ReviewRow,
+    entryId: string,
+    receiptOptions: { receivedOn?: string; expectedUpdatedAt?: string },
+  ) {
+    await setEntryReceiptState(entryId, row.transaction.date.slice(0, 7), 'received', receiptOptions);
   }
 
   async function applyImport() {
@@ -461,8 +464,9 @@ export function FileStatementImportDialog({
           const latestMatch = row.matches.find((candidate) =>
             candidate.id === row.outcome?.entryId && candidate.needsReceiptConfirmation,
           );
-          const expectedUpdatedAt = latestMatch?.expectedUpdatedAt ?? row.outcome.expectedUpdatedAt;
-          if (!expectedUpdatedAt) {
+          const receiptOptions = latestMatch?.receiptOptions ?? row.outcome.receiptOptions;
+          const expectedUpdatedAt = receiptOptions?.expectedUpdatedAt ?? row.outcome.expectedUpdatedAt;
+          if (!receiptOptions || (receiptOptions.receivedOn !== undefined && !expectedUpdatedAt)) {
             setOutcomes((current) => ({
               ...current,
               [row.key]: { ...row.outcome!, message: 'Atualize Entradas e tente confirmar novamente.' },
@@ -472,7 +476,10 @@ export function FileStatementImportDialog({
           }
           try {
             refreshEntries = true;
-            await confirmEntry(row, row.outcome.entryId, expectedUpdatedAt);
+            await confirmEntry(row, row.outcome.entryId, {
+              ...receiptOptions,
+              ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}),
+            });
             setOutcomes((current) => ({ ...current, [row.key]: { state: 'imported' } }));
           } catch (error) {
             setOutcomes((current) => ({
@@ -480,6 +487,7 @@ export function FileStatementImportDialog({
               [row.key]: {
                 ...row.outcome!,
                 expectedUpdatedAt,
+                receiptOptions,
                 message: apiErrorMessage(error),
               },
             }));
@@ -489,7 +497,9 @@ export function FileStatementImportDialog({
 
         if (match) {
           if (match.needsReceiptConfirmation) {
-            if (!match.expectedUpdatedAt) {
+            if (!match.receiptOptions ||
+              (match.receiptOptions.receivedOn !== undefined && !match.receiptOptions.expectedUpdatedAt)
+            ) {
               setOutcomes((current) => ({
                 ...current,
                 [row.key]: { state: 'failed', message: 'Atualize Entradas antes de confirmar este recebimento.' },
@@ -499,7 +509,7 @@ export function FileStatementImportDialog({
             }
             try {
               refreshEntries = true;
-              await confirmEntry(row, match.id, match.expectedUpdatedAt);
+              await confirmEntry(row, match.id, match.receiptOptions);
               setOutcomes((current) => ({
                 ...current,
                 [row.key]: {
@@ -589,13 +599,17 @@ export function FileStatementImportDialog({
                 [row.key]: {
                   state: 'confirm-receipt',
                   entryId: created.id,
+                  receiptOptions: { receivedOn: row.transaction.date },
                   message: 'A entrada foi salva, mas a versão necessária para confirmar o recebimento não veio na resposta. Atualize Entradas para concluir.',
                 },
               }));
               continue;
             }
             try {
-              await confirmEntry(row, created.id, created.updatedAt);
+              await confirmEntry(row, created.id, {
+                receivedOn: row.transaction.date,
+                expectedUpdatedAt: created.updatedAt,
+              });
               setOutcomes((current) => ({ ...current, [row.key]: { state: 'imported' } }));
             } catch (error) {
               setOutcomes((current) => ({
@@ -604,6 +618,10 @@ export function FileStatementImportDialog({
                   state: 'confirm-receipt',
                   entryId: created.id,
                   expectedUpdatedAt: created.updatedAt,
+                  receiptOptions: {
+                    receivedOn: row.transaction.date,
+                    expectedUpdatedAt: created.updatedAt,
+                  },
                   message: `A entrada foi salva, mas o recebimento não foi confirmado: ${apiErrorMessage(error)}`,
                 },
               }));
@@ -643,7 +661,10 @@ export function FileStatementImportDialog({
         return;
       }
       if (!entry.updatedAt) throw new Error('A versão da entrada não está disponível. Atualize Entradas e tente novamente.');
-      await confirmEntry(row, entry.id, entry.updatedAt);
+      await confirmEntry(row, entry.id, {
+        receivedOn: row.transaction.date,
+        expectedUpdatedAt: entry.updatedAt,
+      });
       setOutcomes((current) => ({ ...current, [row.key]: { state: 'imported' } }));
       await invalidateDomain(queryClient, 'entries');
     } catch (error) {
