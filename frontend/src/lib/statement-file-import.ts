@@ -530,6 +530,27 @@ function ofxSourceAccountKeys(contents: string) {
   });
 }
 
+function ofxTransactionStatementAccounts(contents: string) {
+  const statementPattern =
+    /<(?:STMTRS|CCSTMTRS)(?:\s[^>]*)?>([\s\S]*?)(?=<\/?(?:STMTRS|CCSTMTRS)(?:\s[^>]*)?>|$)/gi;
+  const statementBlocks = Array.from(
+    contents.matchAll(statementPattern),
+    (match) => match[1] ?? '',
+  ).filter((block) => /<STMTTRN(?:\s[^>]*)?>/i.test(block));
+
+  return statementBlocks.map((block) => {
+    const accounts = ofxSourceAccountKeys(block);
+    if (
+      accounts.length === 0 ||
+      accounts.some((account) => account === null) ||
+      new Set(accounts).size > 1
+    ) {
+      return null;
+    }
+    return accounts[0] ?? null;
+  });
+}
+
 function parseOfx(contents: string, options: StatementParseOptions): StatementParseResult {
   const currencies = ofxFields(contents, 'CURDEF')
     .map((currency) => currency.replace(/\s+/g, '').toUpperCase());
@@ -544,7 +565,10 @@ function parseOfx(contents: string, options: StatementParseOptions): StatementPa
     };
   }
 
-  const sourceAccounts = ofxSourceAccountKeys(contents);
+  const statementAccounts = ofxTransactionStatementAccounts(contents);
+  const sourceAccounts = statementAccounts.length > 1
+    ? statementAccounts
+    : ofxSourceAccountKeys(contents);
   if (sourceAccounts.length > 1 && (
     sourceAccounts.some((account) => account === null) ||
     new Set(sourceAccounts).size > 1

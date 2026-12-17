@@ -77,6 +77,7 @@ type ParsedRow = {
 
 type ReviewRow = ParsedRow & {
   matches: StatementMatch[];
+  importedRecord?: ExistingStatementRecord;
   duplicatedInFile: boolean;
   importedBefore: boolean;
   matchCollision: boolean;
@@ -236,6 +237,7 @@ export function FileStatementImportDialog({
       const base = {
         ...row,
         matches,
+        importedRecord,
         duplicatedInFile,
         importedBefore: Boolean(importedRecord),
         outcome: outcomes[row.key],
@@ -288,10 +290,23 @@ export function FileStatementImportDialog({
             ? 'ignore'
             : defaultStatementDecision({ ...base, matchCollision }));
       const storedOutcome = outcomes[base.key];
-      const outcome = base.importedBefore &&
-        storedOutcome?.state === 'failed'
-        ? { state: 'imported' as const }
-        : storedOutcome;
+      const receiptConfirmed =
+        base.importedRecord?.kind === 'entry' &&
+        base.importedRecord.receipts?.some(
+          (receipt) =>
+            receipt.month === base.transaction.date.slice(0, 7) &&
+            receipt.statementImportKey === base.marker,
+        );
+      const outcome =
+        base.importedBefore && storedOutcome?.state === 'failed'
+          ? base.importedRecord?.kind === 'entry' && !receiptConfirmed
+            ? {
+                state: 'confirm-receipt' as const,
+                entryId: base.importedRecord.id,
+                expectedUpdatedAt: base.importedRecord.updatedAt,
+              }
+            : { state: 'imported' as const }
+          : storedOutcome;
       return {
         ...base,
         matchCollision,
@@ -658,7 +673,8 @@ export function FileStatementImportDialog({
   }
 
   async function retryReceipt(row: ReviewRow) {
-    if (row.outcome?.state !== 'confirm-receipt' || !row.outcome.entryId || !row.outcome.expectedUpdatedAt) return;
+    if (row.outcome?.state !== 'confirm-receipt' || !row.outcome.entryId)
+      return;
     setApplying(true);
     try {
       const latest = await entriesQuery.refetch();
@@ -1093,7 +1109,7 @@ function RowFeedback({
     return (
       <div className='mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-neon-amber'>
         <span>{message ?? label}</span>
-        {row.outcome.entryId && row.outcome.expectedUpdatedAt ? (
+        {row.outcome.entryId ? (
           <Button variant='outline' size='xs' className='min-h-11' onClick={() => void onRetry(row)} disabled={applying}>
             Tentar confirmação
           </Button>

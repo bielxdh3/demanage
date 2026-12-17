@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { api } from '@/lib/api';
 
-test('receipt retry keeps a same-month receipt on another day pending', async () => {
+test('lost create response keeps the imported entry available for receipt confirmation', async () => {
   const browser = new Window({ url: 'http://localhost:5180/' });
   const dom = browser.document as unknown as Document;
   const globalKeys = [
@@ -31,6 +31,7 @@ test('receipt retry keeps a same-month receipt on another day pending', async ()
   const originalAdapter = api.defaults.adapter;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const receiptRequests: Record<string, unknown>[] = [];
+  let createRequests = 0;
   let createdEntry: Record<string, unknown> | undefined;
   let concurrentReceiptExists = false;
   let root: import('react-dom/client').Root | undefined;
@@ -55,20 +56,23 @@ test('receipt retry keeps a same-month receipt on another day pending', async ()
       const method = config.method?.toUpperCase();
       if (method === 'GET' && config.url === '/expenses') return response(config, []);
       if (method === 'GET' && config.url === '/entries') {
-        if (!createdEntry || !concurrentReceiptExists) return response(config, []);
+        if (!createdEntry) return response(config, []);
         return response(config, [{
           ...createdEntry,
           updatedAt: '2026-12-15T12:00:00.000Z',
-          receipts: [{
-            id: 'receipt-concurrent',
-            month: '2026-12',
-            amount: 130,
-            receivedAt: '2026-12-15T12:00:00.000Z',
-            statementImportKey: null,
-          }],
+          receipts: concurrentReceiptExists
+            ? [{
+              id: 'receipt-concurrent',
+              month: '2026-12',
+              amount: 130,
+              receivedAt: '2026-12-15T12:00:00.000Z',
+              statementImportKey: null,
+            }]
+            : [],
         }]);
       }
       if (method === 'POST' && config.url === '/entries') {
+        createRequests += 1;
         const payload = JSON.parse(String(config.data ?? '{}')) as Record<string, unknown>;
         createdEntry = {
           ...payload,
@@ -80,19 +84,22 @@ test('receipt retry keeps a same-month receipt on another day pending', async ()
           updatedAt: '2026-12-14T12:00:00.000Z',
           receipts: [],
         };
-        return response(config, createdEntry);
+        throw new AxiosError('Network Error', 'ERR_NETWORK', config);
       }
       if (method === 'POST' && config.url === '/entries/entry-imported/receipt-state') {
         receiptRequests.push(JSON.parse(String(config.data ?? '{}')) as Record<string, unknown>);
-        concurrentReceiptExists = true;
-        const conflictResponse = response(config, { message: 'Recebimento registrado em outra data.' }, 409);
-        throw new AxiosError(
-          'Request failed with status code 409',
-          'ERR_BAD_REQUEST',
-          config,
-          undefined,
-          conflictResponse,
-        );
+        if (receiptRequests.length === 1) {
+          concurrentReceiptExists = true;
+          const conflictResponse = response(config, { message: 'Recebimento registrado em outra data.' }, 409);
+          throw new AxiosError(
+            'Request failed with status code 409',
+            'ERR_BAD_REQUEST',
+            config,
+            undefined,
+            conflictResponse,
+          );
+        }
+        return response(config, {});
       }
       return response(config, []);
     };
@@ -146,24 +153,46 @@ test('receipt retry keeps a same-month receipt on another day pending', async ()
     assert.ok(applyButton);
     await act(async () => { applyButton.click(); });
     await waitFor(
-      () => receiptRequests.length === 1 && (browser.document.body.textContent?.includes('Tentar confirmação') ?? false),
-      'failed receipt confirmation should leave a retry action visible',
+      () =>
+        createRequests === 1 &&
+        (browser.document.body.textContent?.includes('Importada') ||
+          browser.document.body.textContent?.includes('Tentar confirma')),
+      'the saved entry should appear after the creation response is lost',
     );
 
-    assert.match(browser.document.body.textContent ?? '', /0 de 1 concluídas/);
-    const retryButton = findButton('Tentar confirmação');
-    assert.ok(retryButton);
+    assert.equal(receiptRequests.length, 0);
+    assert.match(browser.document.body.textContent ?? '', /0 de 1/);
+    const retryButton = findButton('Tentar confirma');
+    assert.ok(retryButton, 'the saved but unreceived entry should remain available for confirmation');
     await act(async () => { retryButton.click(); });
     await waitFor(
-      () => receiptRequests.length === 2 && (browser.document.body.textContent?.includes('Recebimento registrado em outra data.') ?? false),
-      'retry should ask the server to confirm the statement date and keep the conflict visible',
+      () =>
+        receiptRequests.length === 1 &&
+        (browser.document.body.textContent?.includes(
+          'Recebimento registrado em outra data.',
+        ) ?? false),
+      'receipt retry should keep the row pending when the server reports a different receipt date',
     );
 
+    assert.equal(createRequests, 1);
     assert.equal(receiptRequests[0]?.receivedOn, '2026-12-14');
+    assert.equal(typeof receiptRequests[0]?.statementImportKey, 'string');
+    assert.match(browser.document.body.textContent ?? '', /0 de 1/);
+    const conflictRetryButton = findButton('Tentar confirma');
+    assert.ok(conflictRetryButton);
+    await act(async () => { conflictRetryButton.click(); });
+    await waitFor(
+      () =>
+        receiptRequests.length === 2 &&
+        (browser.document.body.textContent?.includes('1 de 1') ?? false),
+      'the import should show success only after the server confirms the receipt',
+    );
     assert.equal(receiptRequests[1]?.receivedOn, '2026-12-14');
-    assert.equal(receiptRequests[1]?.statementImportKey, receiptRequests[0]?.statementImportKey);
-    assert.match(browser.document.body.textContent ?? '', /0 de 1 concluídas/);
-    assert.ok(findButton('Tentar confirmação'));
+    assert.equal(
+      receiptRequests[1]?.statementImportKey,
+      receiptRequests[0]?.statementImportKey,
+    );
+    assert.equal(findButton('Tentar confirma'), undefined);
   } finally {
     if (root) await act(async () => { root!.unmount(); });
     queryClient.clear();

@@ -72,6 +72,27 @@ test('OFX rejects multiple source accounts that reuse a FITID', () => {
   assert.match(result.errors[0]?.message ?? '', /mais de uma conta de origem/i);
 });
 
+test('OFX rejects transaction statement blocks when one source account is unidentified', () => {
+  const ofx = [
+    '<OFX><BANKMSGSRSV1>',
+    '<STMTRS><CURDEF>BRL</CURDEF><BANKACCTFROM><BANKID>0001<ACCTID>synthetic-account-a<BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261214<TRNAMT>-25.40<FITID>reused-fitid<NAME>Mercado exemplo</STMTTRN>',
+    '</BANKTRANLIST></STMTRS>',
+    '<STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261215<TRNAMT>-10.00<FITID>reused-fitid<NAME>Farmacia exemplo</STMTTRN>',
+    '</BANKTRANLIST></STMTRS></BANKMSGSRSV1></OFX>',
+  ].join('');
+
+  const result = parseStatementText(ofx, {
+    format: 'ofx',
+    kind: 'bank',
+    accountId: 'conta-importada',
+  });
+
+  assert.deepEqual(result.transactions, []);
+  assert.match(result.errors[0]?.message ?? '', /mais de uma conta de origem/i);
+});
+
 test('OFX allows separate statement blocks from the same source account', () => {
   const ofx = [
     '<OFX><BANKMSGSRSV1>',
