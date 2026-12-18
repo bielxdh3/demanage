@@ -200,24 +200,30 @@ export function findStatementMatches(
   }
 
   return candidateRecords.flatMap((record) => {
+    const paymentForTransactionMonth = record.payments?.find((payment) => payment.month === transactionMonth);
+    const isMonthlyCashExpense =
+      options.kind === 'bank' &&
+      record.kind === 'expense' &&
+      record.frequency === 'mensal' &&
+      (record.hasCashComponent === true || paymentForTransactionMonth !== undefined);
     if (
       options.kind === 'bank' &&
       record.kind === 'expense' &&
-      record.hasCashComponent === false
+      record.hasCashComponent === false &&
+      !isMonthlyCashExpense
     ) {
       return [];
     }
     const cashAmount = record.kind === 'expense' && options.kind === 'bank' && record.hasCashComponent === true
       ? record.cashAmount ?? record.amount
       : record.amount;
-    const paymentForTransactionMonth = record.payments?.find((payment) => payment.month === transactionMonth);
     const isMonthlySalary = record.kind === 'entry' && record.type === 'salario' && record.frequency === 'mensal';
     const salaryVersionAmount = isMonthlySalary
       ? record.salaryVersions
         ?.filter((version) => version.month <= transactionMonth)
         .sort((left, right) => right.month.localeCompare(left.month))[0]?.amount
       : undefined;
-    const matchingAmounts = record.kind === 'expense' && options.kind === 'bank' && record.hasCashComponent === true
+    const matchingAmounts = record.kind === 'expense' && options.kind === 'bank'
       ? [paymentForTransactionMonth?.amount ?? cashAmount]
       : isMonthlySalary
         ? salaryVersionAmount === undefined ? [] : [salaryVersionAmount]
@@ -239,11 +245,6 @@ export function findStatementMatches(
     const needsReceiptConfirmation = allowedReceiptOptions !== undefined &&
       !(record.receipts ?? []).some((receipt) => receipt.month === transactionMonth);
     const receiptOptions = allowedReceiptOptions;
-    const isMonthlyCashExpense =
-      options.kind === 'bank' &&
-      record.kind === 'expense' &&
-      record.frequency === 'mensal' &&
-      record.hasCashComponent === true;
     const needsPaymentConfirmation =
       isMonthlyCashExpense && paymentForTransactionMonth === undefined;
     const needsPaymentAssociation =

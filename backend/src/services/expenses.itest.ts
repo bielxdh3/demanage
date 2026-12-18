@@ -307,6 +307,60 @@ test('statement key attaches to an existing payment without changing its amount 
   }
 });
 
+test('statement key attaches to a historical PIX payment after the monthly expense becomes card-only', async () => {
+  const user = await createTestUser();
+  try {
+    const card = await createTestCard(user.id, 'Card-only current obligation');
+    const historicalPaidAt = new Date(Date.UTC(year, month - 2, 25, 12));
+    const historicalMonth = historicalPaidAt.toISOString().slice(0, 7);
+    const expense = await createExpense(user.id, parseCreateExpense({
+      name: 'Aluguel exemplo',
+      amount: 40,
+      category: 'outro',
+      frequency: 'mensal',
+      startsAt: new Date(Date.UTC(year, month - 2, 1, 12)).toISOString().slice(0, 10),
+      dueDay: 25,
+    }));
+    await payExpense(user.id, expense.id, historicalMonth);
+    await prisma.expensePayment.update({
+      where: { expenseId_month: { expenseId: expense.id, month: historicalMonth } },
+      data: { paidAt: historicalPaidAt },
+    });
+    await updateExpense(user.id, expense.id, parseUpdateExpense({ amount: 100, cardId: card.id }));
+
+    const before = await prisma.expensePayment.findUniqueOrThrow({
+      where: { expenseId_month: { expenseId: expense.id, month: historicalMonth } },
+    });
+    const statementImportKey = `arquivo-import:${'h'.repeat(64)}`;
+
+    await assert.rejects(
+      () => payExpense(user.id, expense.id, historicalMonth, statementImportKey, 3900),
+      /valor da ocorr[eê]ncia.*mudou|valor esperado/i,
+    );
+    const unchanged = await prisma.expensePayment.findUniqueOrThrow({
+      where: { expenseId_month: { expenseId: expense.id, month: historicalMonth } },
+    });
+    assert.equal(unchanged.statementImportKey, null);
+    assert.equal(Number(unchanged.amount), Number(before.amount));
+    assert.equal(unchanged.paidAt.getTime(), before.paidAt.getTime());
+
+    await payExpense(user.id, expense.id, historicalMonth, statementImportKey, 4000);
+    const linked = await prisma.expensePayment.findUniqueOrThrow({
+      where: { expenseId_month: { expenseId: expense.id, month: historicalMonth } },
+    });
+    assert.equal(linked.statementImportKey, statementImportKey);
+    assert.equal(Number(linked.amount), Number(before.amount));
+    assert.equal(linked.paidAt.getTime(), before.paidAt.getTime());
+
+    await assert.rejects(
+      () => payExpense(user.id, expense.id, historicalMonth, `arquivo-import:${'i'.repeat(64)}`, 4000),
+      /vinculado a outra refer[eê]ncia do arquivo/i,
+    );
+  } finally {
+    await cleanup(user.id);
+  }
+});
+
 test('statement payment rejects when the PIX amount changed after review', async () => {
   const user = await createTestUser();
   try {

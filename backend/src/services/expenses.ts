@@ -1047,6 +1047,20 @@ export async function payExpense(
           ? 0
           : Number(existing.amount);
 
+    if (statementImportKey && existingOccurrence) {
+      if (Math.round(Number(existingOccurrence.amount) * 100) !== expectedAmountCents) {
+        throw conflict('O valor da ocorrência mudou desde a revisão do extrato. Atualize as despesas e tente novamente');
+      }
+      await tx.expensePayment.update({
+        where: { expenseId_month: { expenseId: id, month } },
+        data: { statementImportKey },
+      });
+      return tx.expense.findFirstOrThrow({
+        where: { id, userId },
+        include: expenseInclude,
+      });
+    }
+
     if (!Number.isFinite(cashAmount) || cashAmount <= 0) {
       throw badRequest(
         existing.isInvoice
@@ -1056,8 +1070,7 @@ export async function payExpense(
     }
 
     if (statementImportKey) {
-      const effectiveAmount = existingOccurrence ? Number(existingOccurrence.amount) : cashAmount;
-      if (Math.round(effectiveAmount * 100) !== expectedAmountCents) {
+      if (Math.round(cashAmount * 100) !== expectedAmountCents) {
         throw conflict('O valor da ocorrência mudou desde a revisão do extrato. Atualize as despesas e tente novamente');
       }
     }

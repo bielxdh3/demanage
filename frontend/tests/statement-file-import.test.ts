@@ -652,6 +652,34 @@ test('monthly bank matching uses only the payment amount for the statement month
   assert.equal(match.needsPaymentConfirmation, false);
 });
 
+test('a historical monthly PIX payment still matches after the current expense becomes card-only', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount\n2026-11-30,Aluguel exemplo,-40.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+  const expense = {
+    id: 'expense-card-only-now',
+    kind: 'expense' as const,
+    name: 'Aluguel exemplo',
+    amount: 100,
+    cashAmount: 0,
+    frequency: 'mensal',
+    hasCashComponent: false,
+    payments: [{ month: '2026-11', amount: 40, paidAt: '2026-11-30' }],
+  };
+
+  const matches = findStatementMatches(transaction, [expense], { kind: 'bank' });
+
+  assert.deepEqual(matches.map((match) => match.id), ['expense-card-only-now']);
+  assert.equal(itemAt(matches, 0).needsPaymentAssociation, true);
+  assert.equal(itemAt(matches, 0).needsPaymentConfirmation, false);
+  assert.equal(defaultStatementDecision({
+    matches,
+    duplicatedInFile: false,
+    importedBefore: false,
+  }), 'match:expense-card-only-now');
+});
+
 test('CSV debit and credit columns treat zero as absent and reject two nonzero sides', () => {
   const options = { format: 'csv' as const, kind: 'bank' as const, accountId: 'synthetic-account' };
   const result = parseStatementText([
