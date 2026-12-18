@@ -973,6 +973,7 @@ export async function payExpense(
   id: string,
   month: string,
   statementImportKey?: string | null,
+  expectedAmountCents?: number,
 ) {
   return withUserWriteLockTransaction(userId, async (tx) => {
     const existing = await tx.expense.findFirst({
@@ -980,8 +981,12 @@ export async function payExpense(
       include: expenseInclude,
     });
     if (!existing) throw notFound(NOT_FOUND_MESSAGE);
+    const existingOccurrence = existing.payments.find((payment) => payment.month === month);
 
     if (statementImportKey) {
+      if (!Number.isSafeInteger(expectedAmountCents) || !expectedAmountCents || expectedAmountCents <= 0) {
+        throw badRequest('Valor revisado em centavos inválido');
+      }
       const [importedExpense, importedEntry, importedPayment, importedReceipt] = await Promise.all([
         tx.expense.findFirst({
           where: { userId, statementImportKey },
@@ -1009,7 +1014,6 @@ export async function payExpense(
         }
         return existing;
       }
-      const existingOccurrence = existing.payments.find((payment) => payment.month === month);
       if (existingOccurrence?.statementImportKey && existingOccurrence.statementImportKey !== statementImportKey) {
         throw conflict('Esse pagamento já está vinculado a outra referência do arquivo');
       }
@@ -1049,6 +1053,13 @@ export async function payExpense(
           ? 'Valor da fatura inválido'
           : 'Despesas somente no cartão entram no saldo pela fatura',
       );
+    }
+
+    if (statementImportKey) {
+      const effectiveAmount = existingOccurrence ? Number(existingOccurrence.amount) : cashAmount;
+      if (Math.round(effectiveAmount * 100) !== expectedAmountCents) {
+        throw conflict('O valor da ocorrência mudou desde a revisão do extrato. Atualize as despesas e tente novamente');
+      }
     }
 
     if (!existing.isInvoice) {

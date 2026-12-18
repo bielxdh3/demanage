@@ -35,6 +35,7 @@ import { useExpenses } from '@/hooks/use-expenses';
 import { processCardBilling } from '@/lib/cards-api';
 import { createEntry, setEntryReceiptState } from '@/lib/entries-api';
 import { createExpense, markExpensePaid } from '@/lib/expenses-api';
+import { toCents } from '@/lib/money';
 import { invalidateDomain, queryKeys } from '@/lib/query-keys';
 import {
   createStatementImportMarker,
@@ -555,7 +556,12 @@ export function FileStatementImportDialog({
           } else if (match.needsPaymentConfirmation) {
             try {
               refreshExpenses = true;
-              await markExpensePaid(match.id, row.transaction.date.slice(0, 7), row.marker);
+              await markExpensePaid(
+                match.id,
+                row.transaction.date.slice(0, 7),
+                row.marker,
+                toCents(Math.abs(Number(row.transaction.signedAmount))),
+              );
               setOutcomes((current) => ({
                 ...current,
                 [row.key]: {

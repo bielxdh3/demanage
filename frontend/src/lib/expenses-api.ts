@@ -142,10 +142,15 @@ export async function updateExpense(
   return mapExpenseToLocal(data);
 }
 
-export async function markExpensePaid(id: string, month: string, statementImportKey?: string) {
+export async function markExpensePaid(
+  id: string,
+  month: string,
+  statementImportKey?: string,
+  expectedAmountCents?: number,
+) {
   const { data } = await api.post<ApiExpense>(`/expenses/${id}/pay`, {
     month,
-    ...(statementImportKey ? { statementImportKey } : {}),
+    ...(statementImportKey ? { statementImportKey, expectedAmountCents } : {}),
   });
   return mapExpenseToLocal(data);
 }

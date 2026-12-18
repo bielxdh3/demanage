@@ -315,6 +315,62 @@ test('CSV fallback identities survive row reordering and retain duplicate rows',
   assert.equal(new Set(identities(first)).size, 3);
 });
 
+test('CSV generic references preserve reimports and distinguish different movements', async () => {
+  const singleMovement = [
+    'date,description,amount,reference',
+    '2026-12-14,Conta de luz,-40.00,fatura-001',
+  ].join('\n');
+  const sameMovement = parseStatementText(singleMovement, {
+    format: 'csv',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  }).transactions[0];
+  const reimportedMovement = parseStatementText(singleMovement, {
+    format: 'csv',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  }).transactions[0];
+  const repeatedReference = parseStatementText([
+    'date,description,amount,reference',
+    '2026-12-14,Conta de luz,-40.00,fatura-001',
+    '2026-12-14,Conta de luz,-60.00,fatura-001',
+    '2026-12-15,Conta de luz,-40.00,fatura-001',
+  ].join('\n'), {
+    format: 'csv',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  }).transactions;
+
+  assert.ok(sameMovement);
+  assert.ok(reimportedMovement);
+  assert.equal(
+    await createStatementImportMarker(sameMovement),
+    await createStatementImportMarker(reimportedMovement),
+  );
+  assert.equal(new Set(repeatedReference.map((transaction) => transaction.recordIdentity)).size, 3);
+  assert.equal(
+    new Set(await Promise.all(repeatedReference.map(createStatementImportMarker))).size,
+    3,
+  );
+});
+
+test('CSV document and code columns do not act as unique transaction IDs', () => {
+  for (const column of ['documento', 'codigo', 'code']) {
+    const result = parseStatementText([
+      `date,description,amount,${column}`,
+      '2026-12-14,Conta de luz,-40.00,fatura-001',
+      '2026-12-14,Conta de luz,-60.00,fatura-001',
+      '2026-12-15,Conta de luz,-40.00,fatura-001',
+    ].join('\n'), {
+      format: 'csv',
+      kind: 'bank',
+      accountId: 'synthetic-account',
+    });
+
+    assert.equal(new Set(result.transactions.map((transaction) => transaction.recordIdentity)).size, 3);
+  }
+});
+
 test('CSV reports malformed rows instead of silently treating them as zero', () => {
   const result = parseStatementText(
     'data,descricao,valor\n14/12/2026,Transação válida,-2,50\n31/02/2026,Data inválida,4.00',

@@ -138,8 +138,21 @@ export function parsePayExpenseBody(body: Record<string, unknown>) {
   if (statementImportKey !== undefined && statementImportKey !== null && !isStatementImportKey(statementImportKey)) {
     throw badRequest('Referência de importação inválida');
   }
+  const expectedAmountCents = body.expectedAmountCents;
+  if (typeof statementImportKey === 'string') {
+    if (
+      typeof expectedAmountCents !== 'number' ||
+      !Number.isSafeInteger(expectedAmountCents) ||
+      expectedAmountCents <= 0
+    ) {
+      throw badRequest('Valor revisado em centavos inválido');
+    }
+  } else if (expectedAmountCents !== undefined) {
+    throw badRequest('Valor revisado só pode acompanhar uma referência de importação');
+  }
   return {
     month,
     statementImportKey: typeof statementImportKey === 'string' ? statementImportKey : null,
+    ...(typeof expectedAmountCents === 'number' ? { expectedAmountCents } : {}),
   };
 }

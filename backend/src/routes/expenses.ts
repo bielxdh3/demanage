@@ -31,8 +31,14 @@ router.post('/', async (req, res) => {
 });
 
 router.post('/:id/pay', async (req, res) => {
-  const { month, statementImportKey } = parsePayExpenseBody(bodyOf(req));
-  const expense = await payExpense(requireUserId(req), paramOf(req), month, statementImportKey);
+  const { month, statementImportKey, expectedAmountCents } = parsePayExpenseBody(bodyOf(req));
+  const expense = await payExpense(
+    requireUserId(req),
+    paramOf(req),
+    month,
+    statementImportKey,
+    expectedAmountCents,
+  );
   res.json(serializeExpense(expense));
 });
 

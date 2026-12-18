@@ -153,6 +153,10 @@ const MAX_FILE_CHARACTERS = 5 * 1024 * 1024;
 const MAX_TRANSACTIONS = 2_000;
 const MAX_DESCRIPTION_LENGTH = 160;
 const MAX_AMOUNT_CENTS = 999_999_999_999n;
+const NON_UNIQUE_CSV_ID_HEADERS = new Set([
+  'code', 'codigo', 'doc', 'document', 'documento', 'number', 'numero', 'reference', 'referencia',
+]);
+
 export function findStatementMatches(
   transaction: StatementTransaction,
   records: ExistingStatementRecord[],
@@ -287,6 +291,7 @@ type RawTransaction = {
   description: string;
   amount: string;
   transactionId?: string;
+  transactionIdUnique?: boolean;
   direction?: 'credit' | 'debit';
   rowNumber: number;
 };
@@ -420,17 +425,25 @@ function identityFor(
   occurrences: Map<string, number>,
 ) {
   const descriptionKey = normalizeHeader(raw.description);
-  const signature = JSON.stringify([raw.date, amount, descriptionKey]);
+  const reference = raw.transactionId?.trim();
+  const genericReference = reference && raw.transactionIdUnique === false ? reference : undefined;
+  const signature = JSON.stringify(genericReference
+    ? [raw.date, amount, descriptionKey, genericReference]
+    : [raw.date, amount, descriptionKey]);
   const ordinal = occurrences.get(signature) ?? 0;
   occurrences.set(signature, ordinal + 1);
   const fallbackId = `row:${signature}:${ordinal}`;
-  const transactionId = raw.transactionId?.trim() || fallbackId;
+  const transactionId = reference || fallbackId;
   const provider = `file:${options.kind}:${options.format}`;
   const accountId = options.accountId.trim();
 
   return {
     transactionId,
-    recordIdentity: JSON.stringify([provider, accountId, transactionId]),
+    recordIdentity: JSON.stringify([
+      provider,
+      accountId,
+      genericReference ? fallbackId : transactionId,
+    ]),
   };
 }
 
@@ -730,8 +743,9 @@ function parseCsv(contents: string, options: StatementParseOptions): StatementPa
   const creditColumn = columnIndex(headers, ['credit', 'credito', 'creditamount', 'creditbrl', 'creditor', 'valorcredito', 'entrada', 'inflow']);
   const idColumn = columnIndex(headers, [
     'fitid', 'id', 'transactionid', 'idtransacao', 'identificador', 'uniqueid', 'reference', 'referencia',
-    'document', 'documento', 'doc', 'numero', 'codigo',
+    'document', 'documento', 'doc', 'number', 'numero', 'code', 'codigo',
   ]);
+  const transactionIdUnique = idColumn >= 0 && !NON_UNIQUE_CSV_ID_HEADERS.has(headers[idColumn] ?? '');
   const directionColumn = columnIndex(headers, [
     'direction', 'direcao', 'direcaotransacao', 'creditordebit', 'tipo', 'tipolancamento', 'tipooperacao',
     'natureza', 'naturezaoperacao',
@@ -794,6 +808,7 @@ function parseCsv(contents: string, options: StatementParseOptions): StatementPa
       description: cellAt(descriptionColumn),
       amount,
       transactionId: cellAt(idColumn) || undefined,
+      ...(idColumn >= 0 ? { transactionIdUnique } : {}),
       direction,
       rowNumber,
     });

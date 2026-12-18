@@ -247,19 +247,73 @@ test('statement import key stays with one paid recurring expense occurrence', as
     const paidMonth = day.slice(0, 7);
     const statementImportKey = `arquivo-import:${'c'.repeat(64)}`;
 
-    await payExpense(user.id, first.id, paidMonth, statementImportKey);
+    await payExpense(user.id, first.id, paidMonth, statementImportKey, 130_000);
     const payment = await prisma.expensePayment.findUniqueOrThrow({
       where: { expenseId_month: { expenseId: first.id, month: paidMonth } },
     });
     assert.equal(payment.statementImportKey, statementImportKey);
 
-    await payExpense(user.id, first.id, paidMonth, statementImportKey);
+    await payExpense(user.id, first.id, paidMonth, statementImportKey, 130_000);
     await assert.rejects(
-      () => payExpense(user.id, second.id, paidMonth, statementImportKey),
+      () => payExpense(user.id, second.id, paidMonth, statementImportKey, 130_000),
       /referência.*pagamento|pagamento.*referência/i,
     );
     assert.equal(await prisma.expensePayment.count({ where: { expenseId: first.id } }), 1);
     assert.equal(await prisma.expensePayment.count({ where: { expenseId: second.id } }), 0);
+  } finally {
+    await cleanup(user.id);
+  }
+});
+
+test('statement payment rejects when the PIX amount changed after review', async () => {
+  const user = await createTestUser();
+  try {
+    const expense = await createExpense(user.id, parseCreateExpense({
+      name: 'PIX recorrente alterado',
+      amount: 40,
+      category: 'outro',
+      frequency: 'mensal',
+      startsAt: day,
+      dueDay: Number(day.slice(-2)),
+    }));
+    const monthKey = day.slice(0, 7);
+    const statementImportKey = `arquivo-import:${'d'.repeat(64)}`;
+    await updateExpense(user.id, expense.id, parseUpdateExpense({ amount: 60 }));
+
+    await assert.rejects(
+      () => payExpense(user.id, expense.id, monthKey, statementImportKey, 4000),
+      /valor da ocorr[eê]ncia.*mudou|valor esperado/i,
+    );
+    assert.equal(await prisma.expensePayment.count({ where: { expenseId: expense.id } }), 0);
+  } finally {
+    await cleanup(user.id);
+  }
+});
+
+test('statement payment does not mark an existing occurrence with a different amount', async () => {
+  const user = await createTestUser();
+  try {
+    const expense = await createExpense(user.id, parseCreateExpense({
+      name: 'PIX concorrente',
+      amount: 60,
+      category: 'outro',
+      frequency: 'mensal',
+      startsAt: day,
+      dueDay: Number(day.slice(-2)),
+    }));
+    const monthKey = day.slice(0, 7);
+    const statementImportKey = `arquivo-import:${'e'.repeat(64)}`;
+    await payExpense(user.id, expense.id, monthKey);
+
+    await assert.rejects(
+      () => payExpense(user.id, expense.id, monthKey, statementImportKey, 4000),
+      /valor da ocorr[eê]ncia.*mudou|valor esperado/i,
+    );
+    const payment = await prisma.expensePayment.findUniqueOrThrow({
+      where: { expenseId_month: { expenseId: expense.id, month: monthKey } },
+    });
+    assert.equal(Number(payment.amount), 60);
+    assert.equal(payment.statementImportKey, null);
   } finally {
     await cleanup(user.id);
   }

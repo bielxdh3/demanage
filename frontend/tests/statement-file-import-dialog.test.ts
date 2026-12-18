@@ -31,6 +31,7 @@ test('reopening after a conflicting receipt keeps the lost create pending until 
   const originalAdapter = api.defaults.adapter;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const receiptRequests: Record<string, unknown>[] = [];
+  const paymentRequests: Record<string, unknown>[] = [];
   let createRequests = 0;
   let createdEntry: Record<string, unknown> | undefined;
   let concurrentReceiptExists = false;
@@ -58,7 +59,22 @@ test('reopening after a conflicting receipt keeps the lost create pending until 
   try {
     api.defaults.adapter = async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
       const method = config.method?.toUpperCase();
-      if (method === 'GET' && config.url === '/expenses') return response(config, []);
+      if (method === 'GET' && config.url === '/expenses') {
+        return response(config, [{
+          id: 'expense-pix-40',
+          name: 'Conta de luz',
+          amount: 40,
+          category: 'outro',
+          frequency: 'mensal',
+          cardId: null,
+          dueDay: 14,
+          startsAt: '2026-01-14T00:00:00.000Z',
+          endsAt: null,
+          notes: null,
+          splits: [{ kind: 'pix', cardId: null, percent: 100, amount: 40 }],
+          payments: [],
+        }]);
+      }
       if (method === 'GET' && config.url === '/entries') {
         if (!createdEntry) return response(config, []);
         return response(config, [{
@@ -113,6 +129,22 @@ test('reopening after a conflicting receipt keeps the lost create pending until 
           : null;
         entryUpdatedAt = '2026-12-16T12:00:00.000Z';
         return response(config, {});
+      }
+      if (method === 'POST' && config.url === '/expenses/expense-pix-40/pay') {
+        paymentRequests.push(JSON.parse(String(config.data ?? '{}')) as Record<string, unknown>);
+        return response(config, {
+          id: 'expense-pix-40',
+          name: 'Conta de luz',
+          amount: 40,
+          category: 'outro',
+          frequency: 'mensal',
+          cardId: null,
+          dueDay: 14,
+          startsAt: '2026-01-14T00:00:00.000Z',
+          endsAt: null,
+          notes: null,
+          payments: [{ month: '2026-12', amount: 40, paidAt: '2026-12-14T12:00:00.000Z' }],
+        });
       }
       return response(config, []);
     };
@@ -273,6 +305,60 @@ test('reopening after a conflicting receipt keeps the lost create pending until 
     );
     assert.equal(receiptImportKey, receiptRequests[2]?.statementImportKey);
     assert.equal(findButton('Tentar confirma'), undefined);
+
+    dialogOpen = false;
+    await renderDialog();
+    dialogOpen = true;
+    await renderDialog();
+    await waitFor(
+      () => {
+        const input = dom.querySelector<HTMLInputElement>('#statement-file');
+        return Boolean(input && !input.disabled);
+      },
+      'statement file input should be enabled before reviewing a monthly payment',
+    );
+
+    const paymentAccountInput = dom.querySelector<HTMLInputElement>('#statement-account');
+    const paymentFileInput = dom.querySelector<HTMLInputElement>('#statement-file');
+    assert.ok(paymentAccountInput);
+    assert.ok(paymentFileInput);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')?.set;
+      assert.ok(setter);
+      setter.call(paymentAccountInput, 'conta-sintetica');
+      paymentAccountInput.dispatchEvent(new browser.Event('input', { bubbles: true }) as unknown as Event);
+    });
+
+    const paymentFile = new browser.File([
+      'date,description,amount\n2026-12-14,Conta de luz,-40.00',
+    ], 'payment.csv', { type: 'text/csv' }) as unknown as File;
+    Object.defineProperty(paymentFileInput, 'files', { value: [paymentFile], configurable: true });
+    await act(async () => {
+      paymentFileInput.dispatchEvent(new browser.Event('change', { bubbles: true }) as unknown as Event);
+    });
+    await waitFor(
+      () => browser.document.body.textContent?.includes('Conta de luz') ?? false,
+      'monthly PIX payment should be available for review',
+    );
+    const paymentDecision = dom.querySelector<HTMLSelectElement>('select[aria-label*="Conta de luz"]');
+    assert.ok(paymentDecision);
+    const selectSetter = Object.getOwnPropertyDescriptor(browser.HTMLSelectElement.prototype, 'value')?.set;
+    assert.ok(selectSetter);
+    await act(async () => {
+      selectSetter.call(paymentDecision, 'match:expense-pix-40');
+      paymentDecision.dispatchEvent(new browser.Event('change', { bubbles: true }) as unknown as Event);
+    });
+    assert.equal(paymentDecision.value, 'match:expense-pix-40');
+    const paymentApplyButton = findButton('Aplicar 1 linhas exibidas');
+    assert.ok(paymentApplyButton);
+    await act(async () => { paymentApplyButton.click(); });
+    await waitFor(
+      () => paymentRequests.length === 1,
+      'the reviewed monthly payment should reach the API',
+    );
+    assert.equal(paymentRequests[0]?.month, '2026-12');
+    assert.equal(paymentRequests[0]?.expectedAmountCents, 4000);
+    assert.match(String(paymentRequests[0]?.statementImportKey), /^arquivo-import:[a-f0-9]{64}$/);
   } finally {
     if (root) await act(async () => { root!.unmount(); });
     queryClient.clear();

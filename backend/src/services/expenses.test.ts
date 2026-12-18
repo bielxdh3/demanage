@@ -287,14 +287,31 @@ test('pay body needs a valid month', () => {
   );
 });
 
-test('pay body validates and preserves an optional statement import key', () => {
+test('pay body validates a statement import key with its reviewed amount', () => {
   const statementImportKey = `arquivo-import:${'b'.repeat(64)}`;
   assert.deepEqual(
-    parsePayExpenseBody({ month: '2026-09', statementImportKey }),
-    { month: '2026-09', statementImportKey },
+    parsePayExpenseBody({ month: '2026-09', statementImportKey, expectedAmountCents: 4000 }),
+    { month: '2026-09', statementImportKey, expectedAmountCents: 4000 },
   );
   assert.equal(
     status(() => parsePayExpenseBody({ month: '2026-09', statementImportKey: 'invalid' })),
+    400,
+  );
+});
+
+test('pay body requires a positive integer expected amount for statement imports', () => {
+  const statementImportKey = `arquivo-import:${'b'.repeat(64)}`;
+
+  assert.deepEqual(
+    parsePayExpenseBody({ month: '2026-09', statementImportKey, expectedAmountCents: 4000 }),
+    { month: '2026-09', statementImportKey, expectedAmountCents: 4000 },
+  );
+  assert.equal(
+    status(() => parsePayExpenseBody({ month: '2026-09', statementImportKey })),
+    400,
+  );
+  assert.equal(
+    status(() => parsePayExpenseBody({ month: '2026-09', statementImportKey, expectedAmountCents: 40.5 })),
     400,
   );
 });

@@ -130,7 +130,7 @@ test('statement keys cannot be reused between recurring payments and new expense
       startsAt: day,
       dueDay: Number(day.slice(-2)),
     }));
-    await payExpense(user.id, paymentFirstRecurring.id, month, paymentFirstMarker);
+    await payExpense(user.id, paymentFirstRecurring.id, month, paymentFirstMarker, 8000);
 
     await assert.rejects(
       () => createExpense(user.id, parseCreateExpense({
@@ -162,7 +162,7 @@ test('statement keys cannot be reused between recurring payments and new expense
     }));
 
     await assert.rejects(
-      () => payExpense(user.id, expenseFirstRecurring.id, month, expenseFirstMarker),
+      () => payExpense(user.id, expenseFirstRecurring.id, month, expenseFirstMarker, 9000),
       (error: unknown) => error instanceof AppError && error.status === 409,
     );
 
