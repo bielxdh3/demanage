@@ -35,6 +35,7 @@ export type ExistingStatementRecord = {
   cashAmount?: number;
   frequency?: string;
   type?: string;
+  salaryVersions?: Array<{ month: string; amount: number }>;
   cardId?: string | null;
   hasCashComponent?: boolean;
   date?: string | null;
@@ -65,7 +66,11 @@ export type StatementMatch = {
   needsReceiptConfirmation: boolean;
   needsPaymentConfirmation: boolean;
   expectedUpdatedAt?: string;
-  receiptOptions?: { receivedOn?: string; expectedUpdatedAt?: string };
+  receiptOptions?: {
+    receivedOn?: string;
+    expectedUpdatedAt?: string;
+    expectedAmountCents?: number;
+  };
 };
 
 export type StatementRowDecision = 'import' | 'ignore' | `match:${string}`;
@@ -205,18 +210,30 @@ export function findStatementMatches(
       ? record.cashAmount ?? record.amount
       : record.amount;
     const paymentForTransactionMonth = record.payments?.find((payment) => payment.month === transactionMonth);
+    const isMonthlySalary = record.kind === 'entry' && record.type === 'salario' && record.frequency === 'mensal';
+    const salaryVersionAmount = isMonthlySalary
+      ? record.salaryVersions
+        ?.filter((version) => version.month <= transactionMonth)
+        .sort((left, right) => right.month.localeCompare(left.month))[0]?.amount
+      : undefined;
     const matchingAmounts = record.kind === 'expense' && options.kind === 'bank' && record.hasCashComponent === true
       ? [paymentForTransactionMonth?.amount ?? cashAmount]
-      : [record.amount];
+      : isMonthlySalary
+        ? salaryVersionAmount === undefined ? [] : [salaryVersionAmount]
+        : [record.amount];
     if (record.kind !== targetKind || !matchingAmounts.some((amount) => amountCents(amount) === transactionCents)) {
       return [];
     }
     if (options.kind === 'card' && record.cardId !== options.cardId) return [];
 
     const allowedReceiptOptions = record.kind === 'entry' && record.frequency === 'unica'
-      ? { receivedOn: transaction.date, expectedUpdatedAt: record.updatedAt }
-      : record.kind === 'entry' && record.type === 'salario' && record.frequency === 'mensal'
-        ? {}
+      ? {
+          receivedOn: transaction.date,
+          expectedUpdatedAt: record.updatedAt,
+          expectedAmountCents: transactionCents,
+        }
+      : isMonthlySalary
+        ? { expectedAmountCents: transactionCents }
         : undefined;
     const needsReceiptConfirmation = allowedReceiptOptions !== undefined &&
       !(record.receipts ?? []).some((receipt) => receipt.month === transactionMonth);

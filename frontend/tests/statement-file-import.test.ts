@@ -699,8 +699,12 @@ test('matching an unconfirmed one-off entry marks the imported receipt as confir
   assert.equal(match.needsReceiptConfirmation, true);
   assert.equal(match.expectedUpdatedAt, '2026-12-15T12:00:00.000Z');
   assert.deepEqual(
-    (match as unknown as { receiptOptions?: { receivedOn?: string; expectedUpdatedAt?: string } }).receiptOptions,
-    { receivedOn: '2026-12-14', expectedUpdatedAt: '2026-12-15T12:00:00.000Z' },
+    match.receiptOptions,
+    {
+      receivedOn: '2026-12-14',
+      expectedUpdatedAt: '2026-12-15T12:00:00.000Z',
+      expectedAmountCents: 13000,
+    },
   );
 });
 
@@ -806,6 +810,7 @@ test('monthly salary matches use the salary receipt contract', () => {
     frequency: 'mensal',
     date: '2026-12-14',
     updatedAt: '2026-12-15T12:00:00.000Z',
+    salaryVersions: [{ month: '2026-12', amount: 3000 }],
     receipts: [],
   } as Parameters<typeof findStatementMatches>[1][number];
 
@@ -813,9 +818,49 @@ test('monthly salary matches use the salary receipt contract', () => {
   assert.equal(match.needsReceiptConfirmation, true);
   assert.equal(match.expectedUpdatedAt, undefined);
   assert.deepEqual(
-    (match as unknown as { receiptOptions?: Record<string, never> }).receiptOptions,
-    {},
+    match.receiptOptions,
+    { expectedAmountCents: 300000 },
   );
+});
+
+test('salary matching uses the effective salary version for the statement month', () => {
+  const historicalTransaction = itemAt(parseStatementText(
+    'date,description,amount\n2026-05-14,Salário,3000.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+  const currentSalaryAmountOnHistoricalMonth = itemAt(parseStatementText(
+    'date,description,amount\n2026-05-14,Salário,4000.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+  const salary = {
+    id: 'entry-raised-salary',
+    kind: 'entry' as const,
+    type: 'salario',
+    name: 'Salário',
+    amount: 4000,
+    frequency: 'mensal',
+    updatedAt: '2026-12-15T12:00:00.000Z',
+    salaryVersions: [
+      { month: '2026-01', amount: 3000 },
+      { month: '2026-06', amount: 4000 },
+    ],
+    receipts: [],
+  } as Parameters<typeof findStatementMatches>[1][number];
+
+  const historicalMatch = itemAt(findStatementMatches(
+    historicalTransaction,
+    [salary],
+    { kind: 'bank' },
+  ), 0);
+  assert.equal(historicalMatch.needsReceiptConfirmation, true);
+  assert.deepEqual(historicalMatch.receiptOptions, {
+    expectedAmountCents: 300000,
+  });
+  assert.deepEqual(findStatementMatches(
+    currentSalaryAmountOnHistoricalMonth,
+    [salary],
+    { kind: 'bank' },
+  ), []);
 });
 
 test('exact pending receipts remain selected for previously imported rows', () => {

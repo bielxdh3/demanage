@@ -67,7 +67,11 @@ type RowOutcome = {
   recordId?: string;
   occurrenceMonth?: string;
   expectedUpdatedAt?: string;
-  receiptOptions?: { receivedOn?: string; expectedUpdatedAt?: string };
+  receiptOptions?: {
+    receivedOn?: string;
+    expectedUpdatedAt?: string;
+    expectedAmountCents?: number;
+  };
 };
 
 type ParsedRow = {
@@ -181,6 +185,10 @@ function makeExistingRecords(
       type: entry.type,
       date: entry.date ?? null,
       updatedAt: entry.updatedAt,
+      salaryVersions: entry.salaryVersions?.map((version) => ({
+        month: version.month,
+        amount: version.amount,
+      })),
       receipts: entry.receipts?.map((receipt) => ({
         month: receipt.month,
         amount: receipt.amount,
@@ -460,6 +468,7 @@ export function FileStatementImportDialog({
     await setEntryReceiptState(entryId, row.transaction.date.slice(0, 7), 'received', {
       ...receiptOptions,
       statementImportKey: row.marker,
+      expectedAmountCents: toCents(Math.abs(Number(row.transaction.signedAmount))),
     });
   }
 

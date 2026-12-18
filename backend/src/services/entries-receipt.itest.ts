@@ -145,6 +145,106 @@ test('historical one-off receipt is user-scoped, dated, idempotent and fenced ag
   }
 });
 
+test('salary import rejects the displayed salary amount for an older salary version', async () => {
+  const user = await prisma.user.create({
+    data: {
+      name: 'Salary receipt revision test',
+      email: `salary-revision-${randomUUID()}@example.invalid`,
+      passwordHash: 'test-only',
+    },
+  });
+
+  try {
+    const entry = await prisma.entry.create({
+      data: {
+        userId: user.id,
+        name: 'Salário',
+        amount: '4000.00',
+        type: 'salario',
+        frequency: 'mensal',
+        receiveDay: 5,
+        startsAt: new Date('2026-01-01T12:00:00.000Z'),
+        salaryVersions: {
+          create: [
+            { month: '2026-01', amount: '3000.00', receiveDay: 5 },
+            { month: '2026-06', amount: '4000.00', receiveDay: 5 },
+          ],
+        },
+      },
+    });
+    const statementImportKey = `arquivo-import:${'a'.repeat(64)}`;
+
+    await assert.rejects(
+      setReceiptState(user.id, entry.id, '2026-05', 'received', {
+        statementImportKey,
+        expectedAmountCents: 400000,
+      }),
+      assertStatus(409),
+    );
+    assert.equal(
+      await prisma.entryReceipt.count({ where: { entryId: entry.id } }),
+      0,
+    );
+  } finally {
+    await prisma.entryReceipt.deleteMany({ where: { entry: { userId: user.id } } });
+    await prisma.salaryHold.deleteMany({ where: { entry: { userId: user.id } } });
+    await prisma.salaryVersion.deleteMany({ where: { entry: { userId: user.id } } });
+    await prisma.entry.deleteMany({ where: { userId: user.id } });
+    await prisma.user.delete({ where: { id: user.id } });
+  }
+});
+
+test('salary import does not attach its key to a different receipt saved by another tab', async () => {
+  const user = await prisma.user.create({
+    data: {
+      name: 'Concurrent salary receipt test',
+      email: `salary-concurrent-${randomUUID()}@example.invalid`,
+      passwordHash: 'test-only',
+    },
+  });
+
+  try {
+    const entry = await prisma.entry.create({
+      data: {
+        userId: user.id,
+        name: 'Salário',
+        amount: '4000.00',
+        type: 'salario',
+        frequency: 'mensal',
+        receiveDay: 5,
+        startsAt: new Date('2026-01-01T12:00:00.000Z'),
+        salaryVersions: {
+          create: [
+            { month: '2026-01', amount: '3000.00', receiveDay: 5 },
+            { month: '2026-12', amount: '4000.00', receiveDay: 5 },
+          ],
+        },
+      },
+    });
+    await setReceiptState(user.id, entry.id, '2026-12', 'received');
+    const statementImportKey = `arquivo-import:${'b'.repeat(64)}`;
+
+    await assert.rejects(
+      setReceiptState(user.id, entry.id, '2026-12', 'received', {
+        statementImportKey,
+        expectedAmountCents: 300000,
+      }),
+      assertStatus(409),
+    );
+    const receipt = await prisma.entryReceipt.findUniqueOrThrow({
+      where: { entryId_month: { entryId: entry.id, month: '2026-12' } },
+    });
+    assert.equal(Number(receipt.amount), 4000);
+    assert.equal(receipt.statementImportKey, null);
+  } finally {
+    await prisma.entryReceipt.deleteMany({ where: { entry: { userId: user.id } } });
+    await prisma.salaryHold.deleteMany({ where: { entry: { userId: user.id } } });
+    await prisma.salaryVersion.deleteMany({ where: { entry: { userId: user.id } } });
+    await prisma.entry.deleteMany({ where: { userId: user.id } });
+    await prisma.user.delete({ where: { id: user.id } });
+  }
+});
+
 test('authenticated API confirms historical cash once and isolates the other account', async () => {
   const users = await Promise.all(
     [1, 2].map((index) =>

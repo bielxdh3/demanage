@@ -205,6 +205,7 @@ export function parseReceiptStateBody(body: Record<string, unknown>): {
   receivedOn?: string;
   expectedUpdatedAt?: string;
   statementImportKey?: string;
+  expectedAmountCents?: number;
 } {
   const month = parseMonthKey(body.month);
   const state = body.state;
@@ -217,12 +218,21 @@ export function parseReceiptStateBody(body: Record<string, unknown>): {
   const receivedOn = body.receivedOn;
   const expectedUpdatedAt = body.expectedUpdatedAt;
   const statementImportKey = body.statementImportKey;
+  const expectedAmountCents = body.expectedAmountCents;
   if (
     statementImportKey !== undefined &&
     statementImportKey !== null &&
     (state !== 'received' || !isStatementImportKey(statementImportKey))
   ) {
     throw badRequest('Referência de importação inválida');
+  }
+  if (
+    statementImportKey &&
+    (typeof expectedAmountCents !== 'number' ||
+      !Number.isSafeInteger(expectedAmountCents) ||
+      expectedAmountCents <= 0)
+  ) {
+    throw badRequest('Valor revisado em centavos inválido');
   }
   if (receivedOn !== undefined) {
     if (
@@ -253,6 +263,7 @@ export function parseReceiptStateBody(body: Record<string, unknown>): {
     ...(receivedOn !== undefined ? { receivedOn } : {}),
     ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
     ...(typeof statementImportKey === 'string' ? { statementImportKey } : {}),
+    ...(typeof expectedAmountCents === 'number' ? { expectedAmountCents } : {}),
   };
 }
 
@@ -461,6 +472,7 @@ export async function setReceiptState(
     receivedOn?: string;
     expectedUpdatedAt?: string;
     statementImportKey?: string;
+    expectedAmountCents?: number;
   } = {},
 ) {
   return withUserWriteLockTransaction(userId, async (tx) => {
@@ -489,6 +501,14 @@ export async function setReceiptState(
       (state !== 'received' || !isStatementImportKey(statementImportKey))
     ) {
       throw badRequest('Referência de importação inválida');
+    }
+    if (
+      statementImportKey &&
+      (!Number.isSafeInteger(options.expectedAmountCents) ||
+        !options.expectedAmountCents ||
+        options.expectedAmountCents <= 0)
+    ) {
+      throw badRequest('Valor revisado em centavos inválido');
     }
 
     let oneOffReceipt: EntryReceipt | null = null;
@@ -532,6 +552,14 @@ export async function setReceiptState(
       : null;
     if (statementImportKey) {
       if (receiptForMonth?.statementImportKey === statementImportKey) {
+        if (
+          Math.round(Number(receiptForMonth.amount) * 100) !==
+          options.expectedAmountCents
+        ) {
+          throw conflict(
+            'O valor do recebimento mudou desde a revisão do extrato. Atualize as entradas e tente novamente',
+          );
+        }
         if (
           isOneTimeIncome &&
           dayKeyInSaoPaulo(receiptForMonth.receivedAt) !== options.receivedOn
@@ -634,6 +662,18 @@ export async function setReceiptState(
       state === 'received'
     ) {
       throw badRequest('Não há salário previsto nessa competência');
+    }
+    if (statementImportKey) {
+      const effectiveAmount = receiptForMonth?.amount ??
+        (isMonthlySalary && salaryVersion ? salaryVersion.amount : existing.amount);
+      if (
+        Math.round(Number(effectiveAmount) * 100) !==
+        options.expectedAmountCents
+      ) {
+        throw conflict(
+          'O valor do recebimento mudou desde a revisão do extrato. Atualize as entradas e tente novamente',
+        );
+      }
     }
 
     let receivedAt: Date | null = null;

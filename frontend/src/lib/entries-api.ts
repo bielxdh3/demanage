@@ -111,6 +111,7 @@ export async function setEntryReceiptState(
     receivedOn?: string;
     expectedUpdatedAt?: string;
     statementImportKey?: string;
+    expectedAmountCents?: number;
   } = {},
 ) {
   const { data } = await api.post<ApiEntry>(`/entries/${id}/receipt-state`, {

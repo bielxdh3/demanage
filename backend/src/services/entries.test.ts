@@ -243,11 +243,13 @@ test('receipt state body and salary fields', () => {
       month: '2026-10',
       state: 'received',
       statementImportKey,
+      expectedAmountCents: 300000,
     }),
     {
       month: '2026-10',
       state: 'received',
       statementImportKey,
+      expectedAmountCents: 300000,
     },
   );
   assert.equal(
@@ -263,9 +265,22 @@ test('receipt state body and salary fields', () => {
       month: '2026-10',
       state: 'waiting',
       statementImportKey,
+      expectedAmountCents: 300000,
     })),
     400,
   );
+  for (const expectedAmountCents of [undefined, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(
+      status(() => parseReceiptStateBody({
+        month: '2026-10',
+        state: 'received',
+        statementImportKey,
+        expectedAmountCents,
+      })),
+      400,
+      `invalid reviewed receipt amount in cents: ${expectedAmountCents}`,
+    );
+  }
   for (const expectedUpdatedAt of [
     'invalid',
     '2026-10-08',
