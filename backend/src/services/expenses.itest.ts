@@ -345,7 +345,7 @@ test('statement key attaches to an existing one-off payment without changing its
     await payExpense(user.id, expense.id, monthKey, statementImportKey, 2500);
     await assert.rejects(
       () => payExpense(user.id, expense.id, monthKey, `arquivo-import:${'k'.repeat(64)}`, 2500),
-      /vinculado a outra refer[eÃª]ncia do arquivo/i,
+      /vinculado a outra refer[e\u00ea]ncia do arquivo/i,
     );
   } finally {
     await cleanup(user.id);
