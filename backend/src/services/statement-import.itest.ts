@@ -206,6 +206,7 @@ test('statement receipt keys bind a confirmed entry and prevent duplicate ledger
       receivedOn: day,
       expectedUpdatedAt: confirmedEntry.updatedAt.toISOString(),
       statementImportKey,
+      expectedAmountCents: 13000,
     };
 
     const received = await setReceiptState(
@@ -217,12 +218,14 @@ test('statement receipt keys bind a confirmed entry and prevent duplicate ledger
     );
     const receipt = received.receipts?.[0] as { statementImportKey?: string } | undefined;
     assert.equal(receipt?.statementImportKey, statementImportKey);
+    assert.equal(Number(received.receipts?.[0]?.amount), 130);
 
     await assert.rejects(
       () => setReceiptState(user.id, competingEntry.id, month, 'received', {
         receivedOn: day,
         expectedUpdatedAt: competingEntry.updatedAt.toISOString(),
         statementImportKey,
+        expectedAmountCents: 13000,
       }),
       (error: unknown) => error instanceof AppError && error.status === 409,
     );
