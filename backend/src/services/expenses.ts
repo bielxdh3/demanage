@@ -982,6 +982,10 @@ export async function payExpense(
     });
     if (!existing) throw notFound(NOT_FOUND_MESSAGE);
     const existingOccurrence = existing.payments.find((payment) => payment.month === month);
+    const associatingOneOffPayment =
+      Boolean(statementImportKey) &&
+      existing.frequency === 'unica' &&
+      existingOccurrence !== undefined;
 
     if (statementImportKey) {
       if (!Number.isSafeInteger(expectedAmountCents) || !expectedAmountCents || expectedAmountCents <= 0) {
@@ -1027,7 +1031,7 @@ export async function payExpense(
           'O mês de pagamento deve corresponder ao ciclo da fatura',
         );
       }
-    } else if (existing.frequency !== 'mensal') {
+    } else if (existing.frequency !== 'mensal' && !associatingOneOffPayment) {
       throw badRequest(
         'Pagamento antecipado é permitido apenas para despesas fixas mensais',
       );

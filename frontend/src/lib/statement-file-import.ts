@@ -248,7 +248,10 @@ export function findStatementMatches(
     const needsPaymentConfirmation =
       isMonthlyCashExpense && paymentForTransactionMonth === undefined;
     const needsPaymentAssociation =
-      isMonthlyCashExpense && paymentForTransactionMonth !== undefined;
+      options.kind === 'bank' &&
+      record.kind === 'expense' &&
+      paymentForTransactionMonth !== undefined &&
+      (isMonthlyCashExpense || record.frequency === 'unica');
 
     const events = [
       ...(record.date ? [{ date: record.date, amount: cashAmount }] : []),

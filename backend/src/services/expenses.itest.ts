@@ -307,6 +307,51 @@ test('statement key attaches to an existing payment without changing its amount 
   }
 });
 
+test('statement key attaches to an existing one-off payment without changing its amount or date', async () => {
+  const user = await createTestUser();
+  try {
+    const expense = await createExpense(user.id, parseCreateExpense({
+      name: 'Compra avulsa jÃ¡ paga',
+      amount: 25,
+      category: 'outro',
+      frequency: 'unica',
+      date: day,
+    }));
+    const monthKey = day.slice(0, 7);
+    const statementImportKey = `arquivo-import:${'j'.repeat(64)}`;
+    const before = await prisma.expensePayment.findUniqueOrThrow({
+      where: { expenseId_month: { expenseId: expense.id, month: monthKey } },
+    });
+
+    await assert.rejects(
+      () => payExpense(user.id, expense.id, monthKey, statementImportKey, 2400),
+      /valor da ocorr[eÃª]ncia.*mudou|valor esperado/i,
+    );
+    const unchanged = await prisma.expensePayment.findUniqueOrThrow({
+      where: { expenseId_month: { expenseId: expense.id, month: monthKey } },
+    });
+    assert.equal(unchanged.statementImportKey, null);
+    assert.equal(Number(unchanged.amount), Number(before.amount));
+    assert.equal(unchanged.paidAt.getTime(), before.paidAt.getTime());
+
+    await payExpense(user.id, expense.id, monthKey, statementImportKey, 2500);
+    const linked = await prisma.expensePayment.findUniqueOrThrow({
+      where: { expenseId_month: { expenseId: expense.id, month: monthKey } },
+    });
+    assert.equal(linked.statementImportKey, statementImportKey);
+    assert.equal(Number(linked.amount), Number(before.amount));
+    assert.equal(linked.paidAt.getTime(), before.paidAt.getTime());
+
+    await payExpense(user.id, expense.id, monthKey, statementImportKey, 2500);
+    await assert.rejects(
+      () => payExpense(user.id, expense.id, monthKey, `arquivo-import:${'k'.repeat(64)}`, 2500),
+      /vinculado a outra refer[eÃª]ncia do arquivo/i,
+    );
+  } finally {
+    await cleanup(user.id);
+  }
+});
+
 test('statement key attaches to a historical PIX payment after the monthly expense becomes card-only', async () => {
   const user = await createTestUser();
   try {
