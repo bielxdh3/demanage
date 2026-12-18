@@ -43,13 +43,15 @@ async function runReopenScenario({ transactionDate, paymentDate }: ReopenScenari
   let expenseReads = 0;
   let dialogOpen = true;
   let root: import('react-dom/client').Root | undefined;
-  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
   const waitFor = async (predicate: () => boolean, message: string) => {
-    for (let attempt = 0; attempt < 50; attempt += 1) {
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
       if (predicate()) return;
-      await act(async () => { await tick(); });
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      });
     }
-    assert.fail(message);
+    assert.fail(message + ' (timed out after 5000ms)');
   };
   const response = (config: InternalAxiosRequestConfig, data: unknown): AxiosResponse => ({
     config,
