@@ -7,7 +7,13 @@ import test from 'node:test';
 
 import { api } from '@/lib/api';
 
-test('reopening a renamed one-off expense match does not import a duplicate', async () => {
+type ReopenScenario = {
+  name: string;
+  transactionDate: string;
+  paymentDate: string;
+};
+
+async function runReopenScenario({ transactionDate, paymentDate }: ReopenScenario) {
   const browser = new Window({ url: 'http://localhost:5180/' });
   const dom = browser.document as unknown as Document;
   const globalKeys = [
@@ -62,13 +68,13 @@ test('reopening a renamed one-off expense match does not import a duplicate', as
     dueDay: null,
     startsAt: null,
     endsAt: null,
-    occurredAt: '2026-12-14T12:00:00.000Z',
+    occurredAt: `${paymentDate}T12:00:00.000Z`,
     notes: null,
     splits: [],
     payments: [{
-      month: '2026-12',
+      month: paymentDate.slice(0, 7),
       amount: 25,
-      paidAt: '2026-12-14T12:00:00.000Z',
+      paidAt: `${paymentDate}T12:00:00.000Z`,
       statementImportKey: paymentImportKey,
     }],
   });
@@ -126,7 +132,7 @@ test('reopening a renamed one-off expense match does not import a duplicate', as
         accountInput.dispatchEvent(new browser.Event('input', { bubbles: true }) as unknown as Event);
       });
       const file = new browser.File([
-        `date,description,amount\n2026-12-14,${description},-25.00`,
+        `date,description,amount\n${transactionDate},${description},-25.00`,
       ], 'statement.csv', { type: 'text/csv' }) as unknown as File;
       Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
       await act(async () => {
@@ -150,6 +156,16 @@ test('reopening a renamed one-off expense match does not import a duplicate', as
     );
     await uploadStatement('Mercado');
 
+    const decision = dom.querySelector<HTMLSelectElement>('select[aria-label*="Mercado"]');
+    assert.ok(decision);
+    const selectSetter = Object.getOwnPropertyDescriptor(browser.HTMLSelectElement.prototype, 'value')?.set;
+    assert.ok(selectSetter);
+    await act(async () => {
+      selectSetter.call(decision, 'match:expense-one-off');
+      decision.dispatchEvent(new browser.Event('change', { bubbles: true }) as unknown as Event);
+    });
+    assert.equal(decision.value, 'match:expense-one-off');
+
     const applyButton = findButton('Aplicar 1 linhas exibidas');
     assert.ok(applyButton);
     await act(async () => { applyButton.click(); });
@@ -157,7 +173,7 @@ test('reopening a renamed one-off expense match does not import a duplicate', as
       () => paymentRequests.length === 1,
       'matching a paid one-off expense should persist the statement key on its payment',
     );
-    assert.equal(paymentRequests[0]?.month, '2026-12');
+    assert.equal(paymentRequests[0]?.month, paymentDate.slice(0, 7));
     assert.equal(paymentRequests[0]?.expectedAmountCents, 2500);
     assert.match(String(paymentRequests[0]?.statementImportKey), /^arquivo-import:[a-f0-9]{64}$/);
 
@@ -189,4 +205,14 @@ test('reopening a renamed one-off expense match does not import a duplicate', as
       else Reflect.deleteProperty(globalThis, key);
     }
   }
-});
+}
+
+for (const scenario of [
+  { name: 'month', transactionDate: '2026-12-01', paymentDate: '2026-11-30' },
+  { name: 'year', transactionDate: '2027-01-01', paymentDate: '2026-12-31' },
+]) {
+  test(
+    `reopening a renamed one-off expense match across the ${scenario.name} boundary does not import a duplicate`,
+    async () => runReopenScenario(scenario),
+  );
+}

@@ -567,7 +567,7 @@ export function FileStatementImportDialog({
               refreshExpenses = true;
               await markExpensePaid(
                 match.id,
-                row.transaction.date.slice(0, 7),
+                match.occurrenceMonth,
                 row.marker,
                 toCents(Math.abs(Number(row.transaction.signedAmount))),
               );

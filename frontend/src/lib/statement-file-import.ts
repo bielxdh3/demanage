@@ -201,6 +201,15 @@ export function findStatementMatches(
 
   return candidateRecords.flatMap((record) => {
     const paymentForTransactionMonth = record.payments?.find((payment) => payment.month === transactionMonth);
+    const matchedOneOffPayment = options.kind === 'bank' && record.kind === 'expense' && record.frequency === 'unica'
+      ? record.payments
+        ?.map((payment) => ({ payment, distance: dayDistance(payment.paidAt) }))
+        .filter(({ payment, distance }) =>
+          amountCents(payment.amount) === transactionCents && distance !== null && distance <= 3,
+        )
+        .sort((left, right) => (left.distance ?? 0) - (right.distance ?? 0))[0]?.payment
+      : undefined;
+    const occurrenceMonth = matchedOneOffPayment?.month ?? transactionMonth;
     const isMonthlyCashExpense =
       options.kind === 'bank' &&
       record.kind === 'expense' &&
@@ -250,8 +259,9 @@ export function findStatementMatches(
     const needsPaymentAssociation =
       options.kind === 'bank' &&
       record.kind === 'expense' &&
-      paymentForTransactionMonth !== undefined &&
-      (isMonthlyCashExpense || record.frequency === 'unica');
+      ((paymentForTransactionMonth !== undefined &&
+        (isMonthlyCashExpense || record.frequency === 'unica')) ||
+        matchedOneOffPayment !== undefined);
 
     const events = [
       ...(record.date ? [{ date: record.date, amount: cashAmount }] : []),
@@ -270,7 +280,7 @@ export function findStatementMatches(
       const exact = nearestEventDays === 0 && namesOverlap(record.name);
       return [{
         id: record.id,
-        occurrenceMonth: transactionMonth,
+        occurrenceMonth,
         kind: record.kind,
         name: record.name,
         confidence: exact ? 'exact' as const : 'possible' as const,
@@ -288,7 +298,7 @@ export function findStatementMatches(
     if (record.frequency && record.frequency !== 'unica' && namesOverlap(record.name)) {
       return [{
         id: record.id,
-        occurrenceMonth: transactionMonth,
+        occurrenceMonth,
         kind: record.kind,
         name: record.name,
         confidence: 'possible' as const,

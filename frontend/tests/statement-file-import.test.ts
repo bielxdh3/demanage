@@ -680,6 +680,47 @@ test('a historical monthly PIX payment still matches after the current expense b
   }), 'match:expense-card-only-now');
 });
 
+for (const boundary of [
+  { name: 'month', transactionDate: '2026-12-01', paidAt: '2026-11-30', paymentMonth: '2026-11' },
+  { name: 'year', transactionDate: '2027-01-01', paidAt: '2026-12-31', paymentMonth: '2026-12' },
+]) {
+  test(`one-off payment association keeps its saved month across the ${boundary.name} boundary`, () => {
+    const transaction = itemAt(parseStatementText(
+      `date,description,amount\n${boundary.transactionDate},Compra exemplo,-25.00`,
+      { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+    ).transactions, 0);
+    const payment = {
+      month: boundary.paymentMonth,
+      amount: 25,
+      paidAt: boundary.paidAt,
+      statementImportKey: null,
+    };
+    const expense = {
+      id: 'expense-one-off-boundary',
+      kind: 'expense' as const,
+      name: 'Compra exemplo',
+      amount: 25,
+      frequency: 'unica',
+      occurredAt: boundary.paidAt,
+      payments: [payment],
+    };
+
+    const match = itemAt(findStatementMatches(transaction, [expense], { kind: 'bank' }), 0);
+
+    assert.equal(match.occurrenceMonth, boundary.paymentMonth);
+    assert.equal(match.needsPaymentAssociation, true);
+    const marker = `arquivo-import:${'d'.repeat(64)}`;
+    const persistedExpense = {
+      ...expense,
+      payments: [{ ...payment, statementImportKey: marker }],
+    };
+    assert.equal(
+      findStatementImportRecord([persistedExpense], marker, boundary.transactionDate.slice(0, 7))?.id,
+      expense.id,
+    );
+  });
+}
+
 test('CSV debit and credit columns treat zero as absent and reject two nonzero sides', () => {
   const options = { format: 'csv' as const, kind: 'bank' as const, accountId: 'synthetic-account' };
   const result = parseStatementText([

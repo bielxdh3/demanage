@@ -325,7 +325,7 @@ test('statement key attaches to an existing one-off payment without changing its
 
     await assert.rejects(
       () => payExpense(user.id, expense.id, monthKey, statementImportKey, 2400),
-      /valor da ocorr[eÃª]ncia.*mudou|valor esperado/i,
+      /valor da ocorr\u00eancia.*mudou|valor esperado/i,
     );
     const unchanged = await prisma.expensePayment.findUniqueOrThrow({
       where: { expenseId_month: { expenseId: expense.id, month: monthKey } },
