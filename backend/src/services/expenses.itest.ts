@@ -265,6 +265,48 @@ test('statement import key stays with one paid recurring expense occurrence', as
   }
 });
 
+test('statement key attaches to an existing payment without changing its amount or date', async () => {
+  const user = await createTestUser();
+  try {
+    const expense = await createExpense(user.id, parseCreateExpense({
+      name: 'PIX já pago',
+      amount: 40,
+      category: 'outro',
+      frequency: 'mensal',
+      startsAt: day,
+      dueDay: Number(day.slice(-2)),
+    }));
+    const monthKey = day.slice(0, 7);
+    const statementImportKey = `arquivo-import:${'f'.repeat(64)}`;
+    await payExpense(user.id, expense.id, monthKey);
+    const before = await prisma.expensePayment.findUniqueOrThrow({
+      where: { expenseId_month: { expenseId: expense.id, month: monthKey } },
+    });
+
+    await payExpense(user.id, expense.id, monthKey, statementImportKey, 4000);
+
+    const linked = await prisma.expensePayment.findUniqueOrThrow({
+      where: { expenseId_month: { expenseId: expense.id, month: monthKey } },
+    });
+    assert.equal(linked.statementImportKey, statementImportKey);
+    assert.equal(Number(linked.amount), Number(before.amount));
+    assert.equal(linked.paidAt.getTime(), before.paidAt.getTime());
+
+    await assert.rejects(
+      () => payExpense(user.id, expense.id, monthKey, `arquivo-import:${'g'.repeat(64)}`, 4000),
+      /vinculado a outra refer[eê]ncia do arquivo/i,
+    );
+    const unchanged = await prisma.expensePayment.findUniqueOrThrow({
+      where: { expenseId_month: { expenseId: expense.id, month: monthKey } },
+    });
+    assert.equal(unchanged.statementImportKey, statementImportKey);
+    assert.equal(Number(unchanged.amount), Number(before.amount));
+    assert.equal(unchanged.paidAt.getTime(), before.paidAt.getTime());
+  } finally {
+    await cleanup(user.id);
+  }
+});
+
 test('statement payment rejects when the PIX amount changed after review', async () => {
   const user = await createTestUser();
   try {

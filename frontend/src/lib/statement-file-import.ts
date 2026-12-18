@@ -65,6 +65,7 @@ export type StatementMatch = {
   reason: string;
   needsReceiptConfirmation: boolean;
   needsPaymentConfirmation: boolean;
+  needsPaymentAssociation?: boolean;
   expectedUpdatedAt?: string;
   receiptOptions?: {
     receivedOn?: string;
@@ -238,6 +239,15 @@ export function findStatementMatches(
     const needsReceiptConfirmation = allowedReceiptOptions !== undefined &&
       !(record.receipts ?? []).some((receipt) => receipt.month === transactionMonth);
     const receiptOptions = allowedReceiptOptions;
+    const isMonthlyCashExpense =
+      options.kind === 'bank' &&
+      record.kind === 'expense' &&
+      record.frequency === 'mensal' &&
+      record.hasCashComponent === true;
+    const needsPaymentConfirmation =
+      isMonthlyCashExpense && paymentForTransactionMonth === undefined;
+    const needsPaymentAssociation =
+      isMonthlyCashExpense && paymentForTransactionMonth !== undefined;
 
     const events = [
       ...(record.date ? [{ date: record.date, amount: cashAmount }] : []),
@@ -254,12 +264,6 @@ export function findStatementMatches(
 
     if (nearestEventDays !== undefined) {
       const exact = nearestEventDays === 0 && namesOverlap(record.name);
-      const needsPaymentConfirmation =
-        options.kind === 'bank' &&
-        record.kind === 'expense' &&
-        record.frequency === 'mensal' &&
-        record.hasCashComponent === true &&
-        !(record.payments ?? []).some((payment) => payment.month === transactionMonth);
       return [{
         id: record.id,
         occurrenceMonth: transactionMonth,
@@ -271,18 +275,13 @@ export function findStatementMatches(
           : `Mesmo valor, a ${nearestEventDays} ${nearestEventDays === 1 ? 'dia' : 'dias'}`,
         needsReceiptConfirmation,
         needsPaymentConfirmation,
+        needsPaymentAssociation,
         expectedUpdatedAt: receiptOptions?.expectedUpdatedAt,
         ...(receiptOptions ? { receiptOptions } : {}),
       }];
     }
 
     if (record.frequency && record.frequency !== 'unica' && namesOverlap(record.name)) {
-      const needsPaymentConfirmation =
-        options.kind === 'bank' &&
-        record.kind === 'expense' &&
-        record.frequency === 'mensal' &&
-        record.hasCashComponent === true &&
-        !(record.payments ?? []).some((payment) => payment.month === transactionMonth);
       return [{
         id: record.id,
         occurrenceMonth: transactionMonth,
@@ -292,6 +291,7 @@ export function findStatementMatches(
         reason: 'Mesmo nome e valor de um lançamento recorrente',
         needsReceiptConfirmation,
         needsPaymentConfirmation,
+        needsPaymentAssociation,
         expectedUpdatedAt: receiptOptions?.expectedUpdatedAt,
         ...(receiptOptions ? { receiptOptions } : {}),
       }];

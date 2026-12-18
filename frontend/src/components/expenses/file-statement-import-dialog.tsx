@@ -562,7 +562,7 @@ export function FileStatementImportDialog({
                 [row.key]: { state: 'failed', message: apiErrorMessage(error) },
               }));
             }
-          } else if (match.needsPaymentConfirmation) {
+          } else if (match.needsPaymentConfirmation || match.needsPaymentAssociation) {
             try {
               refreshExpenses = true;
               await markExpensePaid(
