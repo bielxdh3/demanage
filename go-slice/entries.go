@@ -66,6 +66,7 @@ const entryProjectionBaseSQL = `
 				'month', receipt.month,
 				'amount', receipt.amount,
 				'receivedAt', to_char(receipt."receivedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+				'statementImportKey', receipt."statementImportKey",
 				'createdAt', to_char(receipt."createdAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 			) ORDER BY receipt."receivedAt" ASC, receipt."createdAt" ASC, receipt.id ASC)
 			FROM "EntryReceipt" AS receipt

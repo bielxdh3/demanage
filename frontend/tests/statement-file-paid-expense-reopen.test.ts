@@ -1,0 +1,206 @@
+import { act, createElement } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
+import { Window } from 'happy-dom';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { api } from '@/lib/api';
+
+test('reopening a paid monthly expense does not pay a second exact match', async () => {
+  const browser = new Window({ url: 'http://localhost:5180/' });
+  const dom = browser.document as unknown as Document;
+  const globalKeys = [
+    'window', 'document', 'navigator', 'location', 'history', 'HTMLElement',
+    'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLFormElement',
+    'Element', 'Node', 'Document', 'DocumentFragment', 'NodeFilter', 'getComputedStyle',
+    'Event', 'MouseEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver',
+    'CustomEvent', 'IS_REACT_ACT_ENVIRONMENT',
+  ] as const;
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of globalKeys) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    const value = key === 'IS_REACT_ACT_ENVIRONMENT'
+      ? true
+      : key === 'window'
+        ? browser
+        : (browser as unknown as Record<string, unknown>)[key];
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+
+  const originalAdapter = api.defaults.adapter;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const paymentRequests: { expenseId: string; body: Record<string, unknown> }[] = [];
+  const paidPayment = {
+    month: '2026-12',
+    amount: 40,
+    paidAt: '2026-12-14T12:00:00.000Z',
+    statementImportKey: null as string | null,
+  };
+  let includePendingDuplicate = false;
+  let open = true;
+  let root: import('react-dom/client').Root | undefined;
+  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const waitFor = async (predicate: () => boolean, message: string) => {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      if (predicate()) return;
+      await act(async () => { await tick(); });
+    }
+    assert.fail(message);
+  };
+  const response = (
+    config: InternalAxiosRequestConfig,
+    data: unknown,
+  ): AxiosResponse => ({ config, data, status: 200, statusText: 'OK', headers: {} });
+  const expense = (id: string, payments: typeof paidPayment[]) => ({
+    id,
+    name: 'Conta de luz',
+    amount: 40,
+    category: 'outro',
+    frequency: 'mensal',
+    cardId: null,
+    dueDay: 14,
+    startsAt: '2026-01-14T00:00:00.000Z',
+    endsAt: null,
+    occurredAt: id === 'expense-pending' ? '2026-12-14' : undefined,
+    notes: null,
+    splits: [{ kind: 'pix', cardId: null, percent: 100, amount: 40 }],
+    payments,
+  });
+
+  try {
+    api.defaults.adapter = async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
+      const method = config.method?.toUpperCase();
+      if (method === 'GET' && config.url === '/expenses') {
+        return response(config, [
+          expense('expense-paid', [{ ...paidPayment }]),
+          ...(includePendingDuplicate ? [expense('expense-pending', [])] : []),
+        ]);
+      }
+      if (method === 'GET' && config.url === '/entries') return response(config, []);
+      if (method === 'POST' && config.url?.startsWith('/expenses/') && config.url.endsWith('/pay')) {
+        const expenseId = config.url.split('/')[2]!;
+        const body = JSON.parse(String(config.data ?? '{}')) as Record<string, unknown>;
+        paymentRequests.push({ expenseId, body });
+        if (expenseId === 'expense-paid' && typeof body.statementImportKey === 'string') {
+          paidPayment.statementImportKey = body.statementImportKey;
+        }
+        return response(config, expense(expenseId, [{ ...paidPayment }]));
+      }
+      return response(config, []);
+    };
+
+    const { FileStatementImportDialog } = await import('@/components/expenses/file-statement-import-dialog');
+    const { createRoot } = await import('react-dom/client');
+    const host = browser.document.createElement('div') as unknown as HTMLDivElement;
+    browser.document.body.appendChild(host as unknown as InstanceType<typeof browser.HTMLElement>);
+    root = createRoot(host);
+    const renderDialog = async () => {
+      await act(async () => {
+        root!.render(createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(FileStatementImportDialog, {
+            open,
+            onOpenChange: () => {},
+            cards: [],
+          }),
+        ));
+      });
+    };
+    const loadStatement = async () => {
+      const accountInput = dom.querySelector<HTMLInputElement>('#statement-account');
+      const fileInput = dom.querySelector<HTMLInputElement>('#statement-file');
+      assert.ok(accountInput);
+      assert.ok(fileInput);
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')?.set;
+        assert.ok(setter);
+        setter.call(accountInput, 'synthetic-account');
+        accountInput.dispatchEvent(new browser.Event('input', { bubbles: true }) as unknown as Event);
+      });
+      const file = new browser.File([
+        'date,description,amount\n2026-12-14,Conta de luz,-40.00',
+      ], 'statement.csv', { type: 'text/csv' }) as unknown as File;
+      Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+      await act(async () => {
+        fileInput.dispatchEvent(new browser.Event('change', { bubbles: true }) as unknown as Event);
+      });
+      await waitFor(
+        () => dom.body.textContent?.includes('Conta de luz') ?? false,
+        'the statement row should load for review',
+      );
+    };
+    const findButton = (text: string) =>
+      [...dom.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.includes(text));
+
+    await renderDialog();
+    await waitFor(
+      () => {
+        const input = dom.querySelector<HTMLInputElement>('#statement-file');
+        return Boolean(input && !input.disabled);
+      },
+      'the statement file input should be enabled after the expense query loads',
+    );
+    await loadStatement();
+
+    const firstDecision = dom.querySelector<HTMLSelectElement>('select[aria-label*="Conta de luz"]');
+    assert.ok(firstDecision);
+    assert.equal(firstDecision.value, 'match:expense-paid');
+    const firstApply = findButton('Aplicar 1 linhas exibidas');
+    assert.ok(firstApply);
+    await act(async () => { firstApply.click(); });
+    await waitFor(
+      () => paymentRequests.length === 1 || dom.body.textContent?.includes('Conciliada') === true,
+      'the first application should finish against the already-paid occurrence',
+    );
+
+    includePendingDuplicate = true;
+    open = false;
+    await renderDialog();
+    queryClient.clear();
+    open = true;
+    await renderDialog();
+    await waitFor(
+      () => {
+        const input = dom.querySelector<HTMLInputElement>('#statement-file');
+        return Boolean(input && !input.disabled);
+      },
+      'the statement file input should be enabled after reopening the dialog',
+    );
+    await loadStatement();
+
+    const reopenedDecision = dom.querySelector<HTMLSelectElement>('select[aria-label*="Conta de luz"]');
+    assert.ok(reopenedDecision);
+    assert.equal(
+      reopenedDecision.value,
+      'ignore',
+      'the persisted key should keep the re-opened row attached to its already-paid occurrence',
+    );
+    const reopenedApply = findButton('Aplicar 1 linhas exibidas');
+    if (reopenedApply && !reopenedApply.disabled) {
+      await act(async () => { reopenedApply.click(); });
+    }
+
+    assert.deepEqual(
+      paymentRequests.map((request) => request.expenseId),
+      ['expense-paid'],
+      'reopening the same statement must retain the first paid occurrence instead of paying its exact pending duplicate',
+    );
+    assert.equal(typeof paidPayment.statementImportKey, 'string');
+    assert.equal(paymentRequests[0]?.body.month, '2026-12');
+    assert.equal(paymentRequests[0]?.body.expectedAmountCents, 4000);
+  } finally {
+    if (root) await act(async () => { root!.unmount(); });
+    queryClient.clear();
+    api.defaults.adapter = originalAdapter;
+    browser.close();
+    await browser.happyDOM.abort();
+    for (const key of globalKeys) {
+      const descriptor = originals.get(key);
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

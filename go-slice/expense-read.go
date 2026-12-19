@@ -195,6 +195,7 @@ const expenseProjectionBaseSQL = `
 				'month', payment."month",
 				'amount', payment."amount"::text,
 				'paidAt', to_char(payment."paidAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+				'statementImportKey', payment."statementImportKey",
 				'createdAt', to_char(payment."createdAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 			) ORDER BY payment."paidAt" ASC, payment."createdAt" ASC)
 			FROM "ExpensePayment" AS payment

@@ -57,6 +57,7 @@ func TestEntryProjectionSQLScopesAndOrdersRowsDeterministically(t *testing.T) {
 		`'amount', entry.amount`,
 		`'amount', version.amount`,
 		`'amount', receipt.amount`,
+		`'statementImportKey', receipt."statementImportKey"`,
 	} {
 		if !strings.Contains(entryProjectionSQL, fragment) {
 			t.Errorf("entry projection query is missing %q", fragment)
@@ -69,7 +70,7 @@ func TestEntryProjectionSQLScopesAndOrdersRowsDeterministically(t *testing.T) {
 
 func TestEntryProjectionRowsKeepNestedFieldsAndExactJSONNumbers(t *testing.T) {
 	fixtures := [][]byte{
-		[]byte(`{"id":"entry-salary","userId":"owner-a","customTagId":"tag-income","name":"Salário","notes":null,"amount":1234567890.12,"type":"salario","frequency":"mensal","receiveDay":5,"startsAt":null,"endsAt":null,"date":null,"receiptHoldForMonth":null,"receivedForMonth":"2026-11","receivedAt":"2026-11-05T12:00:00.000Z","archivedAt":null,"systemOrigin":"manual","createdAt":"2026-10-01T00:00:00.000Z","updatedAt":"2026-11-05T12:00:00.000Z","customTag":{"id":"tag-income","name":"Renda extra","color":"#AABBCC"},"salaryHolds":[{"id":"hold-a","entryId":"entry-salary","month":"2026-12","createdAt":"2026-11-05T12:00:00.000Z"}],"salaryVersions":[{"id":"version-a","entryId":"entry-salary","month":"2026-11","amount":1234567890.12,"receiveDay":5,"createdAt":"2026-11-01T00:00:00.000Z"}],"receipts":[{"id":"receipt-a","entryId":"entry-salary","month":"2026-11","amount":1234567890.12,"receivedAt":"2026-11-05T12:00:00.000Z","createdAt":"2026-11-05T12:00:00.000Z"}]}`),
+		[]byte(`{"id":"entry-salary","userId":"owner-a","customTagId":"tag-income","name":"Salário","notes":null,"amount":1234567890.12,"type":"salario","frequency":"mensal","receiveDay":5,"startsAt":null,"endsAt":null,"date":null,"receiptHoldForMonth":null,"receivedForMonth":"2026-11","receivedAt":"2026-11-05T12:00:00.000Z","archivedAt":null,"systemOrigin":"manual","createdAt":"2026-10-01T00:00:00.000Z","updatedAt":"2026-11-05T12:00:00.000Z","customTag":{"id":"tag-income","name":"Renda extra","color":"#AABBCC"},"salaryHolds":[{"id":"hold-a","entryId":"entry-salary","month":"2026-12","createdAt":"2026-11-05T12:00:00.000Z"}],"salaryVersions":[{"id":"version-a","entryId":"entry-salary","month":"2026-11","amount":1234567890.12,"receiveDay":5,"createdAt":"2026-11-01T00:00:00.000Z"}],"receipts":[{"id":"receipt-a","entryId":"entry-salary","month":"2026-11","amount":1234567890.12,"receivedAt":"2026-11-05T12:00:00.000Z","statementImportKey":null,"createdAt":"2026-11-05T12:00:00.000Z"}]}`),
 		[]byte(`{"id":"entry-empty","userId":"owner-a","customTagId":null,"name":"Bônus","notes":"","amount":0.1,"type":"outro","frequency":"unica","receiveDay":null,"startsAt":null,"endsAt":null,"date":"2026-11-20T12:00:00.000Z","receiptHoldForMonth":null,"receivedForMonth":null,"receivedAt":null,"archivedAt":null,"systemOrigin":"manual","createdAt":"2026-10-02T00:00:00.000Z","updatedAt":"2026-10-02T00:00:00.000Z","customTag":null,"salaryHolds":[],"salaryVersions":[],"receipts":[]}`),
 	}
 	rows := &syntheticEntryProjectionRows{values: fixtures}

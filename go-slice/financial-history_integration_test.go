@@ -125,7 +125,11 @@ func TestPostgresFinancialHistoryProjectionIntegration(t *testing.T) {
 		t.Fatalf("entry nested history arrays = holds %#v versions %#v receipts %#v", holds, versions, receipts)
 	}
 	assertEntryJSONNumber(t, entryProjectionObject(t, versions[0])["amount"], "1234567890.12")
-	assertEntryJSONNumber(t, entryProjectionObject(t, receipts[0])["amount"], "0.1")
+	firstReceipt := entryProjectionObject(t, receipts[0])
+	assertEntryJSONNumber(t, firstReceipt["amount"], "0.1")
+	if statementImportKey, ok := firstReceipt["statementImportKey"]; !ok || statementImportKey != nil {
+		t.Fatalf("first receipt statement import key = %#v, want null", statementImportKey)
+	}
 	if len(entryProjectionArray(t, firstIncomes[1]["salaryHolds"])) != 0 || len(entryProjectionArray(t, firstIncomes[1]["salaryVersions"])) != 0 || len(entryProjectionArray(t, firstIncomes[1]["receipts"])) != 0 {
 		t.Fatalf("empty entry relation arrays = %#v", firstIncomes[1])
 	}

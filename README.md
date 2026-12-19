@@ -13,14 +13,14 @@
 
 App pessoal de gestão financeira mensal em **pt-BR** e **BRL**. Dashboard com saldo do mês, despesas e entradas com agenda, cartões com fatura, cofrinho de metas e auth real — tudo no tema dark neon.
 
-Não é um ERP nem um open banking. É o controle do mês: o que entra, o que sai, o que está no cartão e o que você está guardando.
+Não é um ERP nem um open banking. É o controle do mês: o que entra, o que sai, o que está no cartão e o que você está guardando. Extratos e faturas podem ser lidos localmente em OFX ou CSV para revisar duplicidades e conciliar lançamentos sem conectar uma conta financeira.
 
 ## O que tem
 
 | Área | Rota | O que faz |
 | --- | --- | --- |
 | Dashboard | `/` | KPIs do mês, saldo até hoje, gráficos e total no cofre |
-| Despesas | `/despesas` | CRUD com frequência, cartão/PIX (split), categorias e término |
+| Despesas | `/despesas` | CRUD com frequência, cartão/PIX (split), categorias e término; importação gratuita de extratos e faturas OFX/CSV |
 | Cofrinho | `/cofrinho` | Metas de poupança, depósito/saque, auto-débito e arquivar |
 | Entradas | `/entradas` | Salário, freela e outras; dia de recebimento e término |
 | Perfil | `/perfil` | Nome, salário, cartões, código de recuperação |

@@ -273,6 +273,7 @@ async function seedFinancialFixtures() {
         expenseId: 'parity-a-expense-full',
         month: '2026-02',
         amount: 5,
+        statementImportKey: `arquivo-import:${'e'.repeat(64)}`,
         paidAt: new Date('2026-02-02T10:00:00.000Z'),
         createdAt: new Date('2026-02-02T10:00:00.000Z'),
       },
@@ -388,6 +389,7 @@ async function seedFinancialFixtures() {
         month: '2026-11',
         amount: 0.2,
         receivedAt: new Date('2026-11-06T12:00:00.000Z'),
+        statementImportKey: `arquivo-import:${'c'.repeat(64)}`,
         createdAt: new Date('2026-11-05T12:00:00.000Z'),
       },
       {
@@ -1129,6 +1131,10 @@ async function runContract() {
       { id: 'parity-a-payment-2', amount: 123.45 },
       { id: 'parity-a-payment-3', amount: 0.1 },
     ],
+  );
+  assert.equal(
+    (ownerAExpenseRows[0].payments as Array<Record<string, unknown>>)[0]?.statementImportKey,
+    `arquivo-import:${'e'.repeat(64)}`,
   );
   assert.deepEqual(ownerAExpenseRows[1].splits, []);
   assert.deepEqual(ownerAExpenseRows[1].payments, []);

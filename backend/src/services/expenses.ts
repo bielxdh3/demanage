@@ -22,6 +22,7 @@ import {
   type ResolvedSplit,
 } from '@/lib/expense-splits';
 import { prisma } from '@/lib/prisma';
+import { statementImportKeyFromNotes } from '@/lib/statement-import-key';
 import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
 
 import { customTagSelect, resolveCustomTagId } from './custom-tags';
@@ -265,6 +266,48 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
   assertUniqueDateNotFuture(uniqueDate);
 
   return withUserWriteLockTransaction(userId, async (tx) => {
+    if (input.statementImportKey) {
+      const [existingExpense, existingEntry, existingPayment, existingReceipt] = await Promise.all([
+        tx.expense.findFirst({
+          where: { userId, statementImportKey: input.statementImportKey },
+          include: expenseInclude,
+        }),
+        tx.entry.findFirst({
+          where: { userId, statementImportKey: input.statementImportKey },
+          select: { id: true },
+        }),
+        tx.expensePayment.findFirst({
+          where: {
+            statementImportKey: input.statementImportKey,
+            expense: { is: { userId } },
+          },
+          select: { expenseId: true, month: true },
+        }),
+        tx.entryReceipt.findFirst({
+          where: {
+            statementImportKey: input.statementImportKey,
+            entry: { is: { userId } },
+          },
+          select: { entryId: true, month: true },
+        }),
+      ]);
+      if (existingExpense?.archivedAt) {
+        throw conflict(
+          'Este lançamento importado foi anulado. Revise as despesas antes de importá-lo novamente',
+        );
+      }
+      if (existingExpense) return existingExpense;
+      if (existingEntry) {
+        throw conflict('A referência do arquivo já pertence a uma entrada');
+      }
+      if (existingPayment) {
+        throw conflict('A referência do arquivo já está vinculada a um pagamento recorrente');
+      }
+      if (existingReceipt) {
+        throw conflict('A referência do arquivo já pertence a um recebimento');
+      }
+    }
+
     const customTagId = await resolveCustomTagId(tx, {
       userId,
       scope: 'expense',
@@ -320,6 +363,7 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
         startsAt: schedule.startsAt ?? null,
         endsAt: schedule.endsAt ?? null,
         notes: input.notes,
+        statementImportKey: input.statementImportKey,
         customTagId,
       },
     });
@@ -930,13 +974,139 @@ export async function archiveExpense(userId: string, id: string) {
   });
 }
 
-export async function payExpense(userId: string, id: string, month: string) {
+export async function linkCardPurchaseStatementKey(
+  userId: string,
+  id: string,
+  statementImportKey: string,
+  expectedAmountCents: number,
+) {
   return withUserWriteLockTransaction(userId, async (tx) => {
     const existing = await tx.expense.findFirst({
       where: { id, userId, archivedAt: null, systemOrigin: 'manual' },
       include: expenseInclude,
     });
     if (!existing) throw notFound(NOT_FOUND_MESSAGE);
+
+    const hasCardComponent = Boolean(existing.cardId) ||
+      existing.splits.some((split) => split.kind === 'card');
+    if (!hasCardComponent || existing.isInvoice || existing.frequency !== 'unica') {
+      throw conflict('A referência do arquivo só pode ser vinculada a uma compra avulsa do cartão');
+    }
+    if (Math.round(Number(existing.amount) * 100) !== expectedAmountCents) {
+      throw conflict('O valor da compra mudou desde a revisão do arquivo. Atualize as despesas e tente novamente');
+    }
+
+    const existingNotesKey = statementImportKeyFromNotes(existing.notes);
+    if (
+      (existing.statementImportKey && existing.statementImportKey !== statementImportKey) ||
+      (existingNotesKey && existingNotesKey !== statementImportKey)
+    ) {
+      throw conflict('Compra já conciliada com outra referência do arquivo');
+    }
+
+    const [importedExpense, importedEntry, importedPayment, importedReceipt] = await Promise.all([
+      tx.expense.findFirst({
+        where: { userId, statementImportKey },
+        select: { id: true },
+      }),
+      tx.entry.findFirst({
+        where: { userId, statementImportKey },
+        select: { id: true },
+      }),
+      tx.expensePayment.findFirst({
+        where: { statementImportKey, expense: { is: { userId } } },
+        select: { expenseId: true, month: true },
+      }),
+      tx.entryReceipt.findFirst({
+        where: { statementImportKey, entry: { is: { userId } } },
+        select: { entryId: true, month: true },
+      }),
+    ]);
+    if (
+      (importedExpense && importedExpense.id !== existing.id) ||
+      importedEntry ||
+      importedPayment ||
+      importedReceipt
+    ) {
+      throw conflict('A referência do arquivo já pertence a outro lançamento');
+    }
+
+    const notes = existingNotesKey === statementImportKey
+      ? existing.notes
+      : `${existing.notes ? `${existing.notes}\n` : ''}Importado por arquivo · ${statementImportKey}`;
+    if ((notes?.length ?? 0) > 500) {
+      throw conflict('Reduza as observações da compra antes de conciliar o arquivo');
+    }
+    if (existing.statementImportKey === statementImportKey && existingNotesKey === statementImportKey) {
+      return existing;
+    }
+
+    await tx.expense.update({
+      where: { id: existing.id },
+      data: { statementImportKey, notes },
+    });
+
+    return tx.expense.findFirstOrThrow({
+      where: { id: existing.id, userId },
+      include: expenseInclude,
+    });
+  });
+}
+
+export async function payExpense(
+  userId: string,
+  id: string,
+  month: string,
+  statementImportKey?: string | null,
+  expectedAmountCents?: number,
+) {
+  return withUserWriteLockTransaction(userId, async (tx) => {
+    const existing = await tx.expense.findFirst({
+      where: { id, userId, archivedAt: null, systemOrigin: 'manual' },
+      include: expenseInclude,
+    });
+    if (!existing) throw notFound(NOT_FOUND_MESSAGE);
+    const existingOccurrence = existing.payments.find((payment) => payment.month === month);
+    const associatingOneOffPayment =
+      Boolean(statementImportKey) &&
+      existing.frequency === 'unica' &&
+      existingOccurrence !== undefined;
+
+    if (statementImportKey) {
+      if (!Number.isSafeInteger(expectedAmountCents) || !expectedAmountCents || expectedAmountCents <= 0) {
+        throw badRequest('Valor revisado em centavos inválido');
+      }
+      const [importedExpense, importedEntry, importedPayment, importedReceipt] = await Promise.all([
+        tx.expense.findFirst({
+          where: { userId, statementImportKey },
+          select: { id: true },
+        }),
+        tx.entry.findFirst({
+          where: { userId, statementImportKey },
+          select: { id: true },
+        }),
+        tx.expensePayment.findFirst({
+          where: { statementImportKey, expense: { is: { userId } } },
+          select: { expenseId: true, month: true },
+        }),
+        tx.entryReceipt.findFirst({
+          where: { statementImportKey, entry: { is: { userId } } },
+          select: { entryId: true, month: true },
+        }),
+      ]);
+      if (importedExpense || importedEntry || importedReceipt) {
+        throw conflict('A referência do arquivo já pertence a outro lançamento');
+      }
+      if (importedPayment) {
+        if (importedPayment.expenseId !== id || importedPayment.month !== month) {
+          throw conflict('A referência do arquivo já está vinculada a outro pagamento');
+        }
+        return existing;
+      }
+      if (existingOccurrence?.statementImportKey && existingOccurrence.statementImportKey !== statementImportKey) {
+        throw conflict('Esse pagamento já está vinculado a outra referência do arquivo');
+      }
+    }
 
     if (existing.isInvoice) {
       const periodEnd = existing.billingPeriodEnd ?? existing.occurredAt;
@@ -946,7 +1116,7 @@ export async function payExpense(userId: string, id: string, month: string) {
           'O mês de pagamento deve corresponder ao ciclo da fatura',
         );
       }
-    } else if (existing.frequency !== 'mensal') {
+    } else if (existing.frequency !== 'mensal' && !associatingOneOffPayment) {
       throw badRequest(
         'Pagamento antecipado é permitido apenas para despesas fixas mensais',
       );
@@ -966,12 +1136,32 @@ export async function payExpense(userId: string, id: string, month: string) {
           ? 0
           : Number(existing.amount);
 
+    if (statementImportKey && existingOccurrence) {
+      if (Math.round(Number(existingOccurrence.amount) * 100) !== expectedAmountCents) {
+        throw conflict('O valor da ocorrência mudou desde a revisão do extrato. Atualize as despesas e tente novamente');
+      }
+      await tx.expensePayment.update({
+        where: { expenseId_month: { expenseId: id, month } },
+        data: { statementImportKey },
+      });
+      return tx.expense.findFirstOrThrow({
+        where: { id, userId },
+        include: expenseInclude,
+      });
+    }
+
     if (!Number.isFinite(cashAmount) || cashAmount <= 0) {
       throw badRequest(
         existing.isInvoice
           ? 'Valor da fatura inválido'
           : 'Despesas somente no cartão entram no saldo pela fatura',
       );
+    }
+
+    if (statementImportKey) {
+      if (Math.round(cashAmount * 100) !== expectedAmountCents) {
+        throw conflict('O valor da ocorrência mudou desde a revisão do extrato. Atualize as despesas e tente novamente');
+      }
     }
 
     if (!existing.isInvoice) {
@@ -986,11 +1176,12 @@ export async function payExpense(userId: string, id: string, month: string) {
 
     const payment = await tx.expensePayment.upsert({
       where: { expenseId_month: { expenseId: id, month } },
-      update: {},
+      update: statementImportKey ? { statementImportKey } : {},
       create: {
         expenseId: id,
         month,
         amount: cashAmount,
+        statementImportKey: statementImportKey ?? null,
         paidAt:
           existing.paidForMonth === month && existing.paidAt
             ? existing.paidAt

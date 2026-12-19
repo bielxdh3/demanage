@@ -28,12 +28,13 @@ type expenseSplit struct {
 }
 
 type expensePayment struct {
-	ID        string `json:"id"`
-	ExpenseID string `json:"expenseId"`
-	Month     string `json:"month"`
-	Amount    money  `json:"amount"`
-	PaidAt    string `json:"paidAt"`
-	CreatedAt string `json:"createdAt"`
+	ID                 string  `json:"id"`
+	ExpenseID          string  `json:"expenseId"`
+	Month              string  `json:"month"`
+	Amount             money   `json:"amount"`
+	PaidAt             string  `json:"paidAt"`
+	StatementImportKey *string `json:"statementImportKey,omitempty"`
+	CreatedAt          string  `json:"createdAt"`
 }
 
 type expense struct {

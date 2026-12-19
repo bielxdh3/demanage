@@ -48,6 +48,7 @@ export type ApiExpense = {
     month: string;
     amount: string | number;
     paidAt: string;
+    statementImportKey?: string | null;
   }>;
 };
 
@@ -66,6 +67,7 @@ export type ExpensePayload = {
   endsAt?: string | null;
   date?: string;
   notes?: string | null;
+  statementImportKey?: string | null;
   customTagId?: string | null;
   splits?: ExpenseSplitPayload[] | null;
 };
@@ -117,6 +119,7 @@ export function mapExpenseToLocal(expense: ApiExpense): RecurringExpense {
       month: payment.month,
       amount: Number(payment.amount),
       paidAt: payment.paidAt,
+      statementImportKey: payment.statementImportKey ?? null,
     })),
   };
 }
@@ -139,8 +142,28 @@ export async function updateExpense(
   return mapExpenseToLocal(data);
 }
 
-export async function markExpensePaid(id: string, month: string) {
-  const { data } = await api.post<ApiExpense>(`/expenses/${id}/pay`, { month });
+export async function markExpensePaid(
+  id: string,
+  month: string,
+  statementImportKey?: string,
+  expectedAmountCents?: number,
+) {
+  const { data } = await api.post<ApiExpense>(`/expenses/${id}/pay`, {
+    month,
+    ...(statementImportKey ? { statementImportKey, expectedAmountCents } : {}),
+  });
+  return mapExpenseToLocal(data);
+}
+
+export async function linkCardPurchaseStatementKey(
+  id: string,
+  statementImportKey: string,
+  expectedAmountCents: number,
+) {
+  const { data } = await api.post<ApiExpense>(`/expenses/${id}/statement-import-key`, {
+    statementImportKey,
+    expectedAmountCents,
+  });
   return mapExpenseToLocal(data);
 }
 

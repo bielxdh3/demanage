@@ -10,6 +10,7 @@ import {
   parseRequiredText,
 } from '@/http/parsers';
 import { parseOptionalNote, parsePatchNote } from '@/http/request';
+import { isStatementImportKey, statementImportKeyFromNotes } from '@/lib/statement-import-key';
 import { isValidExpenseCategory, isValidFrequency } from '@/lib/validate';
 
 import type { ScheduleBody } from './schedule';
@@ -23,6 +24,7 @@ export type CreateExpenseInput = CardFields & {
   category: ExpenseCategory;
   frequency: ExpenseFrequency;
   notes: string | null;
+  statementImportKey: string | null;
   customTagId: string | null;
   schedule: ScheduleBody;
 };
@@ -76,13 +78,21 @@ export function parseCreateExpense(
 
   const frequency = body.frequency ?? 'mensal';
   if (!isValidFrequency(frequency)) throw badRequest('Frequência inválida');
+  const notes = parseOptionalNote(body.notes);
+  const importKey = body.statementImportKey;
+  if (importKey !== undefined && importKey !== null && !isStatementImportKey(importKey)) {
+    throw badRequest('Referência de importação inválida');
+  }
 
   return {
     name: trimmedName,
     amount: parsedAmount,
     category: category as ExpenseCategory,
     frequency: frequency as ExpenseFrequency,
-    notes: parseOptionalNote(body.notes),
+    notes,
+    statementImportKey: typeof importKey === 'string'
+      ? importKey
+      : statementImportKeyFromNotes(notes),
     customTagId: parseTagId(body.customTagId) ?? null,
     cardId: checkCardId(body.cardId),
     splits: body.splits,
@@ -121,8 +131,46 @@ export function parseUpdateExpense(
   };
 }
 
-export function parsePayExpenseBody(body: Record<string, unknown>): string {
+export function parsePayExpenseBody(body: Record<string, unknown>) {
   const month = parseMonthKey(body.month);
   if (!month) throw badRequest('Mês de pagamento inválido');
-  return month;
+  const statementImportKey = body.statementImportKey;
+  if (statementImportKey !== undefined && statementImportKey !== null && !isStatementImportKey(statementImportKey)) {
+    throw badRequest('Referência de importação inválida');
+  }
+  const expectedAmountCents = body.expectedAmountCents;
+  if (typeof statementImportKey === 'string') {
+    if (
+      typeof expectedAmountCents !== 'number' ||
+      !Number.isSafeInteger(expectedAmountCents) ||
+      expectedAmountCents <= 0
+    ) {
+      throw badRequest('Valor revisado em centavos inválido');
+    }
+  } else if (expectedAmountCents !== undefined) {
+    throw badRequest('Valor revisado só pode acompanhar uma referência de importação');
+  }
+  return {
+    month,
+    statementImportKey: typeof statementImportKey === 'string' ? statementImportKey : null,
+    ...(typeof expectedAmountCents === 'number' ? { expectedAmountCents } : {}),
+  };
+}
+
+export function parseStatementImportKeyBody(body: Record<string, unknown>) {
+  const statementImportKey = body.statementImportKey;
+  if (!isStatementImportKey(statementImportKey)) {
+    throw badRequest('Referência de importação inválida');
+  }
+
+  const expectedAmountCents = body.expectedAmountCents;
+  if (
+    typeof expectedAmountCents !== 'number' ||
+    !Number.isSafeInteger(expectedAmountCents) ||
+    expectedAmountCents <= 0
+  ) {
+    throw badRequest('Valor revisado em centavos inválido');
+  }
+
+  return { statementImportKey, expectedAmountCents };
 }

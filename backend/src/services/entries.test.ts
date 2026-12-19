@@ -31,6 +31,7 @@ test('serializeEntry returns numbers for the entry and its receipts', () => {
   const entry = {
     id: 'e1',
     amount: new Prisma.Decimal('120.50'),
+    statementImportKey: null,
     receipts: [
       { id: 'r1', month: '2026-09', amount: new Prisma.Decimal('100') },
     ] as unknown as EntryReceipt[],
@@ -38,6 +39,7 @@ test('serializeEntry returns numbers for the entry and its receipts', () => {
 
   const serialized = serializeEntry(entry);
   assert.equal(serialized.amount, 120.5);
+  assert.equal('statementImportKey' in serialized, false);
   assert.equal(serialized.receipts?.[0].amount, 100);
   assert.equal(
     serializeEntry({ ...entry, receipts: undefined }).receipts,
@@ -128,6 +130,26 @@ test('entry notes are separate from name and custom income tag', () => {
   assert.equal(serialized.customTagId, 'income-tag');
 });
 
+test('entry creation validates and recovers statement import keys', () => {
+  const marker = `arquivo-import:${'c'.repeat(64)}`;
+  const base = {
+    name: 'Crédito do extrato',
+    amount: 10,
+    type: 'outro',
+    frequency: 'unica',
+  };
+
+  assert.equal(parseCreateEntry({ ...base, statementImportKey: marker }).statementImportKey, marker);
+  assert.equal(
+    parseCreateEntry({ ...base, notes: `Importado por arquivo · ${marker}` }).statementImportKey,
+    marker,
+  );
+  assert.equal(
+    status(() => parseCreateEntry({ ...base, statementImportKey: 'invalid' })),
+    400,
+  );
+});
+
 test('entry note updates accept null, preserve omitted notes and reject invalid or oversized text', () => {
   assert.equal(parseUpdateEntry({ notes: null }).notes, null);
   assert.equal(
@@ -215,6 +237,50 @@ test('receipt state body and salary fields', () => {
       expectedUpdatedAt: '2026-10-08T12:00:00.000Z',
     },
   );
+  const statementImportKey = `arquivo-import:${'a'.repeat(64)}`;
+  assert.deepEqual(
+    parseReceiptStateBody({
+      month: '2026-10',
+      state: 'received',
+      statementImportKey,
+      expectedAmountCents: 300000,
+    }),
+    {
+      month: '2026-10',
+      state: 'received',
+      statementImportKey,
+      expectedAmountCents: 300000,
+    },
+  );
+  assert.equal(
+    status(() => parseReceiptStateBody({
+      month: '2026-10',
+      state: 'received',
+      statementImportKey: 'invalid',
+    })),
+    400,
+  );
+  assert.equal(
+    status(() => parseReceiptStateBody({
+      month: '2026-10',
+      state: 'waiting',
+      statementImportKey,
+      expectedAmountCents: 300000,
+    })),
+    400,
+  );
+  for (const expectedAmountCents of [undefined, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(
+      status(() => parseReceiptStateBody({
+        month: '2026-10',
+        state: 'received',
+        statementImportKey,
+        expectedAmountCents,
+      })),
+      400,
+      `invalid reviewed receipt amount in cents: ${expectedAmountCents}`,
+    );
+  }
   for (const expectedUpdatedAt of [
     'invalid',
     '2026-10-08',
