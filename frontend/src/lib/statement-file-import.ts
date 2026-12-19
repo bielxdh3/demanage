@@ -58,6 +58,7 @@ export type ExistingStatementRecord = {
 
 export type StatementMatch = {
   id: string;
+  decisionKey?: string;
   occurrenceMonth: string;
   kind: ExistingStatementRecord['kind'];
   name: string;
@@ -76,6 +77,10 @@ export type StatementMatch = {
 
 export type StatementRowDecision = 'import' | 'ignore' | `match:${string}`;
 
+export function statementMatchDecision(match: Pick<StatementMatch, 'id' | 'decisionKey'>) {
+  return `match:${match.decisionKey ?? match.id}`;
+}
+
 export function defaultStatementDecision(row: {
   matches: StatementMatch[];
   duplicatedInFile: boolean;
@@ -84,15 +89,25 @@ export function defaultStatementDecision(row: {
 }): StatementRowDecision {
   if (row.duplicatedInFile) return 'ignore';
   if (row.matchCollision) return 'ignore';
+  const paymentUpdates = row.matches.filter((match) =>
+    match.needsPaymentConfirmation || match.needsPaymentAssociation,
+  );
+  if (paymentUpdates.length > 0 && (
+    row.matches.length > 1 ||
+    paymentUpdates.length > 1 ||
+    paymentUpdates.some((match) => match.needsPaymentAssociation && match.confidence !== 'exact')
+  )) {
+    return 'ignore';
+  }
   const pendingUpdate = row.matches.find((match) =>
     match.confidence === 'exact' && (row.importedBefore
       ? match.needsReceiptConfirmation
       : match.needsReceiptConfirmation || match.needsPaymentConfirmation),
   );
-  if (pendingUpdate) return `match:${pendingUpdate.id}`;
+  if (pendingUpdate) return statementMatchDecision(pendingUpdate);
   if (row.importedBefore) return 'ignore';
   const exact = row.matches.find((match) => match.confidence === 'exact');
-  return exact ? `match:${exact.id}` : 'import';
+  return exact ? statementMatchDecision(exact) : 'import';
 }
 
 export function findStatementImportRecord(
@@ -121,7 +136,7 @@ export function getStatementRowsToApply<T extends {
       return false;
     }
     if (row.decision === 'import') return !row.importedBefore;
-    const match = row.matches.find((candidate) => `match:${candidate.id}` === row.decision);
+    const match = row.matches.find((candidate) => statementMatchDecision(candidate) === row.decision);
     return Boolean(match && (!row.importedBefore || match.needsReceiptConfirmation));
   });
 }
@@ -199,22 +214,28 @@ export function findStatementMatches(
     return false;
   }
 
-  return candidateRecords.flatMap((record) => {
+  const matches = candidateRecords.flatMap((record) => {
     const paymentForTransactionMonth = record.payments?.find((payment) => payment.month === transactionMonth);
-    const matchedOneOffPayment = options.kind === 'bank' && record.kind === 'expense' && record.frequency === 'unica'
-      ? record.payments
-        ?.map((payment) => ({ payment, distance: dayDistance(payment.paidAt) }))
+    const nearbyPayments = options.kind === 'bank' && record.kind === 'expense'
+      ? (record.payments ?? [])
+        .map((payment) => ({ payment, distance: dayDistance(payment.paidAt) }))
         .filter(({ payment, distance }) =>
           amountCents(payment.amount) === transactionCents && distance !== null && distance <= 3,
         )
-        .sort((left, right) => (left.distance ?? 0) - (right.distance ?? 0))[0]?.payment
-      : undefined;
-    const occurrenceMonth = matchedOneOffPayment?.month ?? transactionMonth;
+      : [];
+    const matchedPayments = nearbyPayments
+      .filter(({ payment }) => payment.month !== undefined)
+      .map(({ payment }) => payment);
+    const matchedMonthlyPayments = record.frequency === 'mensal' ? matchedPayments : [];
     const isMonthlyCashExpense =
       options.kind === 'bank' &&
       record.kind === 'expense' &&
       record.frequency === 'mensal' &&
-      (record.hasCashComponent === true || paymentForTransactionMonth !== undefined);
+      (
+        record.hasCashComponent === true ||
+        paymentForTransactionMonth !== undefined ||
+        matchedMonthlyPayments.length > 0
+      );
     if (
       options.kind === 'bank' &&
       record.kind === 'expense' &&
@@ -237,7 +258,8 @@ export function findStatementMatches(
       : isMonthlySalary
         ? salaryVersionAmount === undefined ? [] : [salaryVersionAmount]
         : [record.amount];
-    if (record.kind !== targetKind || !matchingAmounts.some((amount) => amountCents(amount) === transactionCents)) {
+    const currentAmountMatches = matchingAmounts.some((amount) => amountCents(amount) === transactionCents);
+    if (record.kind !== targetKind || (!currentAmountMatches && matchedPayments.length === 0)) {
       return [];
     }
     if (options.kind === 'card' && record.cardId !== options.cardId) return [];
@@ -254,15 +276,6 @@ export function findStatementMatches(
     const needsReceiptConfirmation = allowedReceiptOptions !== undefined &&
       !(record.receipts ?? []).some((receipt) => receipt.month === transactionMonth);
     const receiptOptions = allowedReceiptOptions;
-    const needsPaymentConfirmation =
-      isMonthlyCashExpense && paymentForTransactionMonth === undefined;
-    const needsPaymentAssociation =
-      options.kind === 'bank' &&
-      record.kind === 'expense' &&
-      ((paymentForTransactionMonth !== undefined &&
-        (isMonthlyCashExpense || record.frequency === 'unica')) ||
-        matchedOneOffPayment !== undefined);
-
     const events = [
       ...(record.date ? [{ date: record.date, amount: cashAmount }] : []),
       ...(record.occurredAt ? [{ date: record.occurredAt, amount: cashAmount }] : []),
@@ -276,45 +289,77 @@ export function findStatementMatches(
       .filter((distance): distance is number => distance !== null && distance <= 3)
       .sort((left, right) => left - right)[0];
 
-    if (nearestEventDays !== undefined) {
-      const exact = nearestEventDays === 0 && namesOverlap(record.name);
-      return [{
-        id: record.id,
-        occurrenceMonth,
-        kind: record.kind,
-        name: record.name,
-        confidence: exact ? 'exact' as const : 'possible' as const,
-        reason: nearestEventDays === 0
+    const exact = nearestEventDays === 0 && namesOverlap(record.name);
+    const reason = nearestEventDays !== undefined
+      ? nearestEventDays === 0
+        ? 'Mesmo dia e valor'
+        : `Mesmo valor, a ${nearestEventDays} ${nearestEventDays === 1 ? 'dia' : 'dias'}`
+      : 'Mesmo nome e valor de um lançamento recorrente';
+    if (
+      nearestEventDays === undefined &&
+      !(record.frequency && record.frequency !== 'unica' && namesOverlap(record.name))
+    ) {
+      return [];
+    }
+
+    const baseMatch = {
+      id: record.id,
+      kind: record.kind,
+      name: record.name,
+      confidence: exact ? 'exact' as const : 'possible' as const,
+      reason,
+      needsReceiptConfirmation,
+      expectedUpdatedAt: receiptOptions?.expectedUpdatedAt,
+      ...(receiptOptions ? { receiptOptions } : {}),
+    };
+    const occurrenceMatches = matchedPayments.map((payment) => {
+      const paymentDistance = dayDistance(payment.paidAt) ?? nearestEventDays ?? 0;
+      const exactPayment = paymentDistance === 0 && namesOverlap(record.name);
+      return {
+        ...baseMatch,
+        occurrenceMonth: payment.month ?? transactionMonth,
+        confidence: exactPayment ? 'exact' as const : 'possible' as const,
+        reason: paymentDistance === 0
           ? 'Mesmo dia e valor'
-          : `Mesmo valor, a ${nearestEventDays} ${nearestEventDays === 1 ? 'dia' : 'dias'}`,
-        needsReceiptConfirmation,
-        needsPaymentConfirmation,
-        needsPaymentAssociation,
-        expectedUpdatedAt: receiptOptions?.expectedUpdatedAt,
-        ...(receiptOptions ? { receiptOptions } : {}),
-      }];
+          : `Mesmo valor, a ${paymentDistance} ${paymentDistance === 1 ? 'dia' : 'dias'}`,
+        needsPaymentConfirmation: false,
+        needsPaymentAssociation: true,
+      };
+    });
+    const currentPaymentIsMatched = matchedPayments.some((payment) => payment.month === transactionMonth);
+    const shouldOfferCurrentPayment = currentAmountMatches && (
+      (isMonthlyCashExpense && paymentForTransactionMonth === undefined) ||
+      (
+        options.kind === 'bank' &&
+        record.kind === 'expense' &&
+        paymentForTransactionMonth !== undefined &&
+        (isMonthlyCashExpense || record.frequency === 'unica')
+      )
+    );
+    if (shouldOfferCurrentPayment && !currentPaymentIsMatched) {
+      occurrenceMatches.push({
+        ...baseMatch,
+        occurrenceMonth: transactionMonth,
+        needsPaymentConfirmation: isMonthlyCashExpense && paymentForTransactionMonth === undefined,
+        needsPaymentAssociation: paymentForTransactionMonth !== undefined,
+      });
     }
+    if (occurrenceMatches.length > 0) return occurrenceMatches;
 
-    if (record.frequency && record.frequency !== 'unica' && namesOverlap(record.name)) {
-      return [{
-        id: record.id,
-        occurrenceMonth,
-        kind: record.kind,
-        name: record.name,
-        confidence: 'possible' as const,
-        reason: 'Mesmo nome e valor de um lançamento recorrente',
-        needsReceiptConfirmation,
-        needsPaymentConfirmation,
-        needsPaymentAssociation,
-        expectedUpdatedAt: receiptOptions?.expectedUpdatedAt,
-        ...(receiptOptions ? { receiptOptions } : {}),
-      }];
-    }
-
-    return [];
+    return [{
+      ...baseMatch,
+      occurrenceMonth: transactionMonth,
+      needsPaymentConfirmation: false,
+      needsPaymentAssociation: false,
+    }];
   })
     .sort((left, right) => Number(right.confidence === 'exact') - Number(left.confidence === 'exact'))
     .slice(0, 3);
+  const matchCounts = new Map<string, number>();
+  for (const match of matches) matchCounts.set(match.id, (matchCounts.get(match.id) ?? 0) + 1);
+  return matches.map((match) => matchCounts.get(match.id)! > 1
+    ? { ...match, decisionKey: JSON.stringify([match.id, match.occurrenceMonth]) }
+    : match);
 }
 
 type RawTransaction = {

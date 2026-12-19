@@ -47,6 +47,7 @@ import {
   parseStatementText,
   reserveStatementMatches,
   type StatementMatch,
+  statementMatchDecision,
   statementMatchOccurrenceKey,
   type StatementRowDecision as RowDecision,
   type StatementTransaction,
@@ -138,11 +139,22 @@ function decisionFor(row: ReviewRow, kind: ImportKind, value: string) {
   if (isCardCredit(row, kind)) return 'ignore' as const;
   if (value === 'import' || value === 'ignore') return value;
   if (value.startsWith('match:')) {
-    const match = row.matches.find((candidate) => `match:${candidate.id}` === value);
+    const match = findStatementMatch(row.matches, value);
     if (row.importedBefore && !match?.needsReceiptConfirmation) return 'ignore' as const;
     return value as RowDecision;
   }
   return 'ignore' as const;
+}
+
+function findStatementMatch(matches: StatementMatch[], decision: string) {
+  const selected = matches.find((match) => statementMatchDecision(match) === decision);
+  if (selected) return selected;
+  const legacyMatches = matches.filter((match) => `match:${match.id}` === decision);
+  return legacyMatches.length === 1 ? legacyMatches[0] : undefined;
+}
+
+function statementMonthLabel(month: string) {
+  return `${month.slice(5, 7)}/${month.slice(0, 4)}`;
 }
 
 function makeExistingRecords(
@@ -267,14 +279,13 @@ export function FileStatementImportDialog({
       if (row.duplicatedInFile || isCardCredit(row, kind)) return undefined;
       const savedDecision = decisions[row.key];
       if (savedDecision?.startsWith('match:')) {
-        const matchId = savedDecision.slice('match:'.length);
-        const selectedMatch = matches.find((match) => match.id === matchId);
+        const selectedMatch = findStatementMatch(matches, savedDecision);
         return selectedMatch ? statementMatchOccurrenceKey(selectedMatch) : undefined;
       }
       if (savedDecision) return undefined;
       const suggested = defaultStatementDecision({ ...row, matches, matchCollision });
       if (!suggested.startsWith('match:')) return undefined;
-      const selectedMatch = matches.find((match) => `match:${match.id}` === suggested);
+      const selectedMatch = findStatementMatch(matches, suggested);
       return selectedMatch ? statementMatchOccurrenceKey(selectedMatch) : undefined;
     }, (row) => {
       if (row.outcome?.state !== 'reconciled' || !row.outcome.recordId || !row.outcome.occurrenceMonth) {
@@ -288,7 +299,7 @@ export function FileStatementImportDialog({
     return allocated.map((base): ReviewRow => {
       const savedDecision = decisions[base.key];
       const savedMatchIsAvailable = savedDecision?.startsWith('match:') &&
-        base.matches.some((match) => `match:${match.id}` === savedDecision);
+        Boolean(findStatementMatch(base.matches, savedDecision));
       const matchCollision = !base.importedBefore && base.matchCollision &&
         (!savedDecision || (savedDecision.startsWith('match:') && !savedMatchIsAvailable));
       const decision: RowDecision = base.duplicatedInFile || isCardCredit(base, kind)
@@ -486,7 +497,7 @@ export function FileStatementImportDialog({
         if (row.outcome?.state === 'imported' || row.outcome?.state === 'reconciled') continue;
 
         const match = decision.startsWith('match:')
-          ? row.matches.find((candidate) => `match:${candidate.id}` === decision)
+          ? findStatementMatch(row.matches, decision)
           : undefined;
         if (row.importedBefore && !match?.needsReceiptConfirmation) continue;
 
@@ -1093,12 +1104,14 @@ function RowDecisionSelect({
       {isCardCredit(row, kind) ? <option value='ignore'>Crédito · revisar manualmente</option> : null}
       {canImport ? <option value='import'>Importar como nova movimentação</option> : null}
       {availableMatches.map((match) => (
-        <option key={match.id} value={`match:${match.id}`}>
+        <option key={statementMatchDecision(match)} value={statementMatchDecision(match)}>
           {match.needsReceiptConfirmation
             ? 'Registrar recebimento · '
             : match.needsPaymentConfirmation
               ? 'Registrar pagamento · '
-              : 'Conciliar · '}{match.name}
+              : match.needsPaymentAssociation
+                ? 'Conciliar pagamento existente · '
+                : 'Conciliar · '}{match.name} · {statementMonthLabel(match.occurrenceMonth)}
         </option>
       ))}
       {!locked ? <option value='ignore'>Ignorar linha</option> : null}
@@ -1120,7 +1133,7 @@ function RowFeedback({
   onRetry: (row: ReviewRow) => void | Promise<void>;
 }) {
   const selectedMatch = decision.startsWith('match:')
-    ? row.matches.find((match) => `match:${match.id}` === decision)
+    ? findStatementMatch(row.matches, decision)
     : undefined;
   const label = outcomeLabel(row, decision, kind);
   const message = row.outcome?.message;
@@ -1149,7 +1162,11 @@ function RowFeedback({
             ? 'Outra linha já reservou esta ocorrência. Escolha importar, ignorar ou conciliar com outro registro.'
             : label)}
       </span>
-      {selectedMatch?.needsPaymentConfirmation ? <span>· pagamento será registrado no mês da movimentação</span> : null}
+      {selectedMatch?.needsPaymentAssociation ? (
+        <span>· conciliação usa o pagamento existente de {statementMonthLabel(selectedMatch.occurrenceMonth)}</span>
+      ) : selectedMatch?.needsPaymentConfirmation ? (
+        <span>· pagamento será registrado em {statementMonthLabel(selectedMatch.occurrenceMonth)}</span>
+      ) : null}
       {selectedMatch && !selectedMatch.needsReceiptConfirmation ? (
         <span className='truncate'>· {selectedMatch.name}</span>
       ) : null}

@@ -9,6 +9,7 @@ import {
   getStatementRowsToApply,
   parseStatementText,
   reserveStatementMatches,
+  statementMatchDecision,
   statementMatchOccurrenceKey,
 } from '../src/lib/statement-file-import.ts';
 
@@ -625,7 +626,7 @@ test('monthly bank matches use the PIX share of a split expense', () => {
   assert.deepEqual(findStatementMatches(parse('-100.00'), [splitExpense], { kind: 'bank' }), []);
 });
 
-test('monthly bank matching uses only the payment amount for the statement month', () => {
+test('monthly bank matching uses the saved payment amount and month across a boundary', () => {
   const transaction = itemAt(parseStatementText(
     'date,description,amount\n2027-02-01,Aluguel exemplo,-40.00',
     { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
@@ -642,14 +643,24 @@ test('monthly bank matching uses only the payment amount for the statement month
     payments: [{ month: '2027-01', amount: 40, paidAt: '2027-01-31' }],
   };
 
-  assert.deepEqual(findStatementMatches(transaction, [expense], { kind: 'bank' }), []);
+  const priorMonthMatch = itemAt(findStatementMatches(transaction, [expense], { kind: 'bank' }), 0);
+  assert.equal(priorMonthMatch.occurrenceMonth, '2027-01');
+  assert.equal(priorMonthMatch.needsPaymentAssociation, true);
+  assert.equal(priorMonthMatch.needsPaymentConfirmation, false);
+  assert.equal(defaultStatementDecision({
+    matches: [priorMonthMatch],
+    duplicatedInFile: false,
+    importedBefore: false,
+  }), 'ignore');
 
   const currentMonthPayment = {
     ...expense,
     payments: [{ month: '2027-02', amount: 40, paidAt: '2027-02-01' }],
   };
   const match = itemAt(findStatementMatches(transaction, [currentMonthPayment], { kind: 'bank' }), 0);
+  assert.equal(match.occurrenceMonth, '2027-02');
   assert.equal(match.needsPaymentConfirmation, false);
+  assert.equal(match.needsPaymentAssociation, true);
 });
 
 test('a historical monthly PIX payment still matches after the current expense becomes card-only', () => {
@@ -709,6 +720,11 @@ for (const boundary of [
 
     assert.equal(match.occurrenceMonth, boundary.paymentMonth);
     assert.equal(match.needsPaymentAssociation, true);
+    assert.equal(defaultStatementDecision({
+      matches: [match],
+      duplicatedInFile: false,
+      importedBefore: false,
+    }), 'ignore');
     const marker = `arquivo-import:${'d'.repeat(64)}`;
     const persistedExpense = {
       ...expense,
@@ -720,6 +736,83 @@ for (const boundary of [
     );
   });
 }
+
+test('a monthly bank match across a month boundary offers the saved and pending occurrences separately', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount\n2026-12-01,Aluguel exemplo,-40.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+  const expense = {
+    id: 'expense-monthly-boundary',
+    kind: 'expense' as const,
+    name: 'Aluguel exemplo',
+    amount: 40,
+    cashAmount: 40,
+    frequency: 'mensal',
+    hasCashComponent: true,
+    occurredAt: '2026-12-01',
+    payments: [{ month: '2026-11', amount: 40, paidAt: '2026-11-30' }],
+  };
+
+  const matches = findStatementMatches(transaction, [expense], { kind: 'bank' });
+
+  assert.deepEqual(
+    matches.map(({ occurrenceMonth, needsPaymentAssociation, needsPaymentConfirmation }) => ({
+      occurrenceMonth,
+      needsPaymentAssociation,
+      needsPaymentConfirmation,
+    })).sort((left, right) => left.occurrenceMonth.localeCompare(right.occurrenceMonth)),
+    [
+      { occurrenceMonth: '2026-11', needsPaymentAssociation: true, needsPaymentConfirmation: false },
+      { occurrenceMonth: '2026-12', needsPaymentAssociation: false, needsPaymentConfirmation: true },
+    ],
+  );
+  assert.equal(defaultStatementDecision({
+    matches,
+    duplicatedInFile: false,
+    importedBefore: false,
+  }), 'ignore');
+  const priorPayment = matches.find((match) => match.occurrenceMonth === '2026-11');
+  const pendingPayment = matches.find((match) => match.occurrenceMonth === '2026-12');
+  assert.ok(priorPayment);
+  assert.ok(pendingPayment);
+  const priorPaymentDecision = statementMatchDecision(priorPayment);
+  const pendingPaymentDecision = statementMatchDecision(pendingPayment);
+  assert.notEqual(priorPaymentDecision, pendingPaymentDecision);
+  assert.equal(
+    matches.find((match) => statementMatchDecision(match) === priorPaymentDecision)?.occurrenceMonth,
+    '2026-11',
+  );
+});
+
+test('a cross-month monthly PIX match uses the saved payment amount after the expense becomes card-only', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount\n2026-12-01,Aluguel exemplo,-40.00',
+    { format: 'csv', kind: 'bank', accountId: 'synthetic-account' },
+  ).transactions, 0);
+  const expense = {
+    id: 'expense-monthly-card-only',
+    kind: 'expense' as const,
+    name: 'Aluguel exemplo',
+    amount: 100,
+    cashAmount: 0,
+    frequency: 'mensal',
+    hasCashComponent: false,
+    payments: [{ month: '2026-11', amount: 40, paidAt: '2026-11-30' }],
+  };
+
+  const matches = findStatementMatches(transaction, [expense], { kind: 'bank' });
+
+  assert.equal(matches.length, 1);
+  assert.equal(itemAt(matches, 0).occurrenceMonth, '2026-11');
+  assert.equal(itemAt(matches, 0).needsPaymentAssociation, true);
+  assert.equal(itemAt(matches, 0).needsPaymentConfirmation, false);
+  assert.equal(defaultStatementDecision({
+    matches,
+    duplicatedInFile: false,
+    importedBefore: false,
+  }), 'ignore');
+});
 
 test('CSV debit and credit columns treat zero as absent and reject two nonzero sides', () => {
   const options = { format: 'csv' as const, kind: 'bank' as const, accountId: 'synthetic-account' };

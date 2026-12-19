@@ -11,9 +11,10 @@ type ReopenScenario = {
   name: string;
   transactionDate: string;
   paymentDate: string;
+  frequency?: 'mensal' | 'unica';
 };
 
-async function runReopenScenario({ transactionDate, paymentDate }: ReopenScenario) {
+async function runReopenScenario({ transactionDate, paymentDate, frequency = 'unica' }: ReopenScenario) {
   const browser = new Window({ url: 'http://localhost:5180/' });
   const dom = browser.document as unknown as Document;
   const globalKeys = [
@@ -65,7 +66,7 @@ async function runReopenScenario({ transactionDate, paymentDate }: ReopenScenari
     name: expenseName,
     amount: 25,
     category: 'outro',
-    frequency: 'unica',
+    frequency,
     cardId: null,
     dueDay: null,
     startsAt: null,
@@ -160,13 +161,20 @@ async function runReopenScenario({ transactionDate, paymentDate }: ReopenScenari
 
     const decision = dom.querySelector<HTMLSelectElement>('select[aria-label*="Mercado"]');
     assert.ok(decision);
+    assert.equal(decision.value, 'ignore');
+    const associationOption = [...decision.options].find((option) =>
+      option.textContent?.includes('Conciliar pagamento existente'),
+    );
+    assert.ok(associationOption, 'the saved payment occurrence should have an explicit option');
+    const paymentOptions = [...decision.options].filter((option) => option.value.startsWith('match:'));
+    assert.equal(paymentOptions.length, frequency === 'mensal' ? 2 : 1);
     const selectSetter = Object.getOwnPropertyDescriptor(browser.HTMLSelectElement.prototype, 'value')?.set;
     assert.ok(selectSetter);
     await act(async () => {
-      selectSetter.call(decision, 'match:expense-one-off');
+      selectSetter.call(decision, associationOption.value);
       decision.dispatchEvent(new browser.Event('change', { bubbles: true }) as unknown as Event);
     });
-    assert.equal(decision.value, 'match:expense-one-off');
+    assert.equal(decision.value, associationOption.value);
 
     const applyButton = findButton('Aplicar 1 linhas exibidas');
     assert.ok(applyButton);
@@ -218,3 +226,12 @@ for (const scenario of [
     async () => runReopenScenario(scenario),
   );
 }
+
+test('reopening a monthly payment match offers the saved and pending occurrence choices', async () => {
+  await runReopenScenario({
+    name: 'monthly month',
+    transactionDate: '2026-12-01',
+    paymentDate: '2026-11-30',
+    frequency: 'mensal',
+  });
+});
