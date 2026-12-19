@@ -844,6 +844,18 @@ test('CSV debit and credit columns treat zero as absent and reject two nonzero s
   assert.equal(ambiguous.errors.length, 1);
 });
 
+test('CSV rejects either malformed populated side before choosing transaction direction', () => {
+  const options = { format: 'csv' as const, kind: 'bank' as const, accountId: 'synthetic-account' };
+  const result = parseStatementText([
+    'date,description,debit,credit',
+    '2026-12-14,Crédito exemplo com débito inválido,invalid,250.00',
+    '2026-12-15,Débito exemplo com crédito inválido,75.00,invalid',
+  ].join('\n'), options);
+
+  assert.deepEqual(result.transactions, []);
+  assert.deepEqual(result.errors.map(({ rowNumber }) => rowNumber), [2, 3]);
+});
+
 test('matching an unconfirmed one-off entry marks the imported receipt as confirmable', () => {
   const transaction = itemAt(parseStatementText(
     'date,description,amount\n2026-12-14,Freelance exemplo,130.00',

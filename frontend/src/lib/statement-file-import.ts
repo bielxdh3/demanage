@@ -428,7 +428,7 @@ function parseDate(value: string) {
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function parseMoney(value: string) {
+function parseMoney(value: string, allowZero = false) {
   let normalized = value
     .replace(/\u00a0/g, ' ')
     .trim()
@@ -485,7 +485,7 @@ function parseMoney(value: string) {
   const cents = fraction.padEnd(2, '0');
   const canonicalWhole = whole.replace(/^0+(?=\d)/, '');
   const canonical = `${canonicalWhole}.${cents || '00'}`;
-  if (canonical === '0.00') return null;
+  if (canonical === '0.00') return allowZero ? canonical : null;
   if (BigInt(canonicalWhole) * 100n + BigInt(cents || '00') > MAX_AMOUNT_CENTS) return null;
   return `${negative ? '-' : ''}${canonical}`;
 }
@@ -867,8 +867,16 @@ function parseCsv(contents: string, options: StatementParseOptions): StatementPa
     if (!amount && (debitColumn >= 0 || creditColumn >= 0)) {
       const debit = cellAt(debitColumn);
       const credit = cellAt(creditColumn);
-      const validDebit = debit ? parseMoney(debit) : null;
-      const validCredit = credit ? parseMoney(credit) : null;
+      const hasDebit = debit.trim() !== '';
+      const hasCredit = credit.trim() !== '';
+      const parsedDebit = hasDebit ? parseMoney(debit, true) : null;
+      const parsedCredit = hasCredit ? parseMoney(credit, true) : null;
+      if ((hasDebit && parsedDebit === null) || (hasCredit && parsedCredit === null)) {
+        errors.push({ rowNumber, message: 'Valor inv\u00e1lido ou igual a zero.' });
+        continue;
+      }
+      const validDebit = parsedDebit && parsedDebit !== '0.00' ? debit : null;
+      const validCredit = parsedCredit && parsedCredit !== '0.00' ? credit : null;
       if (validDebit && validCredit) {
         errors.push({ rowNumber, message: 'Informe somente d\u00e9bito ou cr\u00e9dito nesta linha.' });
         continue;
