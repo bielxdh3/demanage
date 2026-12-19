@@ -614,6 +614,12 @@ function ofxField(block: string, name: string) {
   return ofxFields(block, name)[0] ?? '';
 }
 
+function ofxCurrencyOverrides(block: string) {
+  return Array.from(block.matchAll(
+    /<CURRENCY(?:\s[^>]*)?>([\s\S]*?)(?=<\/CURRENCY\s*>|$)/gi,
+  ), (match) => ofxField(match[1] ?? '', 'CURSYM').replace(/\s+/g, '').toUpperCase());
+}
+
 function ofxSourceAccountKeys(contents: string) {
   return Array.from(contents.matchAll(
     /<(?:BANKACCTFROM|CCACCTFROM)(?:\s[^>]*)?>([\s\S]*?)(?=<\/?(?:BANKACCTFROM|CCACCTFROM|BANKTRANLIST|CCBANKTRANLIST|STMTRS|CCSTMTRS)(?:\s[^>]*)?>|$)/gi,
@@ -700,19 +706,29 @@ function parseOfx(contents: string, options: StatementParseOptions): StatementPa
     };
   }
 
-  const rows = blocks.map((match, index): RawTransaction => {
+  const rows: RawTransaction[] = [];
+  const errors: StatementParseError[] = [];
+  blocks.forEach((match, index) => {
     const block = match[1] ?? '';
+    const unsupportedCurrency = ofxCurrencyOverrides(block).find((currency) => currency !== 'BRL');
+    if (unsupportedCurrency !== undefined) {
+      errors.push({
+        rowNumber: index + 1,
+        message: `Moeda ${unsupportedCurrency || 'não informada'} não suportada no OFX; importe somente arquivos em BRL.`,
+      });
+      return;
+    }
     const postedDate = ofxField(block, 'DTPOSTED');
-    return {
+    rows.push({
       date: postedDate.slice(0, 8),
       description: ofxField(block, 'NAME') || ofxField(block, 'MEMO'),
       amount: ofxField(block, 'TRNAMT'),
       transactionId: ofxField(block, 'FITID') || undefined,
       rowNumber: index + 1,
-    };
+    });
   });
 
-  return normalizeRows(rows, options);
+  return normalizeRows(rows, options, errors);
 }
 
 function detectDelimiter(header: string) {

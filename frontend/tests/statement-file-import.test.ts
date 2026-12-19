@@ -294,6 +294,32 @@ test('OFX rejects a foreign currency declared by a later statement block', () =>
   assert.match(result.errors[0]?.message ?? '', /USD.*BRL/);
 });
 
+test('OFX validates each transaction currency without mistaking original currency for current currency', () => {
+  const ofx = [
+    '<OFX><BANKMSGSRSV1><STMTTRS><CURDEF>BRL</CURDEF><BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261214<TRNAMT>-10.00<FITID>synthetic-usd-001<NAME>Compra estrangeira exemplo<CURRENCY><CURSYM>USD</CURSYM></CURRENCY></STMTTRN>',
+    '<STMTTRN><DTPOSTED>20261215<TRNAMT>-12.34<FITID>synthetic-brl-002<NAME>Compra BRL exemplo<CURRENCY><CURSYM>BRL</CURSYM></CURRENCY></STMTTRN>',
+    '<STMTTRN><DTPOSTED>20261216<TRNAMT>-25.40<FITID>synthetic-orig-usd-003<NAME>Compra convertida exemplo<ORIGCURRENCY><CURRATE>5.00<CURSYM>USD</CURSYM></ORIGCURRENCY></STMTTRN>',
+    '<STMTTRN><DTPOSTED>20261217<TRNAMT>-8.75<FITID>synthetic-brl-004<NAME>Compra local exemplo</STMTTRN>',
+    '</BANKTRANLIST></STMTTRS></BANKMSGSRSV1></OFX>',
+  ].join('');
+
+  const result = parseStatementText(ofx, {
+    format: 'ofx',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.deepEqual(result.transactions.map((row) => [row.transactionId, row.signedAmount]), [
+    ['synthetic-brl-002', '-12.34'],
+    ['synthetic-orig-usd-003', '-25.40'],
+    ['synthetic-brl-004', '-8.75'],
+  ]);
+  assert.equal(result.errors.length, 1);
+  assert.equal(itemAt(result.errors, 0).rowNumber, 1);
+  assert.match(itemAt(result.errors, 0).message, /USD.*BRL/);
+});
+
 test('CSV accepts common bank headings with separate debit and credit columns', () => {
   const csv = [
     'Data de lançamento;Histórico;Débito (R$);Crédito (R$);Documento',
