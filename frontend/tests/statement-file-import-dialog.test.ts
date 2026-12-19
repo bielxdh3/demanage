@@ -30,6 +30,8 @@ test('reopening after a conflicting receipt keeps the lost create pending until 
 
   const originalAdapter = api.defaults.adapter;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let expenseReads = 0;
+  let entryReads = 0;
   const receiptRequests: Record<string, unknown>[] = [];
   const paymentRequests: Record<string, unknown>[] = [];
   let createRequests = 0;
@@ -40,13 +42,27 @@ test('reopening after a conflicting receipt keeps the lost create pending until 
   let entryUpdatedAt = '2026-12-14T12:00:00.000Z';
   let dialogOpen = true;
   let root: import('react-dom/client').Root | undefined;
-  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
   const waitFor = async (predicate: () => boolean, message: string) => {
-    for (let attempt = 0; attempt < 50; attempt += 1) {
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
       if (predicate()) return;
-      await act(async () => { await tick(); });
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      });
     }
-    assert.fail(message);
+    assert.fail(`${message} (timed out after 5000ms)`);
+  };
+  const waitForFileInputAfterReload = async (
+    previousExpenseReads: number,
+    previousEntryReads: number,
+    message: string,
+  ) => {
+    await waitFor(() => {
+      const input = dom.querySelector<HTMLInputElement>('#statement-file');
+      return expenseReads > previousExpenseReads &&
+        entryReads > previousEntryReads &&
+        Boolean(input && !input.disabled);
+    }, message);
   };
   const response = (config: InternalAxiosRequestConfig, data: unknown, status = 200): AxiosResponse => ({
     config,
@@ -60,6 +76,7 @@ test('reopening after a conflicting receipt keeps the lost create pending until 
     api.defaults.adapter = async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
       const method = config.method?.toUpperCase();
       if (method === 'GET' && config.url === '/expenses') {
+        expenseReads += 1;
         return response(config, [{
           id: 'expense-pix-40',
           name: 'Conta de luz',
@@ -76,6 +93,7 @@ test('reopening after a conflicting receipt keeps the lost create pending until 
         }]);
       }
       if (method === 'GET' && config.url === '/entries') {
+        entryReads += 1;
         if (!createdEntry) return response(config, []);
         return response(config, [{
           ...createdEntry,
@@ -168,11 +186,9 @@ test('reopening after a conflicting receipt keeps the lost create pending until 
       });
     };
     await renderDialog();
-    await waitFor(
-      () => {
-        const input = dom.querySelector<HTMLInputElement>('#statement-file');
-        return Boolean(input && !input.disabled);
-      },
+    await waitForFileInputAfterReload(
+      0,
+      0,
       'statement file input should be enabled after expense and entry queries load',
     );
 
@@ -231,15 +247,15 @@ test('reopening after a conflicting receipt keeps the lost create pending until 
     assert.equal(typeof receiptRequests[0]?.statementImportKey, 'string');
     assert.match(browser.document.body.textContent ?? '', /0 de 1/);
 
+    const expenseReadsBeforeFirstReopen = expenseReads;
+    const entryReadsBeforeFirstReopen = entryReads;
     dialogOpen = false;
     await renderDialog();
     dialogOpen = true;
     await renderDialog();
-    await waitFor(
-      () => {
-        const input = dom.querySelector<HTMLInputElement>('#statement-file');
-        return Boolean(input && !input.disabled);
-      },
+    await waitForFileInputAfterReload(
+      expenseReadsBeforeFirstReopen,
+      entryReadsBeforeFirstReopen,
       'statement file input should be enabled after reopening and reloading entries',
     );
 
@@ -306,15 +322,15 @@ test('reopening after a conflicting receipt keeps the lost create pending until 
     assert.equal(receiptImportKey, receiptRequests[2]?.statementImportKey);
     assert.equal(findButton('Tentar confirma'), undefined);
 
+    const expenseReadsBeforePaymentReopen = expenseReads;
+    const entryReadsBeforePaymentReopen = entryReads;
     dialogOpen = false;
     await renderDialog();
     dialogOpen = true;
     await renderDialog();
-    await waitFor(
-      () => {
-        const input = dom.querySelector<HTMLInputElement>('#statement-file');
-        return Boolean(input && !input.disabled);
-      },
+    await waitForFileInputAfterReload(
+      expenseReadsBeforePaymentReopen,
+      entryReadsBeforePaymentReopen,
       'statement file input should be enabled before reviewing a monthly payment',
     );
 
