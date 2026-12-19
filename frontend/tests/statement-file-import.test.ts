@@ -11,6 +11,7 @@ import {
   reserveStatementMatches,
   statementMatchDecision,
   statementMatchOccurrenceKey,
+  type StatementRowDecision,
 } from '../src/lib/statement-file-import.ts';
 
 function itemAt<T>(items: readonly T[], index: number): T {
@@ -18,6 +19,15 @@ function itemAt<T>(items: readonly T[], index: number): T {
   assert.ok(item, `Expected an item at index ${index}`);
   return item;
 }
+
+test('statement match decisions satisfy the row decision contract', () => {
+  const decision: StatementRowDecision = statementMatchDecision({
+    id: 'monthly-expense',
+    decisionKey: '["monthly-expense","2026-11"]',
+  });
+
+  assert.equal(decision, 'match:["monthly-expense","2026-11"]');
+});
 
 test('OFX statement rows keep stable identities and signed BRL values', async () => {
   const ofx = `

@@ -77,8 +77,10 @@ export type StatementMatch = {
 
 export type StatementRowDecision = 'import' | 'ignore' | `match:${string}`;
 
-export function statementMatchDecision(match: Pick<StatementMatch, 'id' | 'decisionKey'>) {
-  return `match:${match.decisionKey ?? match.id}`;
+export function statementMatchDecision(
+  match: Pick<StatementMatch, 'id' | 'decisionKey'>,
+): StatementRowDecision {
+  return `match:${match.decisionKey ?? match.id}` as `match:${string}`;
 }
 
 export function defaultStatementDecision(row: {
