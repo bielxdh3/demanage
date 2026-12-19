@@ -150,7 +150,7 @@ async function runReopenScenario({
           const trigger = dom.querySelector<HTMLButtonElement>(`#${id}`);
           assert.ok(trigger);
           await act(async () => { trigger.click(); });
-          const option = [...browser.document.body.querySelectorAll<HTMLElement>('[role="option"]')]
+          const option = [...dom.body.querySelectorAll<HTMLElement>('[role="option"]')]
             .find((candidate) => candidate.textContent?.trim() === label);
           assert.ok(option, `the ${label} option should be available`);
           await act(async () => { option.click(); });
