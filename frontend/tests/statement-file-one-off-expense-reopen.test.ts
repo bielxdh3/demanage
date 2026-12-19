@@ -28,6 +28,7 @@ async function runReopenScenario({
     'window', 'document', 'navigator', 'location', 'history', 'HTMLElement',
     'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLFormElement',
     'Element', 'Node', 'Document', 'DocumentFragment', 'NodeFilter', 'getComputedStyle',
+    'requestAnimationFrame', 'cancelAnimationFrame',
     'Event', 'MouseEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver',
     'CustomEvent', 'IS_REACT_ACT_ENVIRONMENT',
   ] as const;
@@ -150,13 +151,15 @@ async function runReopenScenario({
           const trigger = dom.querySelector<HTMLButtonElement>(`#${id}`);
           assert.ok(trigger);
           await act(async () => { trigger.click(); });
-          const option = [...dom.body.querySelectorAll<HTMLElement>('[role="option"]')]
+          const findOption = () => [...dom.body.querySelectorAll<HTMLElement>('[role="option"]')]
             .find((candidate) => candidate.textContent?.trim() === label);
+          await waitFor(() => Boolean(findOption()), `the ${label} option should be available`);
+          const option = findOption();
           assert.ok(option, `the ${label} option should be available`);
           await act(async () => { option.click(); });
         };
-        await selectOption('statement-kind', 'Fatura de cartÃ£o');
-        await selectOption('statement-card', 'CartÃ£o de compras');
+        await selectOption('statement-kind', 'Fatura de cartão');
+        await selectOption('statement-card', 'Cartão de compras');
       } else {
         const accountInput = dom.querySelector<HTMLInputElement>('#statement-account');
         assert.ok(accountInput);
@@ -184,6 +187,13 @@ async function runReopenScenario({
     const findButton = (label: string) =>
       [...browser.document.body.querySelectorAll('button')].find((button) => button.textContent?.includes(label));
 
+    if (isCard) {
+      assert.equal(
+        typeof globalThis.requestAnimationFrame,
+        'function',
+        'browser animation frames should be available to Radix Select',
+      );
+    }
     await renderDialog();
     await waitFor(
       () => {
