@@ -155,6 +155,18 @@ export async function markExpensePaid(
   return mapExpenseToLocal(data);
 }
 
+export async function linkCardPurchaseStatementKey(
+  id: string,
+  statementImportKey: string,
+  expectedAmountCents: number,
+) {
+  const { data } = await api.post<ApiExpense>(`/expenses/${id}/statement-import-key`, {
+    statementImportKey,
+    expectedAmountCents,
+  });
+  return mapExpenseToLocal(data);
+}
+
 export async function deleteExpense(id: string) {
   await api.delete(`/expenses/${id}`);
 }

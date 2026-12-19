@@ -67,6 +67,7 @@ export type StatementMatch = {
   needsReceiptConfirmation: boolean;
   needsPaymentConfirmation: boolean;
   needsPaymentAssociation?: boolean;
+  needsCardStatementAssociation?: boolean;
   expectedUpdatedAt?: string;
   receiptOptions?: {
     receivedOn?: string;
@@ -98,6 +99,13 @@ export function defaultStatementDecision(row: {
     row.matches.length > 1 ||
     paymentUpdates.length > 1 ||
     paymentUpdates.some((match) => match.needsPaymentAssociation && match.confidence !== 'exact')
+  )) {
+    return 'ignore';
+  }
+  const cardStatementAssociations = row.matches.filter((match) => match.needsCardStatementAssociation);
+  if (cardStatementAssociations.length > 0 && (
+    row.matches.length > 1 ||
+    cardStatementAssociations.some((match) => match.confidence !== 'exact')
   )) {
     return 'ignore';
   }
@@ -313,6 +321,7 @@ export function findStatementMatches(
       needsReceiptConfirmation,
       expectedUpdatedAt: receiptOptions?.expectedUpdatedAt,
       ...(receiptOptions ? { receiptOptions } : {}),
+      ...(options.kind === 'card' ? { needsCardStatementAssociation: true } : {}),
     };
     const occurrenceMatches = matchedPayments.map((payment) => {
       const paymentDistance = dayDistance(payment.paidAt) ?? nearestEventDays ?? 0;

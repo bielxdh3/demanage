@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 
+import { createApp } from '@/app';
+import { AUTH_COOKIE_NAME, signAuthToken } from '@/lib/auth';
 import { processUserCardBilling } from '@/lib/card-billing';
 import { todayKeyInSaoPaulo } from '@/lib/civil-date';
 import { prisma } from '@/lib/prisma';
@@ -12,6 +16,136 @@ import { archiveExpense, createExpense, payExpense, updateExpense } from './expe
 const day = todayKeyInSaoPaulo();
 const [year, month] = day.split('-').map(Number);
 const afterCurrentClosing = new Date(Date.UTC(year, month, 2, 16));
+
+test('authenticated API links a card purchase marker without creating a cash payment', async () => {
+  const users = await Promise.all([1, 2].map((index) => prisma.user.create({
+    data: {
+      name: `Card import link ${index}`,
+      email: `card-import-link-${index}-${randomUUID()}@example.invalid`,
+      passwordHash: 'test-only-not-a-login-hash',
+    },
+  })));
+  let server: ReturnType<ReturnType<typeof createApp>['listen']> | undefined;
+  try {
+    const card = await createTestCard(users[0].id, 'Synthetic card');
+    const expense = await createExpense(users[0].id, parseCreateExpense({
+      name: 'Mercado',
+      amount: 25,
+      category: 'outro',
+      frequency: 'unica',
+      cardId: card.id,
+      date: '2026-12-14',
+      notes: 'Nota original',
+    }));
+    server = createApp({ logRequests: false }).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const statementImportKey = `arquivo-import:${'c'.repeat(64)}`;
+    const request = async (
+      userId: string | null,
+      expectedAmountCents: number,
+      key = statementImportKey,
+      expenseId = expense.id,
+    ) => {
+      const response = await fetch(`${origin}/expenses/${expenseId}/statement-import-key`, {
+        method: 'POST',
+        headers: {
+          Origin: origin,
+          ...(userId ? { Cookie: `${AUTH_COOKIE_NAME}=${signAuthToken(userId, 0)}` } : {}),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ statementImportKey: key, expectedAmountCents }),
+      });
+      const data = response.headers.get('content-type')?.includes('application/json')
+        ? await response.json() as Record<string, unknown>
+        : {};
+      return { status: response.status, data };
+    };
+
+    assert.equal((await request(null, 2500)).status, 401);
+    assert.equal((await request(users[1].id, 2500)).status, 404);
+    assert.equal((await request(users[0].id, 2500, 'invalid')).status, 400);
+    assert.equal((await request(users[0].id, 2400)).status, 409);
+    assert.equal(
+      (await prisma.expense.findUniqueOrThrow({ where: { id: expense.id } })).statementImportKey,
+      null,
+    );
+    assert.equal(await prisma.expensePayment.count({ where: { expenseId: expense.id } }), 0);
+
+    const longNotesExpense = await createExpense(users[0].id, parseCreateExpense({
+      name: 'Compra com observação longa',
+      amount: 25,
+      category: 'outro',
+      frequency: 'unica',
+      cardId: card.id,
+      date: '2026-12-14',
+      notes: 'n'.repeat(420),
+    }));
+    assert.equal(
+      (await request(users[0].id, 2500, `arquivo-import:${'e'.repeat(64)}`, longNotesExpense.id)).status,
+      409,
+    );
+    const longNotesAfter = await prisma.expense.findUniqueOrThrow({ where: { id: longNotesExpense.id } });
+    assert.equal(longNotesAfter.statementImportKey, null);
+    assert.equal(longNotesAfter.notes, 'n'.repeat(420));
+
+    const recurringExpense = await createExpense(users[0].id, parseCreateExpense({
+      name: 'Assinatura recorrente',
+      amount: 25,
+      category: 'outro',
+      frequency: 'mensal',
+      cardId: card.id,
+      startsAt: day,
+      dueDay: Number(day.slice(-2)),
+    }));
+    assert.equal(
+      (await request(users[0].id, 2500, `arquivo-import:${'f'.repeat(64)}`, recurringExpense.id)).status,
+      409,
+    );
+    assert.equal(
+      (await prisma.expense.findUniqueOrThrow({ where: { id: recurringExpense.id } })).statementImportKey,
+      null,
+    );
+
+    const linked = await request(users[0].id, 2500);
+    assert.equal(linked.status, 200);
+    assert.equal('statementImportKey' in linked.data, false);
+    assert.equal(String(linked.data.notes).includes(statementImportKey), true);
+    const saved = await prisma.expense.findUniqueOrThrow({ where: { id: expense.id } });
+    assert.equal(saved.statementImportKey, statementImportKey);
+    assert.equal(saved.notes, `Nota original\nImportado por arquivo · ${statementImportKey}`);
+    assert.equal(Number(saved.amount), 25);
+    assert.equal(saved.occurredAt?.toISOString().slice(0, 10), '2026-12-14');
+    assert.equal(await prisma.expensePayment.count({ where: { expenseId: expense.id } }), 0);
+
+    await prisma.expense.update({ where: { id: expense.id }, data: { name: 'Mercado renomeado' } });
+    assert.equal((await request(users[0].id, 2500)).status, 200);
+    assert.equal((await request(users[0].id, 2500, `arquivo-import:${'d'.repeat(64)}`)).status, 409);
+    assert.equal((await request(users[1].id, 2500)).status, 404);
+    assert.equal(await prisma.expensePayment.count({ where: { expenseId: expense.id } }), 0);
+
+    const otherExpense = await createExpense(users[0].id, parseCreateExpense({
+      name: 'Outra compra',
+      amount: 25,
+      category: 'outro',
+      frequency: 'unica',
+      cardId: card.id,
+      date: '2026-12-14',
+    }));
+    assert.equal((await request(users[0].id, 2500, statementImportKey, otherExpense.id)).status, 409);
+    assert.equal(
+      (await prisma.expense.findUniqueOrThrow({ where: { id: otherExpense.id } })).statementImportKey,
+      null,
+    );
+  } finally {
+    if (server) {
+      await new Promise<void>((resolve, reject) =>
+        server!.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+    await Promise.all(users.map((user) => cleanup(user.id)));
+  }
+});
 
 async function createTestUser() {
   return prisma.user.create({

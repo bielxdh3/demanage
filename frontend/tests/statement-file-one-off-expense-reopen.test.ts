@@ -12,9 +12,16 @@ type ReopenScenario = {
   transactionDate: string;
   paymentDate: string;
   frequency?: 'mensal' | 'unica';
+  kind?: 'bank' | 'card';
 };
 
-async function runReopenScenario({ transactionDate, paymentDate, frequency = 'unica' }: ReopenScenario) {
+async function runReopenScenario({
+  transactionDate,
+  paymentDate,
+  frequency = 'unica',
+  kind = 'bank',
+}: ReopenScenario) {
+  const isCard = kind === 'card';
   const browser = new Window({ url: 'http://localhost:5180/' });
   const dom = browser.document as unknown as Document;
   const globalKeys = [
@@ -38,8 +45,10 @@ async function runReopenScenario({ transactionDate, paymentDate, frequency = 'un
   const originalAdapter = api.defaults.adapter;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const paymentRequests: Record<string, unknown>[] = [];
+  const statementKeyRequests: Record<string, unknown>[] = [];
   let expenseName = 'Mercado';
   let paymentImportKey: string | null = null;
+  let expenseImportKey: string | null = null;
   let expenseCreations = 0;
   let expenseReads = 0;
   let dialogOpen = true;
@@ -67,14 +76,16 @@ async function runReopenScenario({ transactionDate, paymentDate, frequency = 'un
     amount: 25,
     category: 'outro',
     frequency,
-    cardId: null,
+    cardId: isCard ? 'card-1' : null,
     dueDay: null,
     startsAt: null,
     endsAt: null,
     occurredAt: `${paymentDate}T12:00:00.000Z`,
-    notes: null,
+    notes: expenseImportKey
+      ? `Nota original\nImportado por arquivo · ${expenseImportKey}`
+      : 'Nota original',
     splits: [],
-    payments: [{
+    payments: isCard ? [] : [{
       month: paymentDate.slice(0, 7),
       amount: 25,
       paidAt: `${paymentDate}T12:00:00.000Z`,
@@ -90,6 +101,14 @@ async function runReopenScenario({ transactionDate, paymentDate, frequency = 'un
         return response(config, [expenseResponse()]);
       }
       if (method === 'GET' && config.url === '/entries') return response(config, []);
+      if (method === 'POST' && config.url === '/expenses/expense-one-off/statement-import-key') {
+        const request = JSON.parse(String(config.data ?? '{}')) as Record<string, unknown>;
+        statementKeyRequests.push(request);
+        expenseImportKey = typeof request.statementImportKey === 'string'
+          ? request.statementImportKey
+          : null;
+        return response(config, expenseResponse());
+      }
       if (method === 'POST' && config.url === '/expenses/expense-one-off/pay') {
         const request = JSON.parse(String(config.data ?? '{}')) as Record<string, unknown>;
         paymentRequests.push(request);
@@ -118,24 +137,40 @@ async function runReopenScenario({ transactionDate, paymentDate, frequency = 'un
           createElement(FileStatementImportDialog, {
             open: dialogOpen,
             onOpenChange: () => {},
-            cards: [],
+            cards: isCard
+              ? [{ id: 'card-1', name: 'Cartão de compras', committed: 0, available: null }]
+              : [],
           }),
         ));
       });
     };
     const uploadStatement = async (description: string) => {
-      const accountInput = dom.querySelector<HTMLInputElement>('#statement-account');
+      if (isCard) {
+        const selectOption = async (id: string, label: string) => {
+          const trigger = dom.querySelector<HTMLButtonElement>(`#${id}`);
+          assert.ok(trigger);
+          await act(async () => { trigger.click(); });
+          const option = [...browser.document.body.querySelectorAll<HTMLElement>('[role="option"]')]
+            .find((candidate) => candidate.textContent?.trim() === label);
+          assert.ok(option, `the ${label} option should be available`);
+          await act(async () => { option.click(); });
+        };
+        await selectOption('statement-kind', 'Fatura de cartÃ£o');
+        await selectOption('statement-card', 'CartÃ£o de compras');
+      } else {
+        const accountInput = dom.querySelector<HTMLInputElement>('#statement-account');
+        assert.ok(accountInput);
+        await act(async () => {
+          const setter = Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')?.set;
+          assert.ok(setter);
+          setter.call(accountInput, 'conta-sintetica');
+          accountInput.dispatchEvent(new browser.Event('input', { bubbles: true }) as unknown as Event);
+        });
+      }
       const fileInput = dom.querySelector<HTMLInputElement>('#statement-file');
-      assert.ok(accountInput);
       assert.ok(fileInput);
-      await act(async () => {
-        const setter = Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')?.set;
-        assert.ok(setter);
-        setter.call(accountInput, 'conta-sintetica');
-        accountInput.dispatchEvent(new browser.Event('input', { bubbles: true }) as unknown as Event);
-      });
       const file = new browser.File([
-        `date,description,amount\n${transactionDate},${description},-25.00`,
+        `date,description,amount\n${transactionDate},${description},${isCard ? '25.00' : '-25.00'}`,
       ], 'statement.csv', { type: 'text/csv' }) as unknown as File;
       Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
       await act(async () => {
@@ -161,11 +196,13 @@ async function runReopenScenario({ transactionDate, paymentDate, frequency = 'un
 
     const decision = dom.querySelector<HTMLSelectElement>('select[aria-label*="Mercado"]');
     assert.ok(decision);
-    assert.equal(decision.value, 'ignore');
+    assert.equal(decision.value, isCard ? 'match:expense-one-off' : 'ignore');
     const associationOption = [...decision.options].find((option) =>
-      option.textContent?.includes('Conciliar pagamento existente'),
+      isCard
+        ? option.value.startsWith('match:')
+        : option.textContent?.includes('Conciliar pagamento existente'),
     );
-    assert.ok(associationOption, 'the saved payment occurrence should have an explicit option');
+    assert.ok(associationOption, 'the existing statement match should have an explicit option');
     const paymentOptions = [...decision.options].filter((option) => option.value.startsWith('match:'));
     assert.equal(paymentOptions.length, frequency === 'mensal' ? 2 : 1);
     const selectSetter = Object.getOwnPropertyDescriptor(browser.HTMLSelectElement.prototype, 'value')?.set;
@@ -179,13 +216,28 @@ async function runReopenScenario({ transactionDate, paymentDate, frequency = 'un
     const applyButton = findButton('Aplicar 1 linhas exibidas');
     assert.ok(applyButton);
     await act(async () => { applyButton.click(); });
-    await waitFor(
-      () => paymentRequests.length === 1,
-      'matching a paid one-off expense should persist the statement key on its payment',
-    );
-    assert.equal(paymentRequests[0]?.month, paymentDate.slice(0, 7));
-    assert.equal(paymentRequests[0]?.expectedAmountCents, 2500);
-    assert.match(String(paymentRequests[0]?.statementImportKey), /^arquivo-import:[a-f0-9]{64}$/);
+    if (isCard) {
+      await waitFor(
+        () => statementKeyRequests.length === 1,
+        'reconciling a card purchase should persist its key on the existing expense',
+      );
+      assert.equal(
+        statementKeyRequests.length,
+        1,
+        'reconciling a card purchase should persist its key on the existing expense',
+      );
+      assert.equal(statementKeyRequests[0]?.expectedAmountCents, 2500);
+      assert.match(String(statementKeyRequests[0]?.statementImportKey), /^arquivo-import:[a-f0-9]{64}$/);
+      assert.equal(paymentRequests.length, 0, 'card reconciliation must not create a cash payment');
+    } else {
+      await waitFor(
+        () => paymentRequests.length === 1,
+        'matching a paid one-off expense should persist the statement key on its payment',
+      );
+      assert.equal(paymentRequests[0]?.month, paymentDate.slice(0, 7));
+      assert.equal(paymentRequests[0]?.expectedAmountCents, 2500);
+      assert.match(String(paymentRequests[0]?.statementImportKey), /^arquivo-import:[a-f0-9]{64}$/);
+    }
 
     expenseName = 'Mercado renomeado';
     dialogOpen = false;
@@ -202,6 +254,8 @@ async function runReopenScenario({ transactionDate, paymentDate, frequency = 'un
       'the persisted marker should recognize the expense after its name changes',
     );
     assert.equal(expenseCreations, 0);
+    assert.equal(statementKeyRequests.length, isCard ? 1 : 0);
+    assert.equal(paymentRequests.length, isCard ? 0 : 1);
     assert.equal(findButton('Nada para aplicar')?.disabled, true);
   } finally {
     if (root) await act(async () => { root!.unmount(); });
@@ -233,5 +287,14 @@ test('reopening a monthly payment match offers the saved and pending occurrence 
     transactionDate: '2026-12-01',
     paymentDate: '2026-11-30',
     frequency: 'mensal',
+  });
+});
+
+test('reopening a renamed existing card purchase keeps its import marker without a cash payment', async () => {
+  await runReopenScenario({
+    name: 'card purchase',
+    transactionDate: '2026-12-14',
+    paymentDate: '2026-12-14',
+    kind: 'card',
   });
 });

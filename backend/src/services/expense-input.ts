@@ -156,3 +156,21 @@ export function parsePayExpenseBody(body: Record<string, unknown>) {
     ...(typeof expectedAmountCents === 'number' ? { expectedAmountCents } : {}),
   };
 }
+
+export function parseStatementImportKeyBody(body: Record<string, unknown>) {
+  const statementImportKey = body.statementImportKey;
+  if (!isStatementImportKey(statementImportKey)) {
+    throw badRequest('Referência de importação inválida');
+  }
+
+  const expectedAmountCents = body.expectedAmountCents;
+  if (
+    typeof expectedAmountCents !== 'number' ||
+    !Number.isSafeInteger(expectedAmountCents) ||
+    expectedAmountCents <= 0
+  ) {
+    throw badRequest('Valor revisado em centavos inválido');
+  }
+
+  return { statementImportKey, expectedAmountCents };
+}

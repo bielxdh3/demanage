@@ -5,11 +5,13 @@ import { requireAuth } from '@/middlewares/require-auth';
 import {
   parseCreateExpense,
   parsePayExpenseBody,
+  parseStatementImportKeyBody,
   parseUpdateExpense,
 } from '@/services/expense-input';
 import {
   archiveExpense,
   createExpense,
+  linkCardPurchaseStatementKey,
   listExpenses,
   payExpense,
   serializeExpense,
@@ -36,6 +38,17 @@ router.post('/:id/pay', async (req, res) => {
     requireUserId(req),
     paramOf(req),
     month,
+    statementImportKey,
+    expectedAmountCents,
+  );
+  res.json(serializeExpense(expense));
+});
+
+router.post('/:id/statement-import-key', async (req, res) => {
+  const { statementImportKey, expectedAmountCents } = parseStatementImportKeyBody(bodyOf(req));
+  const expense = await linkCardPurchaseStatementKey(
+    requireUserId(req),
+    paramOf(req),
     statementImportKey,
     expectedAmountCents,
   );

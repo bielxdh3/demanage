@@ -22,6 +22,7 @@ import {
   type ResolvedSplit,
 } from '@/lib/expense-splits';
 import { prisma } from '@/lib/prisma';
+import { statementImportKeyFromNotes } from '@/lib/statement-import-key';
 import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
 
 import { customTagSelect, resolveCustomTagId } from './custom-tags';
@@ -965,6 +966,85 @@ export async function archiveExpense(userId: string, id: string) {
       data: { archivedAt: voidedAt, voidedAt },
     });
     if (count !== 1) throw conflict(CONFLICT_MESSAGE);
+  });
+}
+
+export async function linkCardPurchaseStatementKey(
+  userId: string,
+  id: string,
+  statementImportKey: string,
+  expectedAmountCents: number,
+) {
+  return withUserWriteLockTransaction(userId, async (tx) => {
+    const existing = await tx.expense.findFirst({
+      where: { id, userId, archivedAt: null, systemOrigin: 'manual' },
+      include: expenseInclude,
+    });
+    if (!existing) throw notFound(NOT_FOUND_MESSAGE);
+
+    const hasCardComponent = Boolean(existing.cardId) ||
+      existing.splits.some((split) => split.kind === 'card');
+    if (!hasCardComponent || existing.isInvoice || existing.frequency !== 'unica') {
+      throw conflict('A referência do arquivo só pode ser vinculada a uma compra avulsa do cartão');
+    }
+    if (Math.round(Number(existing.amount) * 100) !== expectedAmountCents) {
+      throw conflict('O valor da compra mudou desde a revisão do arquivo. Atualize as despesas e tente novamente');
+    }
+
+    const existingNotesKey = statementImportKeyFromNotes(existing.notes);
+    if (
+      (existing.statementImportKey && existing.statementImportKey !== statementImportKey) ||
+      (existingNotesKey && existingNotesKey !== statementImportKey)
+    ) {
+      throw conflict('Compra já conciliada com outra referência do arquivo');
+    }
+
+    const [importedExpense, importedEntry, importedPayment, importedReceipt] = await Promise.all([
+      tx.expense.findFirst({
+        where: { userId, statementImportKey },
+        select: { id: true },
+      }),
+      tx.entry.findFirst({
+        where: { userId, statementImportKey },
+        select: { id: true },
+      }),
+      tx.expensePayment.findFirst({
+        where: { statementImportKey, expense: { is: { userId } } },
+        select: { expenseId: true, month: true },
+      }),
+      tx.entryReceipt.findFirst({
+        where: { statementImportKey, entry: { is: { userId } } },
+        select: { entryId: true, month: true },
+      }),
+    ]);
+    if (
+      (importedExpense && importedExpense.id !== existing.id) ||
+      importedEntry ||
+      importedPayment ||
+      importedReceipt
+    ) {
+      throw conflict('A referência do arquivo já pertence a outro lançamento');
+    }
+
+    const notes = existingNotesKey === statementImportKey
+      ? existing.notes
+      : `${existing.notes ? `${existing.notes}\n` : ''}Importado por arquivo · ${statementImportKey}`;
+    if ((notes?.length ?? 0) > 500) {
+      throw conflict('Reduza as observações da compra antes de conciliar o arquivo');
+    }
+    if (existing.statementImportKey === statementImportKey && existingNotesKey === statementImportKey) {
+      return existing;
+    }
+
+    await tx.expense.update({
+      where: { id: existing.id },
+      data: { statementImportKey, notes },
+    });
+
+    return tx.expense.findFirstOrThrow({
+      where: { id: existing.id, userId },
+      include: expenseInclude,
+    });
   });
 }
 

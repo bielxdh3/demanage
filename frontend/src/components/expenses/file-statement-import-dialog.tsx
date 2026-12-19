@@ -34,7 +34,7 @@ import { useEntries } from '@/hooks/use-entries';
 import { useExpenses } from '@/hooks/use-expenses';
 import { processCardBilling } from '@/lib/cards-api';
 import { createEntry, setEntryReceiptState } from '@/lib/entries-api';
-import { createExpense, markExpensePaid } from '@/lib/expenses-api';
+import { createExpense, linkCardPurchaseStatementKey, markExpensePaid } from '@/lib/expenses-api';
 import { toCents } from '@/lib/money';
 import { invalidateDomain, queryKeys } from '@/lib/query-keys';
 import {
@@ -573,15 +573,24 @@ export function FileStatementImportDialog({
                 [row.key]: { state: 'failed', message: apiErrorMessage(error) },
               }));
             }
-          } else if (match.needsPaymentConfirmation || match.needsPaymentAssociation) {
+          } else if (
+            match.needsPaymentConfirmation ||
+            match.needsPaymentAssociation ||
+            match.needsCardStatementAssociation
+          ) {
             try {
               refreshExpenses = true;
-              await markExpensePaid(
-                match.id,
-                match.occurrenceMonth,
-                row.marker,
-                toCents(Math.abs(Number(row.transaction.signedAmount))),
-              );
+              const expectedAmountCents = toCents(Math.abs(Number(row.transaction.signedAmount)));
+              if (match.needsCardStatementAssociation) {
+                await linkCardPurchaseStatementKey(match.id, row.marker, expectedAmountCents);
+              } else {
+                await markExpensePaid(
+                  match.id,
+                  match.occurrenceMonth,
+                  row.marker,
+                  expectedAmountCents,
+                );
+              }
               setOutcomes((current) => ({
                 ...current,
                 [row.key]: {
@@ -1111,6 +1120,8 @@ function RowDecisionSelect({
               ? 'Registrar pagamento · '
               : match.needsPaymentAssociation
                 ? 'Conciliar pagamento existente · '
+                : match.needsCardStatementAssociation
+                  ? 'Conciliar compra de cartão · '
                 : 'Conciliar · '}{match.name} · {statementMonthLabel(match.occurrenceMonth)}
         </option>
       ))}

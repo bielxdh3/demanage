@@ -1143,6 +1143,109 @@ test('reimport only resumes the entry that holds its transaction marker', () => 
   }), 'ignore');
 });
 
+test('reimport recognizes the card expense that holds its marker after a rename', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount\n2026-12-14,Mercado,25.00',
+    {
+      format: 'csv',
+      kind: 'card',
+      accountId: 'synthetic-card',
+      cardPurchaseSign: 'positive',
+    },
+  ).transactions, 0);
+  const marker = `arquivo-import:${'c'.repeat(64)}`;
+  const records = [
+    {
+      id: 'expense-card-marked',
+      kind: 'expense' as const,
+      name: 'Mercado renomeado',
+      amount: 25,
+      cardId: 'card-1',
+      occurredAt: '2026-12-14',
+      notes: `Importado por arquivo · ${marker}`,
+      payments: [],
+    },
+    {
+      id: 'expense-card-pending',
+      kind: 'expense' as const,
+      name: 'Mercado',
+      amount: 25,
+      cardId: 'card-1',
+      occurredAt: '2026-12-14',
+      payments: [],
+    },
+  ] as Parameters<typeof findStatementImportRecord>[0];
+
+  const importedRecord = findStatementImportRecord(records, marker, '2026-12');
+  assert.equal(importedRecord?.id, 'expense-card-marked');
+  const matches = findStatementMatches(transaction, records, {
+    kind: 'card',
+    cardId: 'card-1',
+    importedRecordId: importedRecord?.id,
+  });
+  assert.deepEqual(matches.map((match) => match.id), ['expense-card-marked']);
+  assert.equal(defaultStatementDecision({
+    matches,
+    duplicatedInFile: false,
+    importedBefore: true,
+  }), 'ignore');
+});
+
+test('card purchase associations require one exact candidate', () => {
+  const transaction = itemAt(parseStatementText(
+    'date,description,amount\n2026-12-14,Mercado,25.00',
+    {
+      format: 'csv',
+      kind: 'card',
+      accountId: 'synthetic-card',
+      cardPurchaseSign: 'positive',
+    },
+  ).transactions, 0);
+  const records = [
+    {
+      id: 'expense-card-a',
+      kind: 'expense' as const,
+      name: 'Mercado',
+      amount: 25,
+      cardId: 'card-1',
+      occurredAt: '2026-12-14',
+      payments: [],
+    },
+    {
+      id: 'expense-card-b',
+      kind: 'expense' as const,
+      name: 'Mercado',
+      amount: 25,
+      cardId: 'card-1',
+      occurredAt: '2026-12-14',
+      payments: [],
+    },
+  ] as Parameters<typeof findStatementMatches>[1];
+  const options = { kind: 'card' as const, cardId: 'card-1' };
+  const ambiguousMatches = findStatementMatches(transaction, records, options);
+
+  assert.deepEqual(ambiguousMatches.map((match) => match.id), ['expense-card-a', 'expense-card-b']);
+  assert.equal(ambiguousMatches.every((match) => match.needsCardStatementAssociation), true);
+  assert.equal(defaultStatementDecision({
+    matches: ambiguousMatches,
+    duplicatedInFile: false,
+    importedBefore: false,
+  }), 'ignore');
+
+  const singleMatch = findStatementMatches(transaction, records.slice(0, 1), options);
+  assert.equal(singleMatch[0]?.needsCardStatementAssociation, true);
+  assert.equal(defaultStatementDecision({
+    matches: singleMatch,
+    duplicatedInFile: false,
+    importedBefore: false,
+  }), 'match:expense-card-a');
+  assert.equal(defaultStatementDecision({
+    matches: singleMatch.map((match) => ({ ...match, confidence: 'possible' as const })),
+    duplicatedInFile: false,
+    importedBefore: false,
+  }), 'ignore');
+});
+
 test('bulk apply only includes actionable rows that have been shown', () => {
   const rows = Array.from({ length: 51 }, (_, id) => ({
     id,
