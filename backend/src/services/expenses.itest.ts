@@ -176,6 +176,65 @@ async function createTestCard(userId: string, name: string) {
   });
 }
 
+test('reimporting a voided statement expense returns conflict and keeps the ledger voided', async () => {
+  const user = await createTestUser();
+  const statementImportKey = `arquivo-import:${'f'.repeat(64)}`;
+  let server: ReturnType<ReturnType<typeof createApp>['listen']> | undefined;
+  try {
+    const expense = await createExpense(user.id, parseCreateExpense({
+      name: 'Despesa de extrato sintética',
+      amount: 25,
+      category: 'outro',
+      frequency: 'unica',
+      date: day,
+      notes: `Importado por arquivo · ${statementImportKey}`,
+      statementImportKey,
+    }));
+    await archiveExpense(user.id, expense.id);
+    const archived = await prisma.expense.findUniqueOrThrow({ where: { id: expense.id } });
+
+    server = createApp({ logRequests: false }).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const response = await fetch(`${origin}/expenses`, {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        Cookie: `${AUTH_COOKIE_NAME}=${signAuthToken(user.id, 0)}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Despesa de extrato sintética',
+        amount: 25,
+        category: 'outro',
+        frequency: 'unica',
+        date: day,
+        notes: `Importado por arquivo · ${statementImportKey}`,
+        statementImportKey,
+      }),
+    });
+    const body = await response.json() as { error?: string };
+
+    assert.equal(response.status, 409);
+    assert.match(body.error ?? '', /anulad[oa]/i);
+    const after = await prisma.expense.findUniqueOrThrow({ where: { id: expense.id } });
+    assert.equal(after.statementImportKey, statementImportKey);
+    assert.equal(after.archivedAt?.getTime(), archived.archivedAt?.getTime());
+    assert.equal(after.voidedAt?.getTime(), archived.voidedAt?.getTime());
+    assert.equal(await prisma.expense.count({ where: { userId: user.id, statementImportKey } }), 1);
+    assert.equal(await prisma.expense.count({
+      where: { userId: user.id, statementImportKey, archivedAt: null },
+    }), 0);
+  } finally {
+    if (server) {
+      await new Promise<void>((resolve, reject) =>
+        server!.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+    await cleanup(user.id);
+  }
+});
+
 test('F01: a settled PIX one-off permits correcting a typo in amount but never changing payment method', async () => {
   const user = await createTestUser();
   try {

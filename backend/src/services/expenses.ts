@@ -291,6 +291,11 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
           select: { entryId: true, month: true },
         }),
       ]);
+      if (existingExpense?.archivedAt) {
+        throw conflict(
+          'Este lançamento importado foi anulado. Revise as despesas antes de importá-lo novamente',
+        );
+      }
       if (existingExpense) return existingExpense;
       if (existingEntry) {
         throw conflict('A referência do arquivo já pertence a uma entrada');

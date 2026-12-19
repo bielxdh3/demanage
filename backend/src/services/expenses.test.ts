@@ -254,6 +254,58 @@ test('createExpense rejects a statement key already linked to a same-user recurr
   assert.equal(paymentLookupUserId, userId);
 });
 
+test('createExpense rejects reimporting a statement expense that was voided', async (t) => {
+  const userId = 'synthetic-user';
+  const statementImportKey = `arquivo-import:${'f'.repeat(64)}`;
+  const today = todayKeyInSaoPaulo();
+  let createCalls = 0;
+  const archivedExpense = {
+    id: 'voided-expense',
+    archivedAt: new Date(`${today}T12:00:00.000Z`),
+  };
+  const fakeTransaction = {
+    $queryRaw: async () => [],
+    expense: {
+      findFirst: async () => archivedExpense,
+      create: async () => {
+        createCalls += 1;
+        return {};
+      },
+    },
+    entry: { findFirst: async () => null },
+    expensePayment: { findFirst: async () => null },
+    entryReceipt: { findFirst: async () => null },
+  };
+
+  const prismaInstance = prisma as unknown as Record<string, unknown>;
+  const transactionDescriptor = Object.getOwnPropertyDescriptor(prismaInstance, '$transaction');
+  Object.defineProperty(prismaInstance, '$transaction', {
+    configurable: true,
+    value: async (operation: (tx: unknown) => Promise<unknown>) => operation(fakeTransaction),
+  });
+  t.after(() => {
+    if (transactionDescriptor) {
+      Object.defineProperty(prismaInstance, '$transaction', transactionDescriptor);
+    } else {
+      Reflect.deleteProperty(prismaInstance, '$transaction');
+    }
+  });
+
+  await assert.rejects(
+    () => createExpense(userId, parseCreateExpense({
+      name: 'Despesa sintética anulada',
+      amount: 25,
+      category: 'outro',
+      frequency: 'unica',
+      date: today,
+      statementImportKey,
+    })),
+    (error: unknown) => error instanceof AppError &&
+      error.status === 409 && /anulad[oa]/i.test(error.message),
+  );
+  assert.equal(createCalls, 0);
+});
+
 test('update input keeps absent fields undefined', () => {
   const parsed = parseUpdateExpense({ name: 'Novo nome' });
   assert.equal(parsed.name, 'Novo nome');
