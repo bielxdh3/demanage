@@ -7,9 +7,12 @@ import test from 'node:test';
 import type { Entry, EntryReceipt } from '@/generated/prisma/client';
 import { Prisma } from '@/generated/prisma/client';
 import { AppError } from '@/http/errors';
+import { todayKeyInSaoPaulo } from '@/lib/civil-date';
+import { prisma } from '@/lib/prisma';
 
 import {
   assertEntryFrequencyTransition,
+  createEntry,
   parseCreateEntry,
   parseReceiptStateBody,
   parseUpdateEntry,
@@ -148,6 +151,58 @@ test('entry creation validates and recovers statement import keys', () => {
     status(() => parseCreateEntry({ ...base, statementImportKey: 'invalid' })),
     400,
   );
+});
+
+test('createEntry rejects reimporting a statement entry that was archived', async (t) => {
+  const userId = 'synthetic-user';
+  const statementImportKey = `arquivo-import:${'f'.repeat(64)}`;
+  const today = todayKeyInSaoPaulo();
+  let createCalls = 0;
+  const archivedEntry = {
+    id: 'archived-entry',
+    archivedAt: new Date(`${today}T12:00:00.000Z`),
+  };
+  const fakeTransaction = {
+    $queryRaw: async () => [],
+    entry: {
+      findFirst: async () => archivedEntry,
+      create: async () => {
+        createCalls += 1;
+        return {};
+      },
+    },
+    expense: { findFirst: async () => null },
+    expensePayment: { findFirst: async () => null },
+    entryReceipt: { findFirst: async () => null },
+  };
+
+  const prismaInstance = prisma as unknown as Record<string, unknown>;
+  const transactionDescriptor = Object.getOwnPropertyDescriptor(prismaInstance, '$transaction');
+  Object.defineProperty(prismaInstance, '$transaction', {
+    configurable: true,
+    value: async (operation: (tx: unknown) => Promise<unknown>) => operation(fakeTransaction),
+  });
+  t.after(() => {
+    if (transactionDescriptor) {
+      Object.defineProperty(prismaInstance, '$transaction', transactionDescriptor);
+    } else {
+      Reflect.deleteProperty(prismaInstance, '$transaction');
+    }
+  });
+
+  await assert.rejects(
+    () => createEntry(userId, parseCreateEntry({
+      name: 'Crédito sintético arquivado',
+      amount: 37.25,
+      type: 'outro',
+      frequency: 'unica',
+      date: today,
+      statementImportKey,
+    })),
+    (error: unknown) => error instanceof AppError &&
+      error.status === 409 && /arquivada/i.test(error.message),
+  );
+  assert.equal(createCalls, 0);
 });
 
 test('entry note updates accept null, preserve omitted notes and reject invalid or oversized text', () => {

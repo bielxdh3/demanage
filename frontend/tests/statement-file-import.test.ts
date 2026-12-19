@@ -243,6 +243,25 @@ test('CSV supports Brazilian amounts and positive card purchases', () => {
   assert.equal(second.direction, 'credit');
 });
 
+test('CSV keeps BRL rows and rejects foreign currencies declared per row', () => {
+  const result = parseStatementText([
+    'date,description,amount,currency',
+    '2026-12-14,Compra sintética BRL,-25.40,BRL',
+    '2026-12-15,Compra sintética USD,-10.00,USD',
+  ].join('\n'), {
+    format: 'csv',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.deepEqual(result.transactions.map((row) => [row.description, row.signedAmount]), [
+    ['Compra sintética BRL', '-25.40'],
+  ]);
+  assert.equal(result.errors.length, 1);
+  assert.equal(itemAt(result.errors, 0).rowNumber, 3);
+  assert.match(itemAt(result.errors, 0).message, /USD.*BRL/);
+});
+
 test('OFX statements in a foreign currency expose no importable transactions', () => {
   const result = parseStatementText(
     '<OFX><BANKMSGSRSV1><STMTTRS><CURDEF>\n  USD\n</CURDEF><BANKTRANLIST><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261214<TRNAMT>-25.40<FITID>usd-001<NAME>Mercado exemplo</STMTTRN></BANKTRANLIST></STMTTRS></BANKMSGSRSV1></OFX>',

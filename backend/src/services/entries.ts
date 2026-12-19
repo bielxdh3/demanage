@@ -309,7 +309,12 @@ export async function createEntry(userId: string, input: CreateEntryInput) {
           select: { entryId: true, month: true },
         }),
       ]);
-      if (existingEntry) return existingEntry;
+      if (existingEntry) {
+        if (existingEntry.archivedAt) {
+          throw conflict('A referência do arquivo já pertence a uma entrada arquivada');
+        }
+        return existingEntry;
+      }
       if (existingExpense) {
         throw conflict('A referência do arquivo já pertence a uma despesa');
       }

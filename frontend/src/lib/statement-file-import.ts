@@ -826,6 +826,7 @@ function parseCsv(contents: string, options: StatementParseOptions): StatementPa
   const amountColumn = columnIndex(headers, [
     'amount', 'amountbrl', 'valor', 'valorbrl', 'valorr', 'value', 'transactionamount', 'valortransacao',
   ]);
+  const currencyColumn = columnIndex(headers, ['currency', 'moeda']);
   const debitColumn = columnIndex(headers, ['debit', 'debito', 'debitamount', 'debitbrl', 'debitor', 'valordebito', 'saida', 'outflow']);
   const creditColumn = columnIndex(headers, ['credit', 'credito', 'creditamount', 'creditbrl', 'creditor', 'valorcredito', 'entrada', 'inflow']);
   const idColumn = columnIndex(headers, [
@@ -861,6 +862,14 @@ function parseCsv(contents: string, options: StatementParseOptions): StatementPa
       continue;
     }
     const cellAt = (index: number) => (index >= 0 ? cells[index] ?? '' : '');
+    const currency = cellAt(currencyColumn).replace(/\s+/g, '').toUpperCase();
+    if (currencyColumn >= 0 && currency !== 'BRL') {
+      errors.push({
+        rowNumber,
+        message: `Moeda ${currency || 'não informada'} não suportada no CSV; importe somente arquivos em BRL.`,
+      });
+      continue;
+    }
     let amount = cellAt(amountColumn);
     let direction = csvDirection(cellAt(directionColumn));
 
