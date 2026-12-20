@@ -149,6 +149,87 @@ test('OFX statement rows keep stable identities and signed BRL values', async ()
   assert.equal(second.direction, 'credit');
 });
 
+test('CSV DTPOSTED headers accept OFX compact date and datetime forms', () => {
+  const csv = [
+    'dtposted,description,amount',
+    '20261214,Data pura,-1.00',
+    '2026121412,Data com hora parcial,-2.00',
+    '202612141230,Data com hora e minuto,-3.00',
+    '20261214123000,Data com hora,-4.00',
+    '20261214123000.000,Data com fração,-5.00',
+    '20261214123000[-3:BRT],Data com fuso,-6.00',
+    '20261214123000.000[5.5:IST],Data com fuso fracionário,-7.00',
+  ].join('\n');
+
+  const result = parseStatementText(csv, {
+    format: 'csv',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.transactions.map((transaction) => transaction.date), [
+    '2026-12-14',
+    '2026-12-14',
+    '2026-12-14',
+    '2026-12-14',
+    '2026-12-14',
+    '2026-12-14',
+    '2026-12-14',
+  ]);
+});
+
+test('OFX DTPOSTED preserves its calendar date across valid precision and timezone forms', () => {
+  const ofx = [
+    '<OFX><BANKMSGSRSV1><STMTTRS><CURDEF>BRL</CURDEF><BANKTRANLIST>',
+    '<DTSTART>20261201000000[-3:BRT]<DTEND>20261231235959.000[-3:BRT]',
+    '<STMTTRN><DTPOSTED>20261214<TRNAMT>-1.00<FITID>synthetic-date<NAME>Data pura</STMTTRN>',
+    '<STMTTRN><DTPOSTED>2026121412<TRNAMT>-2.00<FITID>synthetic-hour<NAME>Data com hora parcial</STMTTRN>',
+    '<STMTTRN><DTPOSTED>202612141230<TRNAMT>-3.00<FITID>synthetic-minute<NAME>Data com hora e minuto</STMTTRN>',
+    '<STMTTRN><DTPOSTED>20261214123000<TRNAMT>-4.00<FITID>synthetic-time<NAME>Data com hora</STMTTRN>',
+    '<STMTTRN><DTPOSTED>20261214123000.000<TRNAMT>-5.00<FITID>synthetic-fraction<NAME>Data com fração</STMTTRN>',
+    '<STMTTRN><DTPOSTED>20261214123000[-3:BRT]<TRNAMT>-6.00<FITID>synthetic-zone<NAME>Data com fuso</STMTTRN>',
+    '<STMTTRN><DTPOSTED>20261214123000.000[5.5:IST]<TRNAMT>-7.00<FITID>synthetic-fractional-zone<NAME>Data com fuso fracionário</STMTTRN>',
+    '</BANKTRANLIST></STMTTRS></BANKMSGSRSV1></OFX>',
+  ].join('');
+
+  const result = parseStatementText(ofx, {
+    format: 'ofx',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.transactions.map((transaction) => transaction.date), [
+    '2026-12-14',
+    '2026-12-14',
+    '2026-12-14',
+    '2026-12-14',
+    '2026-12-14',
+    '2026-12-14',
+    '2026-12-14',
+  ]);
+});
+
+test('compact datetime imports reject time and timezone values outside OFX ranges', () => {
+  const csv = [
+    'dtposted,description,amount',
+    '20261214240000,Hora inválida,-1.00',
+    '20261214126000,Minuto inválido,-2.00',
+    '20261214123061,Segundo inválido,-3.00',
+    '20261214123000.000[-13:BRT],Fuso inválido,-4.00',
+  ].join('\n');
+
+  const result = parseStatementText(csv, {
+    format: 'csv',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.deepEqual(result.transactions, []);
+  assert.deepEqual(result.errors.map((error) => error.rowNumber), [2, 3, 4, 5]);
+});
+
 test('OFX treats points as decimal and rejects amounts with nonzero sub-cent precision', () => {
   const ofx = [
     '<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST>',

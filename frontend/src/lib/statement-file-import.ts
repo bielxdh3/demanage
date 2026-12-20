@@ -398,16 +398,31 @@ function parseDate(value: string) {
   let day: number;
 
   const iso = trimmed.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:$|[T\s])/i);
-  const compact = trimmed.match(/^(\d{4})(\d{2})(\d{2})(?:$|T|\s|\[)/i);
+  const ofxCompact = trimmed.match(
+    /^(\d{4})(\d{2})(\d{2})(?:(\d{2})(?:(\d{2})(?:(\d{2})(?:\.(\d{3}))?)?)?)?(?:\s*\[([+-]?\d{1,2}(?:\.\d{1,2})?)(?::([A-Z][A-Z0-9_-]{0,15}))?\])?$/i,
+  );
+  const compactPrefix = trimmed.match(/^(\d{4})(\d{2})(\d{2})(?:$|T|\s|\[)/i);
   const brazilian = trimmed.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:$|\s)/);
   if (iso) {
     year = Number(iso[1]);
     month = Number(iso[2]);
     day = Number(iso[3]);
-  } else if (compact) {
-    year = Number(compact[1]);
-    month = Number(compact[2]);
-    day = Number(compact[3]);
+  } else if (ofxCompact) {
+    year = Number(ofxCompact[1]);
+    month = Number(ofxCompact[2]);
+    day = Number(ofxCompact[3]);
+    if (
+      Number(ofxCompact[4] ?? 0) > 23 ||
+      Number(ofxCompact[5] ?? 0) > 59 ||
+      Number(ofxCompact[6] ?? 0) > 60 ||
+      Math.abs(Number(ofxCompact[8] ?? 0)) > 12
+    ) {
+      return null;
+    }
+  } else if (compactPrefix) {
+    year = Number(compactPrefix[1]);
+    month = Number(compactPrefix[2]);
+    day = Number(compactPrefix[3]);
   } else if (brazilian) {
     day = Number(brazilian[1]);
     month = Number(brazilian[2]);
@@ -743,7 +758,7 @@ function parseOfx(contents: string, options: StatementParseOptions): StatementPa
     }
     const postedDate = ofxField(block, 'DTPOSTED');
     rows.push({
-      date: postedDate.slice(0, 8),
+      date: postedDate,
       description: ofxField(block, 'NAME') || ofxField(block, 'MEMO'),
       amount: ofxField(block, 'TRNAMT'),
       transactionId: ofxField(block, 'FITID') || undefined,
