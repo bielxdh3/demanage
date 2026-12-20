@@ -28,6 +28,7 @@ test('authenticated API links a card purchase marker without creating a cash pay
   let server: ReturnType<ReturnType<typeof createApp>['listen']> | undefined;
   try {
     const card = await createTestCard(users[0].id, 'Synthetic card');
+    const otherCard = await createTestCard(users[0].id, 'Synthetic replacement card');
     const expense = await createExpense(users[0].id, parseCreateExpense({
       name: 'Mercado',
       amount: 25,
@@ -46,6 +47,7 @@ test('authenticated API links a card purchase marker without creating a cash pay
       expectedAmountCents: number,
       key = statementImportKey,
       expenseId = expense.id,
+      expectedCardId = card.id,
     ) => {
       const response = await fetch(`${origin}/expenses/${expenseId}/statement-import-key`, {
         method: 'POST',
@@ -54,7 +56,7 @@ test('authenticated API links a card purchase marker without creating a cash pay
           ...(userId ? { Cookie: `${AUTH_COOKIE_NAME}=${signAuthToken(userId, 0)}` } : {}),
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ statementImportKey: key, expectedAmountCents }),
+        body: JSON.stringify({ statementImportKey: key, expectedAmountCents, expectedCardId }),
       });
       const data = response.headers.get('content-type')?.includes('application/json')
         ? await response.json() as Record<string, unknown>
@@ -71,6 +73,29 @@ test('authenticated API links a card purchase marker without creating a cash pay
       null,
     );
     assert.equal(await prisma.expensePayment.count({ where: { expenseId: expense.id } }), 0);
+
+    const movedExpense = await createExpense(users[0].id, parseCreateExpense({
+      name: 'Compra movida entre cartões',
+      amount: 25,
+      category: 'outro',
+      frequency: 'unica',
+      cardId: card.id,
+      date: '2026-12-14',
+    }));
+    await updateExpense(users[0].id, movedExpense.id, parseUpdateExpense({ cardId: otherCard.id }));
+    const staleCardRequest = await request(
+      users[0].id,
+      2500,
+      `arquivo-import:${'d'.repeat(64)}`,
+      movedExpense.id,
+      card.id,
+    );
+    assert.equal(staleCardRequest.status, 409);
+    assert.match(String(staleCardRequest.data.error), /revise novamente a sugestão/i);
+    assert.equal(
+      (await prisma.expense.findUniqueOrThrow({ where: { id: movedExpense.id } })).statementImportKey,
+      null,
+    );
 
     const longNotesExpense = await createExpense(users[0].id, parseCreateExpense({
       name: 'Compra com observação longa',

@@ -237,6 +237,7 @@ async function runReopenScenario({
         'reconciling a card purchase should persist its key on the existing expense',
       );
       assert.equal(statementKeyRequests[0]?.expectedAmountCents, 2500);
+      assert.equal(statementKeyRequests[0]?.expectedCardId, 'card-1');
       assert.match(String(statementKeyRequests[0]?.statementImportKey), /^arquivo-import:[a-f0-9]{64}$/);
       assert.equal(paymentRequests.length, 0, 'card reconciliation must not create a cash payment');
     } else {

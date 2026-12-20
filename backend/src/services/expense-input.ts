@@ -172,5 +172,7 @@ export function parseStatementImportKeyBody(body: Record<string, unknown>) {
     throw badRequest('Valor revisado em centavos inválido');
   }
 
-  return { statementImportKey, expectedAmountCents };
+  const expectedCardId = parseRequiredText(body.expectedCardId, 100, 'Cartão revisado inválido');
+
+  return { statementImportKey, expectedAmountCents, expectedCardId };
 }

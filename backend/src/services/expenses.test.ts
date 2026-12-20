@@ -11,6 +11,7 @@ import { prisma } from '@/lib/prisma';
 import {
   parseCreateExpense,
   parsePayExpenseBody,
+  parseStatementImportKeyBody,
   parseUpdateExpense,
 } from './expense-input';
 import {
@@ -20,6 +21,7 @@ import {
   createExpense,
   existingSplitInputs,
   isSafeOneOffCashCorrection,
+  linkCardPurchaseStatementKey,
   projectedRecurringEndAt,
   requiresVersionedCardProjection,
   serializeExpense,
@@ -366,6 +368,92 @@ test('pay body requires a positive integer expected amount for statement imports
     status(() => parsePayExpenseBody({ month: '2026-09', statementImportKey, expectedAmountCents: 40.5 })),
     400,
   );
+});
+
+test('card statement association body requires the reviewed card identity', () => {
+  const statementImportKey = `arquivo-import:${'b'.repeat(64)}`;
+
+  assert.deepEqual(
+    parseStatementImportKeyBody({
+      statementImportKey,
+      expectedAmountCents: 2500,
+      expectedCardId: 'card-reviewed',
+    }),
+    { statementImportKey, expectedAmountCents: 2500, expectedCardId: 'card-reviewed' },
+  );
+  assert.equal(
+    status(() => parseStatementImportKeyBody({ statementImportKey, expectedAmountCents: 2500 })),
+    400,
+  );
+});
+
+test('card statement association rejects a purchase moved after review under the user lock', async (t) => {
+  const userId = 'synthetic-user';
+  const statementImportKey = `arquivo-import:${'a'.repeat(64)}`;
+  const expense = {
+    id: 'synthetic-expense',
+    userId,
+    cardId: 'card-current',
+    amount: 25,
+    frequency: 'unica',
+    isInvoice: false,
+    notes: null,
+    statementImportKey: null,
+    splits: [],
+  };
+  let lockAcquired = false;
+  let lockUserId: string | undefined;
+  let updateCalls = 0;
+  const fakeTransaction = {
+    $queryRaw: async (...args: unknown[]) => {
+      lockUserId = args[1] as string;
+      lockAcquired = lockUserId === userId;
+      return [];
+    },
+    expense: {
+      findFirst: async () => {
+        assert.equal(lockAcquired, true);
+        return expense;
+      },
+      findFirstOrThrow: async () => expense,
+      update: async () => {
+        updateCalls += 1;
+        return expense;
+      },
+    },
+    entry: { findFirst: async () => null },
+    expensePayment: { findFirst: async () => null },
+    entryReceipt: { findFirst: async () => null },
+  };
+
+  const prismaInstance = prisma as unknown as Record<string, unknown>;
+  const transactionDescriptor = Object.getOwnPropertyDescriptor(prismaInstance, '$transaction');
+  Object.defineProperty(prismaInstance, '$transaction', {
+    configurable: true,
+    value: async (operation: (tx: unknown) => Promise<unknown>) => operation(fakeTransaction),
+  });
+  t.after(() => {
+    if (transactionDescriptor) {
+      Object.defineProperty(prismaInstance, '$transaction', transactionDescriptor);
+    } else {
+      Reflect.deleteProperty(prismaInstance, '$transaction');
+    }
+  });
+
+  await assert.rejects(
+    () => Reflect.apply(linkCardPurchaseStatementKey, undefined, [
+      userId,
+      expense.id,
+      statementImportKey,
+      2500,
+      'card-reviewed',
+    ]),
+    (error: unknown) => error instanceof AppError &&
+      error.status === 409 &&
+      /revise novamente a sugestão/i.test(error.message),
+  );
+  assert.equal(lockUserId, userId);
+  assert.equal(updateCalls, 0);
 });
 
 test('F01: paid one-off cash cannot be repriced or moved to a card', () => {

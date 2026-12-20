@@ -159,10 +159,12 @@ export async function linkCardPurchaseStatementKey(
   id: string,
   statementImportKey: string,
   expectedAmountCents: number,
+  expectedCardId: string,
 ) {
   const { data } = await api.post<ApiExpense>(`/expenses/${id}/statement-import-key`, {
     statementImportKey,
     expectedAmountCents,
+    expectedCardId,
   });
   return mapExpenseToLocal(data);
 }

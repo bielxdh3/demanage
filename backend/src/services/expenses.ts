@@ -979,6 +979,7 @@ export async function linkCardPurchaseStatementKey(
   id: string,
   statementImportKey: string,
   expectedAmountCents: number,
+  expectedCardId: string,
 ) {
   return withUserWriteLockTransaction(userId, async (tx) => {
     const existing = await tx.expense.findFirst({
@@ -991,6 +992,12 @@ export async function linkCardPurchaseStatementKey(
       existing.splits.some((split) => split.kind === 'card');
     if (!hasCardComponent || existing.isInvoice || existing.frequency !== 'unica') {
       throw conflict('A referência do arquivo só pode ser vinculada a uma compra avulsa do cartão');
+    }
+    const cardStillMatches = existing.splits.length > 0
+      ? existing.splits.some((split) => split.kind === 'card' && split.cardId === expectedCardId)
+      : existing.cardId === expectedCardId;
+    if (!cardStillMatches) {
+      throw conflict('O cartão da compra mudou desde a revisão do arquivo. Atualize as despesas e revise novamente a sugestão');
     }
     if (Math.round(Number(existing.amount) * 100) !== expectedAmountCents) {
       throw conflict('O valor da compra mudou desde a revisão do arquivo. Atualize as despesas e tente novamente');

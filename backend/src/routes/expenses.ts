@@ -45,12 +45,13 @@ router.post('/:id/pay', async (req, res) => {
 });
 
 router.post('/:id/statement-import-key', async (req, res) => {
-  const { statementImportKey, expectedAmountCents } = parseStatementImportKeyBody(bodyOf(req));
+  const { statementImportKey, expectedAmountCents, expectedCardId } = parseStatementImportKeyBody(bodyOf(req));
   const expense = await linkCardPurchaseStatementKey(
     requireUserId(req),
     paramOf(req),
     statementImportKey,
     expectedAmountCents,
+    expectedCardId,
   );
   res.json(serializeExpense(expense));
 });

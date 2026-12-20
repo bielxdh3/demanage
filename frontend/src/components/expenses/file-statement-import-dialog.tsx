@@ -581,7 +581,7 @@ export function FileStatementImportDialog({
               refreshExpenses = true;
               const expectedAmountCents = toCents(Math.abs(Number(row.transaction.signedAmount)));
               if (match.needsCardStatementAssociation) {
-                await linkCardPurchaseStatementKey(match.id, row.marker, expectedAmountCents);
+                await linkCardPurchaseStatementKey(match.id, row.marker, expectedAmountCents, cardId);
               } else {
                 await markExpensePaid(
                   match.id,
