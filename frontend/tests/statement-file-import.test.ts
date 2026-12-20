@@ -64,6 +64,31 @@ test('OFX byte imports honor declared Windows-1252 before computing fallback ide
   );
 });
 
+test('OFX byte imports accept declared US-ASCII without a charset', () => {
+  const ofx = [
+    'OFXHEADER:100',
+    'DATA:OFXSGML',
+    'VERSION:102',
+    'ENCODING:USASCII',
+    'SECURITY:NONE',
+    'OLDFILEUID:NONE',
+    'NEWFILEUID:NONE',
+    '<OFX><BANKMSGSRSV1><STMTTRS><CURDEF>BRL</CURDEF>',
+    '<BANKACCTFROM><BANKID>0001<ACCTID>synthetic-account<BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261214<TRNAMT>-25.40<NAME>Cafe exemplo</STMTTRN>',
+    '</BANKTRANLIST></STMTTRS></BANKMSGSRSV1></OFX>',
+  ].join('\n');
+
+  const result = parseStatementFileBytes(new TextEncoder().encode(ofx), {
+    format: 'ofx',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(itemAt(result.transactions, 0).description, 'Cafe exemplo');
+});
+
 test('CSV byte imports reject undeclared invalid UTF-8 instead of replacing accented text', () => {
   const prefix = new TextEncoder().encode('date,description,amount\n2026-12-14,Caf');
   const suffix = new TextEncoder().encode(' sintético,-12.50');

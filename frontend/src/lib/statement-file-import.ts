@@ -967,13 +967,14 @@ function statementFileEncoding(bytes: Uint8Array, format: StatementParseOptions[
   const charset = header.match(/(?:^|\r?\n)\s*CHARSET\s*:\s*([^\r\n]+)/i)?.[1]?.trim();
   const encoding = header.match(/(?:^|\r?\n)\s*ENCODING\s*:\s*([^\r\n]+)/i)?.[1]?.trim();
   const xmlEncoding = header.match(/<\?xml\b[^>]*\bencoding\s*=\s*["']([^"']+)["']/i)?.[1]?.trim();
+  const declaredAsciiWithoutCharset = /(?:^|\r?\n)\s*ENCODING\s*:\s*(?:US-?ASCII|ASCII)\s*(?:\r?\n|$)/i.test(header) && !charset;
   const declared = charset || encoding || xmlEncoding;
   let label = declared || 'utf-8';
-  if (declared === '65001') label = 'utf-8';
+  if (declaredAsciiWithoutCharset || declared === '65001') label = 'utf-8';
   else if (/^\d+$/.test(declared ?? '')) label = `windows-${declared}`;
   return {
     encoding: label,
-    declaredAsciiWithoutCharset: /(?:^|\r?\n)\s*ENCODING\s*:\s*(?:US-?ASCII|ASCII)\s*(?:\r?\n|$)/i.test(header) && !charset,
+    declaredAsciiWithoutCharset,
   };
 }
 
