@@ -255,10 +255,20 @@ export function FileStatementImportDialog({
         cardId: kind === 'card' ? cardId : undefined,
         importedRecordId: importedRecord?.id,
       });
+      const markedOccurrenceMonth =
+        importedRecord?.payments?.find((payment) => payment.statementImportKey === row.marker)?.month ??
+        importedRecord?.receipts?.find((receipt) => receipt.statementImportKey === row.marker)?.month;
+      const markedOccurrenceKey = importedRecord && markedOccurrenceMonth
+        ? statementMatchOccurrenceKey({
+          id: importedRecord.id,
+          occurrenceMonth: markedOccurrenceMonth,
+        })
+        : undefined;
       const base = {
         ...row,
         matches,
         importedRecord,
+        markedOccurrenceKey,
         duplicatedInFile,
         importedBefore: Boolean(importedRecord),
         outcome: outcomes[row.key],
@@ -273,7 +283,9 @@ export function FileStatementImportDialog({
         });
       }
       if (row.importedBefore) {
-        const importedMatch = matches[0];
+        const importedMatch = row.markedOccurrenceKey
+          ? matches.find((match) => statementMatchOccurrenceKey(match) === row.markedOccurrenceKey)
+          : matches[0];
         return importedMatch ? statementMatchOccurrenceKey(importedMatch) : undefined;
       }
       if (row.duplicatedInFile || isCardCredit(row, kind)) return undefined;
@@ -288,13 +300,13 @@ export function FileStatementImportDialog({
       const selectedMatch = findStatementMatch(matches, suggested);
       return selectedMatch ? statementMatchOccurrenceKey(selectedMatch) : undefined;
     }, (row) => {
-      if (row.outcome?.state !== 'reconciled' || !row.outcome.recordId || !row.outcome.occurrenceMonth) {
-        return undefined;
+      if (row.outcome?.state === 'reconciled' && row.outcome.recordId && row.outcome.occurrenceMonth) {
+        return statementMatchOccurrenceKey({
+          id: row.outcome.recordId,
+          occurrenceMonth: row.outcome.occurrenceMonth,
+        });
       }
-      return statementMatchOccurrenceKey({
-        id: row.outcome.recordId,
-        occurrenceMonth: row.outcome.occurrenceMonth,
-      });
+      return row.markedOccurrenceKey;
     });
     return allocated.map((base): ReviewRow => {
       const savedDecision = decisions[base.key];
