@@ -7,6 +7,7 @@ import {
   findStatementImportRecord,
   findStatementMatches,
   getStatementRowsToApply,
+  parseStatementFileBytes,
   parseStatementText,
   reserveStatementMatches,
   statementMatchDecision,
@@ -19,6 +20,67 @@ function itemAt<T>(items: readonly T[], index: number): T {
   assert.ok(item, `Expected an item at index ${index}`);
   return item;
 }
+
+test('OFX byte imports honor declared Windows-1252 before computing fallback identity', () => {
+  const bodyPrefix = [
+    '<OFX><BANKMSGSRSV1><STMTTRS><CURDEF>BRL</CURDEF>',
+    '<BANKACCTFROM><BANKID>0001<ACCTID>synthetic-account<BANKTRANLIST>',
+    '<STMTTRN><DTPOSTED>20261214<TRNAMT>-25.40<NAME>Farm',
+  ].join('');
+  const bodySuffix = 'cia sintetica</STMTTRN></BANKTRANLIST></STMTTRS></BANKMSGSRSV1></OFX>';
+  const legacyPrefix = new TextEncoder().encode([
+    'OFXHEADER:100',
+    'DATA:OFXSGML',
+    'VERSION:102',
+    'ENCODING:USASCII',
+    'CHARSET:1252',
+    'SECURITY:NONE',
+    'OLDFILEUID:NONE',
+    'NEWFILEUID:NONE',
+    `${bodyPrefix}`,
+  ].join('\n'));
+  const legacySuffix = new TextEncoder().encode(bodySuffix);
+  const legacyBytes = new Uint8Array(legacyPrefix.length + 1 + legacySuffix.length);
+  legacyBytes.set(legacyPrefix);
+  legacyBytes[legacyPrefix.length] = 0xe1;
+  legacyBytes.set(legacySuffix, legacyPrefix.length + 1);
+
+  const options = {
+    format: 'ofx' as const,
+    kind: 'bank' as const,
+    accountId: 'synthetic-account',
+  };
+  const legacy = parseStatementFileBytes(legacyBytes, options);
+  const utf8 = parseStatementFileBytes(
+    new TextEncoder().encode(`${bodyPrefix}á${bodySuffix}`),
+    options,
+  );
+
+  assert.deepEqual(legacy.errors, []);
+  assert.equal(itemAt(legacy.transactions, 0).description, 'Farmácia sintetica');
+  assert.equal(
+    itemAt(legacy.transactions, 0).recordIdentity,
+    itemAt(utf8.transactions, 0).recordIdentity,
+  );
+});
+
+test('CSV byte imports reject undeclared invalid UTF-8 instead of replacing accented text', () => {
+  const prefix = new TextEncoder().encode('date,description,amount\n2026-12-14,Caf');
+  const suffix = new TextEncoder().encode(' sintético,-12.50');
+  const bytes = new Uint8Array(prefix.length + 1 + suffix.length);
+  bytes.set(prefix);
+  bytes[prefix.length] = 0xe9;
+  bytes.set(suffix, prefix.length + 1);
+
+  assert.throws(
+    () => parseStatementFileBytes(bytes, {
+      format: 'csv',
+      kind: 'bank',
+      accountId: 'synthetic-account',
+    }),
+    /codifica[cç][aã]o.*UTF-8/i,
+  );
+});
 
 test('statement match decisions satisfy the row decision contract', () => {
   const decision: StatementRowDecision = statementMatchDecision({

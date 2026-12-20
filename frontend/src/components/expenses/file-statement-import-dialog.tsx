@@ -44,7 +44,7 @@ import {
   findStatementImportRecord,
   findStatementMatches,
   getStatementRowsToApply,
-  parseStatementText,
+  parseStatementFileBytes,
   reserveStatementMatches,
   type StatementMatch,
   statementMatchDecision,
@@ -437,8 +437,7 @@ export function FileStatementImportDialog({
     setDecisions({});
     setOutcomes({});
     try {
-      const contents = await file.text();
-      const result = parseStatementText(contents, {
+      const result = parseStatementFileBytes(new Uint8Array(await file.arrayBuffer()), {
         format,
         kind,
         accountId: stableAccountId,

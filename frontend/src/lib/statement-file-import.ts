@@ -958,6 +958,42 @@ export function parseStatementText(
     : parseCsv(contents, options);
 }
 
+function statementFileEncoding(bytes: Uint8Array, format: StatementParseOptions['format']) {
+  if (format !== 'ofx') return { encoding: 'utf-8', declaredAsciiWithoutCharset: false };
+
+  const header = new TextDecoder('windows-1252')
+    .decode(bytes.subarray(0, 4096))
+    .replace(/^\uFEFF/, '');
+  const charset = header.match(/(?:^|\r?\n)\s*CHARSET\s*:\s*([^\r\n]+)/i)?.[1]?.trim();
+  const encoding = header.match(/(?:^|\r?\n)\s*ENCODING\s*:\s*([^\r\n]+)/i)?.[1]?.trim();
+  const xmlEncoding = header.match(/<\?xml\b[^>]*\bencoding\s*=\s*["']([^"']+)["']/i)?.[1]?.trim();
+  const declared = charset || encoding || xmlEncoding;
+  let label = declared || 'utf-8';
+  if (declared === '65001') label = 'utf-8';
+  else if (/^\d+$/.test(declared ?? '')) label = `windows-${declared}`;
+  return {
+    encoding: label,
+    declaredAsciiWithoutCharset: /(?:^|\r?\n)\s*ENCODING\s*:\s*(?:US-?ASCII|ASCII)\s*(?:\r?\n|$)/i.test(header) && !charset,
+  };
+}
+
+export function parseStatementFileBytes(
+  bytes: Uint8Array,
+  options: StatementParseOptions,
+): StatementParseResult {
+  let contents: string;
+  try {
+    const { encoding, declaredAsciiWithoutCharset } = statementFileEncoding(bytes, options.format);
+    if (declaredAsciiWithoutCharset && bytes.some((byte) => byte > 0x7f)) {
+      throw new Error('O OFX declara ASCII, mas contém bytes fora de ASCII.');
+    }
+    contents = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('Não foi possível ler a codificação do arquivo. Salve o extrato como UTF-8 e tente novamente.');
+  }
+  return parseStatementText(contents, options);
+}
+
 export async function createStatementImportMarker(transaction: StatementTransaction) {
   if (!globalThis.crypto?.subtle) {
     throw new Error('Não foi possível gerar a referência segura desta movimentação.');
