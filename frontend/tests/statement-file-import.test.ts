@@ -149,6 +149,25 @@ test('OFX statement rows keep stable identities and signed BRL values', async ()
   assert.equal(second.direction, 'credit');
 });
 
+test('OFX treats points as decimal and rejects amounts with nonzero sub-cent precision', () => {
+  const ofx = [
+    '<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>BRL</CURDEF><BANKTRANLIST>',
+    '<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261214<TRNAMT>-1.230<FITID>synthetic-exact<NAME>Compra sintética</STMTTRN>',
+    '<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261215<TRNAMT>-1.005<FITID>synthetic-sub-cent<NAME>Compra sintética</STMTTRN>',
+    '</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>',
+  ].join('');
+
+  const result = parseStatementText(ofx, {
+    format: 'ofx',
+    kind: 'bank',
+    accountId: 'synthetic-account',
+  });
+
+  assert.deepEqual(result.transactions.map((transaction) => transaction.signedAmount), ['-1.23']);
+  assert.deepEqual(result.errors.map((error) => error.rowNumber), [2]);
+  assert.match(itemAt(result.errors, 0).message, /precis[aã]o inv[aá]lida/i);
+});
+
 test('OFX rejects multiple source accounts that reuse a FITID', () => {
   const ofx = [
     '<OFX><BANKMSGSRSV1>',

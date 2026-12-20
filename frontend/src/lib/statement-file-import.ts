@@ -490,6 +490,21 @@ function parseMoney(value: string, allowZero = false) {
   return `${negative ? '-' : ''}${canonical}`;
 }
 
+function parseOfxMoney(value: string) {
+  const match = value.trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
+  if (!match) return { amount: null, precisionInvalid: false };
+
+  const sign = match[1] ?? '';
+  const whole = match[2] ?? '';
+  const fraction = match[3] ?? '';
+  if (/[1-9]/.test(fraction.slice(2))) return { amount: null, precisionInvalid: true };
+
+  return {
+    amount: parseMoney(`${sign}${whole}.${fraction.slice(0, 2).padEnd(2, '0')}`),
+    precisionInvalid: false,
+  };
+}
+
 function absoluteAmount(value: string) {
   return value.startsWith('-') ? value.slice(1) : value;
 }
@@ -550,9 +565,17 @@ function normalizeRows(
       continue;
     }
 
-    const amount = parseMoney(row.amount);
+    const parsedAmount = options.format === 'ofx'
+      ? parseOfxMoney(row.amount)
+      : { amount: parseMoney(row.amount), precisionInvalid: false };
+    const amount = parsedAmount.amount;
     if (!amount) {
-      errors.push({ rowNumber: row.rowNumber, message: 'Valor inválido ou igual a zero.' });
+      errors.push({
+        rowNumber: row.rowNumber,
+        message: parsedAmount.precisionInvalid
+          ? 'Precisão inválida: o valor não cabe exatamente em centavos.'
+          : 'Valor inválido ou igual a zero.',
+      });
       continue;
     }
 
