@@ -153,12 +153,29 @@ function transactionCardFields(record: PluggyRecord) {
         ? card.installmentNumber
         : null,
     totalInstallments:
-      typeof card.totalInstallments === 'number' ? card.totalInstallments : null,
-    totalAmount:
-      typeof card.totalAmount === 'number' ? card.totalAmount : null,
+      typeof card.totalInstallments === 'number'
+        ? card.totalInstallments
+        : null,
+    totalAmount: typeof card.totalAmount === 'number' ? card.totalAmount : null,
     purchaseDate:
       typeof card.purchaseDate === 'string' ? card.purchaseDate : null,
   };
+}
+
+function transactionPreviewKey(
+  record: PluggyRecord,
+  transaction: ReturnType<typeof normalizePluggyTransaction>,
+) {
+  return JSON.stringify([
+    transaction.date,
+    transaction.description,
+    transaction.signedAmount,
+    transaction.currency,
+    transaction.status,
+    transaction.billId,
+    typeof record.operationType === 'string' ? record.operationType : null,
+    transactionCardFields(record),
+  ]);
 }
 
 export async function getPluggyProviderPreview(userId: string) {
@@ -312,26 +329,74 @@ export async function createPluggyProviderPreview(
         accountMappings.set(account.id, mapping);
       }
 
-      evaluatedTransactions = snapshot.transactions.flatMap(
-        ({ accountId, records }) => {
-          const mapping = accountMappings.get(accountId);
-          if (!mapping) return [];
-          return records.map((record) => {
-            const transaction = normalizePluggyTransaction(
-              snapshot.itemId,
+      const consolidatedTransactions = new Map<
+        string,
+        {
+          accountId: string;
+          record: PluggyRecord;
+          transaction: ReturnType<typeof normalizePluggyTransaction>;
+          previewKey: string;
+          hasConflictingData: boolean;
+        }
+      >();
+      for (const { accountId, records } of snapshot.transactions) {
+        const mapping = accountMappings.get(accountId);
+        if (!mapping) continue;
+        for (const record of records) {
+          const transaction = normalizePluggyTransaction(
+            snapshot.itemId,
+            accountId,
+            record,
+          );
+          const previewKey = transactionPreviewKey(record, transaction);
+          const current = consolidatedTransactions.get(
+            transaction.providerImportKey,
+          );
+          if (!current) {
+            consolidatedTransactions.set(transaction.providerImportKey, {
               accountId,
               record,
-            );
-            const decision =
-              mapping.accountType === 'BANK' || mapping.accountType === 'CREDIT'
-                ? reconcileProviderTransaction(transaction, {
-                    accountType: mapping.accountType,
-                    cardId: mapping.cardId,
-                    existing,
-                  })
-                : { status: 'review' as const, candidates: [] };
-            return { accountId, record, transaction, decision };
-          });
+              transaction,
+              previewKey,
+              hasConflictingData: false,
+            });
+            continue;
+          }
+
+          const hasConflictingData =
+            current.hasConflictingData || current.previewKey !== previewKey;
+          if (previewKey < current.previewKey) {
+            consolidatedTransactions.set(transaction.providerImportKey, {
+              accountId,
+              record,
+              transaction,
+              previewKey,
+              hasConflictingData,
+            });
+          } else if (hasConflictingData && !current.hasConflictingData) {
+            consolidatedTransactions.set(transaction.providerImportKey, {
+              ...current,
+              hasConflictingData: true,
+            });
+          }
+        }
+      }
+
+      evaluatedTransactions = [...consolidatedTransactions.values()].map(
+        ({ accountId, record, transaction, hasConflictingData }) => {
+          const mapping = accountMappings.get(accountId);
+          if (!mapping)
+            throw serviceUnavailable('Conta do provedor incompleta');
+          const decision = hasConflictingData
+            ? { status: 'review' as const, candidates: [] }
+            : mapping.accountType === 'BANK' || mapping.accountType === 'CREDIT'
+              ? reconcileProviderTransaction(transaction, {
+                  accountType: mapping.accountType,
+                  cardId: mapping.cardId,
+                  existing,
+                })
+              : { status: 'review' as const, candidates: [] };
+          return { accountId, record, transaction, decision };
         },
       );
       const auditRows = evaluatedTransactions.map(

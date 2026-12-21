@@ -31,6 +31,7 @@ type Preview = (
 ) => Promise<{
   transactions: Array<{
     id: string;
+    amount: string;
     reconciliation: string;
     candidates: Array<{ id: string; kind: string }>;
   }>;
@@ -216,4 +217,62 @@ test('provider preview does not append duplicate audit rows for an unchanged sna
   await createPreview('synthetic-user', unchangedSnapshot, fake.database);
 
   assert.equal(fake.auditIds.size, 1);
+});
+
+test('provider preview consolidates the same identity returned on overlapping pages', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const fake = fakeDatabase([]);
+  const overlappingSnapshot = snapshot(['transaction-1']);
+  overlappingSnapshot.transactions.push({
+    accountId: 'synthetic-account',
+    records: [{ ...overlappingSnapshot.transactions[0].records[0] }],
+  });
+
+  const result = await createPreview(
+    'synthetic-user',
+    overlappingSnapshot,
+    fake.database,
+  );
+
+  assert.deepEqual(
+    result.transactions.map(({ id, reconciliation, candidates }) => [
+      id,
+      reconciliation,
+      candidates,
+    ]),
+    [['transaction-1', 'new', []]],
+  );
+  assert.equal(fake.auditIds.size, 1);
+});
+
+test('provider preview marks conflicting copies of one identity for review deterministically', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const fake = fakeDatabase([]);
+  const conflictingSnapshot = snapshot(['transaction-1']);
+  conflictingSnapshot.transactions[0].records[0].amount = 20;
+  conflictingSnapshot.transactions.push({
+    accountId: 'synthetic-account',
+    records: [
+      { ...conflictingSnapshot.transactions[0].records[0], amount: 10 },
+    ],
+  });
+
+  const result = await createPreview(
+    'synthetic-user',
+    conflictingSnapshot,
+    fake.database,
+  );
+
+  assert.deepEqual(
+    result.transactions.map(({ amount, reconciliation, candidates }) => [
+      amount,
+      reconciliation,
+      candidates,
+    ]),
+    [['-10.00', 'review', []]],
+  );
 });
