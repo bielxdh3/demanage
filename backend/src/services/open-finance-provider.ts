@@ -233,6 +233,7 @@ export async function createPluggyProviderPreview(
       voidedAt: true,
       providerImportKey: true,
       isInvoice: true,
+      splits: { select: { id: true } },
     },
   });
   const entries = await database.entry.findMany({
@@ -262,6 +263,7 @@ export async function createPluggyProviderPreview(
       cardId: expense.cardId,
       providerImportKey: expense.providerImportKey,
       isInvoice: expense.isInvoice,
+      hasPaymentSplits: expense.splits.length > 0,
       archivedAt: expense.archivedAt?.toISOString() ?? null,
       voidedAt: expense.voidedAt?.toISOString() ?? null,
     })),

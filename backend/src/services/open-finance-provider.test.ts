@@ -12,6 +12,8 @@ type LedgerRow = {
   frequency: 'unica' | 'mensal' | 'semanal';
   archived: boolean;
   voided: boolean;
+  amount: number;
+  hasPaymentSplits: boolean;
 };
 
 type Snapshot = {
@@ -62,6 +64,7 @@ function row(
   kind: LedgerRow['kind'],
   frequency: LedgerRow['frequency'],
   state?: 'archived' | 'voided',
+  options: { amount?: number; hasPaymentSplits?: boolean } = {},
 ): LedgerRow {
   return {
     id,
@@ -69,6 +72,8 @@ function row(
     frequency,
     archived: state === 'archived',
     voided: state === 'voided',
+    amount: options.amount ?? 10,
+    hasPaymentSplits: options.hasPaymentSplits ?? false,
   };
 }
 
@@ -118,10 +123,11 @@ function fakeDatabase(rows: LedgerRow[]) {
       )
       .map((record) => ({
         id: record.id,
-        amount: 10,
+        amount: record.amount,
         occurredAt: new Date('2026-12-10T12:00:00.000Z'),
         date: new Date('2026-12-10T12:00:00.000Z'),
         cardId: null,
+        splits: record.hasPaymentSplits ? [{ id: `${record.id}-split` }] : [],
         frequency: record.frequency,
         archivedAt: record.archived
           ? new Date('2026-12-11T12:00:00.000Z')
@@ -245,6 +251,39 @@ test('provider preview consolidates the same identity returned on overlapping pa
     [['transaction-1', 'new', []]],
   );
   assert.equal(fake.auditIds.size, 1);
+});
+
+test('provider preview does not suggest split expense totals or parts as exact bank matches', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const fake = fakeDatabase([
+    row('split-expense', 'expense', 'unica', undefined, {
+      amount: 100,
+      hasPaymentSplits: true,
+    }),
+  ]);
+  const splitSnapshot = snapshot(['full-expense-debit', 'cash-part-debit']);
+  splitSnapshot.transactions[0].records[0].amount = 100;
+  splitSnapshot.transactions[0].records[1].amount = 30;
+
+  const result = await createPreview(
+    'synthetic-user',
+    splitSnapshot,
+    fake.database,
+  );
+
+  assert.deepEqual(
+    result.transactions.map(({ amount, reconciliation, candidates }) => [
+      amount,
+      reconciliation,
+      candidates,
+    ]),
+    [
+      ['-100.00', 'new', []],
+      ['-30.00', 'new', []],
+    ],
+  );
 });
 
 test('provider preview marks conflicting copies of one identity for review deterministically', async () => {

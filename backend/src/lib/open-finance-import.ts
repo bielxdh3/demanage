@@ -151,6 +151,7 @@ export type ExistingLedgerRecord = {
   cardId: string | null;
   providerImportKey?: string | null;
   isInvoice?: boolean;
+  hasPaymentSplits?: boolean;
   archivedAt?: string | null;
   voidedAt?: string | null;
 };
@@ -222,6 +223,7 @@ export function reconcileProviderTransaction(
         (record) =>
           record.kind === 'expense' &&
           record.isInvoice === true &&
+          !record.hasPaymentSplits &&
           record.amountCents === amountCents &&
           record.date.slice(0, 10) === date &&
           !record.archivedAt &&
@@ -249,6 +251,7 @@ export function reconcileProviderTransaction(
         record.kind === expectedKind &&
         record.frequency === 'unica' &&
         !record.isInvoice &&
+        !record.hasPaymentSplits &&
         record.amountCents === amountCents &&
         record.date.slice(0, 10) === date &&
         !record.archivedAt &&
