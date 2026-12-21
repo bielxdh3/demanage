@@ -1,0 +1,14 @@
+# Pluggy server-side preview
+
+The backend contains a read-only Pluggy adapter for sandbox verification. It uses the Pluggy REST API from the server, reads every account page, follows the v2 transaction cursor, and reads every credit-card bill page. Provider client credentials are never accepted by an API request.
+
+The adapter stays disabled unless `OPEN_FINANCE_ENABLED=true`. For an authorized sandbox run, configure `OPEN_FINANCE_USER_ID`, `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET`, and `PLUGGY_ITEM_ID` in the backend environment. The configured item is restricted to that user. Never put the credentials in frontend configuration or logs.
+
+Authenticated endpoints:
+
+- `GET /open-finance/provider/preview` reads accounts, transactions, and bills, returns reconciliation suggestions, and writes only provider mapping and audit rows. It does not create or modify ledger records.
+- `PUT /open-finance/provider/accounts/:accountId/card` links a provider credit account to a Card owned by the authenticated user. Send `{ "cardId": "..." }` to link or `{ "cardId": null }` to unlink.
+
+Stable provider import keys and content fingerprints are stored separately from file-import keys. Exact posted BRL transactions can be suggested against one-off `Expense` or `Entry` rows for human review. Pending rows, ambiguous matches, card-account credits, unsupported currencies, and bank debits matching a card invoice remain unresolved. No provider result is written to the ledger by the preview endpoint.
+
+Unit tests use only synthetic provider responses. No real account, credential, or provider request is part of the default development flow. The real-provider acceptance gate in `plans.md` remains `[HUMAN]`.
