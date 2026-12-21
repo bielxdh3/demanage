@@ -44,6 +44,7 @@
     "jsonwebtoken": "^9.0.3",
     "module-alias": "^2.3.5",
     "oidc-provider": "9.16.1",
+    "openid-client": "6.9.1",
     "pg": "^8.23.1",
     "prisma": "7.10.1",
     "zod": "4.6.7"

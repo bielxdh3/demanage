@@ -8,7 +8,10 @@ import { errorHandler, notFoundHandler } from '@/http/errors';
 import { createLoginFailureLimiter } from '@/lib/login-failure-limiter';
 import { isAllowedBrowserOrigin } from '@/lib/request-origin';
 import { createMcpHttpRouter } from '@/mcp/http';
-import { csrfProtection, sessionCreationOrigin } from '@/middlewares/csrf-protection';
+import {
+  csrfProtection,
+  sessionCreationOrigin,
+} from '@/middlewares/csrf-protection';
 import { requestLogger } from '@/middlewares/request-logger';
 import { startOAuthArtifactCleanup } from '@/oauth/cleanup';
 import { getOAuthGrantSubject, oauthSettings } from '@/oauth/provider';
@@ -31,22 +34,30 @@ const AUTH_WRITE_PATHS = new Set([
   '/auth/trusted-device/challenge',
   '/auth/trusted-device/login',
   '/auth/trusted-device/revoke',
+  '/auth/virki/start',
+  '/auth/virki/link/start',
+  '/auth/virki/callback',
 ]);
 
 /** Browsing and reloading never consumes the mutation budget. The login/
  * recovery endpoints have their own stricter limiter below. */
 export function skipGeneralMutationLimit(method: string, path: string) {
   const canonicalPath = path.replace(/\/+$/, '').toLowerCase();
-  return ['GET', 'HEAD', 'OPTIONS'].includes(method) ||
-    AUTH_WRITE_PATHS.has(canonicalPath);
+  return (
+    ['GET', 'HEAD', 'OPTIONS'].includes(method) ||
+    AUTH_WRITE_PATHS.has(canonicalPath)
+  );
 }
 
 /** Keep a much larger but finite read budget (behind shared Tunnel peers),
  * while never locking out health checks and auth session restoration. */
 export function skipReadLimit(method: string, path: string) {
   const canonicalPath = path.replace(/\/+$/, '').toLowerCase();
-  return !['GET', 'HEAD'].includes(method) ||
-    canonicalPath === '/health' || canonicalPath === '/auth/me';
+  return (
+    !['GET', 'HEAD'].includes(method) ||
+    canonicalPath === '/health' ||
+    canonicalPath === '/auth/me'
+  );
 }
 
 /** Monta a aplicação Express sem iniciar o servidor (`listen` fica em server.ts). */
@@ -77,14 +88,18 @@ export function createApp({ logRequests = true }: CreateAppOptions = {}) {
         message: { error: 'Too many requests. Please try again later.' },
       }),
     );
-    app.use(rateLimit({
-      windowMs: FIFTEEN_MINUTES_MS,
-      limit: 1200,
-      skip: (req) => skipReadLimit(req.method, req.path),
-      standardHeaders: true,
-      legacyHeaders: false,
-      message: { error: 'Muitas consultas. Tente novamente em alguns minutos.' },
-    }));
+    app.use(
+      rateLimit({
+        windowMs: FIFTEEN_MINUTES_MS,
+        limit: 1200,
+        skip: (req) => skipReadLimit(req.method, req.path),
+        standardHeaders: true,
+        legacyHeaders: false,
+        message: {
+          error: 'Muitas consultas. Tente novamente em alguns minutos.',
+        },
+      }),
+    );
   }
 
   app.use((_req, res, next) => {
@@ -119,16 +134,26 @@ export function createApp({ logRequests = true }: CreateAppOptions = {}) {
   // The regular website routes retain their original CSRF protection.
   if (MCP_ENABLED) {
     const settings = oauthSettings();
-    app.use(createMcpHttpRouter({
-      verifyBearer: getOAuthGrantSubject,
-      resourceUrl: settings.resource,
-      issuerUrl: settings.issuer,
-      isProduction,
-    }));
+    app.use(
+      createMcpHttpRouter({
+        verifyBearer: getOAuthGrantSubject,
+        resourceUrl: settings.resource,
+        issuerUrl: settings.issuer,
+        isProduction,
+      }),
+    );
   }
   // Without an existing auth cookie, these browser requests can still set one.
   // Native clients with no browser headers retain the JSON API contract.
-  app.post(['/auth/login', '/auth/register', '/auth/recover-password'], sessionCreationOrigin);
+  app.post(
+    [
+      '/auth/login',
+      '/auth/register',
+      '/auth/recover-password',
+      '/auth/virki/start',
+    ],
+    sessionCreationOrigin,
+  );
   app.use(csrfProtection);
   app.use(express.json({ limit: '256kb' }));
 

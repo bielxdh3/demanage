@@ -31,6 +31,38 @@ const json = (body: string): RequestInit => ({
   body,
 });
 
+test('Virki sign-in is hidden and cannot start when its environment is absent', async () => {
+  const keys = [
+    'VIRKI_ISSUER',
+    'VIRKI_CLIENT_ID',
+    'VIRKI_CLIENT_SECRET',
+    'VIRKI_REDIRECT_URI',
+  ] as const;
+  const previous = keys.map((key) => process.env[key]);
+  for (const key of keys) delete process.env[key];
+
+  try {
+    await withServer(async (request) => {
+      const status = await request('/auth/virki/status');
+      assert.deepEqual(await status.json(), { enabled: false });
+
+      const start = await request('/auth/virki/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      assert.equal(start.status, 404);
+      assert.equal(start.headers.get('set-cookie'), null);
+    });
+  } finally {
+    keys.forEach((key, index) => {
+      const value = previous[index];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    });
+  }
+});
+
 test('createApp serves health without listening on its own', async () => {
   await withServer(async (request) => {
     const response = await request('/health');

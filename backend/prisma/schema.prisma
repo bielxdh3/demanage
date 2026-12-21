@@ -100,6 +100,8 @@ model User {
   trustedDeviceVersion  Int                @default(0)
   trustedProofFailures  Int                @default(0)
   trustedProofWindowAt  DateTime?
+  virkiIssuer           String?
+  virkiSubject          String?
   salary                Decimal            @default(0) @db.Decimal(12, 2)
   notes                 String?
   createdAt             DateTime           @default(now())
@@ -117,6 +119,20 @@ model User {
   patrimonySettings     PatrimonySettings?
   trustedLoginDevices   TrustedLoginDevice[]
   openFinanceConnection OpenFinanceConnection?
+
+  @@unique([virkiIssuer, virkiSubject])
+}
+
+model VirkiOidcFlow {
+  stateHash          String   @id @db.Char(64)
+  browserBindingHash String   @db.Char(64)
+  iv                 Bytes    @db.ByteA
+  ciphertext         Bytes    @db.ByteA
+  authTag            Bytes    @db.ByteA
+  expiresAt          DateTime
+  createdAt          DateTime @default(now())
+
+  @@index([expiresAt])
 }
 
 // Explicitly enrolled, high-entropy possession factor. Only the keyed hash

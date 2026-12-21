@@ -1,0 +1,221 @@
+import { randomBytes } from 'node:crypto';
+import { Router, type Request, type Response } from 'express';
+
+import { bodyOf, requireUserId } from '@/http/request';
+import { unauthorized } from '@/http/errors';
+import { setAuthCookie, signAuthToken } from '@/lib/auth';
+import { prisma } from '@/lib/prisma';
+import { requireAuth } from '@/middlewares/require-auth';
+import { strictBrowserOrigin } from '@/middlewares/csrf-protection';
+import { authenticate, parseCurrentPassword } from '@/services/auth';
+import { APP_URL } from '@/utils/var';
+
+import { getVirkiOidcConfig } from '../virki/config';
+import { createVirkiFlowStore } from '../virki/flow-store';
+import {
+  createVirkiOidcService,
+  type VirkiOidcConfig,
+  type VirkiOidcService,
+} from '../virki/oidc';
+import { createVirkiUserStore } from '../virki/user-store';
+
+const PREAUTH_COOKIE = '__Host-demanage-virki-preauth';
+const FLOW_MAX_AGE_MS = 10 * 60 * 1000;
+
+const virkiRoutes = Router();
+let cachedConfigKey: string | undefined;
+let cachedService: VirkiOidcService | undefined;
+
+virkiRoutes.use('/auth/virki', (_req, res, next) => {
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+
+function currentConfig() {
+  return getVirkiOidcConfig();
+}
+
+function serviceFor(config: VirkiOidcConfig) {
+  const key = JSON.stringify(config);
+  if (cachedConfigKey !== key || !cachedService) {
+    cachedConfigKey = key;
+    cachedService = createVirkiOidcService({
+      config,
+      flows: createVirkiFlowStore(),
+      users: createVirkiUserStore(),
+    });
+  }
+  return cachedService;
+}
+
+function cookieOptions() {
+  return {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'lax' as const,
+    path: '/',
+    maxAge: FLOW_MAX_AGE_MS,
+  };
+}
+
+function clearPreauthCookie(res: Response) {
+  const options = cookieOptions();
+  res.clearCookie(PREAUTH_COOKIE, {
+    httpOnly: options.httpOnly,
+    secure: options.secure,
+    sameSite: options.sameSite,
+    path: options.path,
+  });
+}
+
+function frontEndUrl(path: string, params?: Record<string, string>) {
+  const url = new URL(path, APP_URL ?? 'http://localhost:5180');
+  for (const [key, value] of Object.entries(params ?? {})) {
+    url.searchParams.set(key, value);
+  }
+  return url.href;
+}
+
+function redirectToLogin(res: Response, params: Record<string, string> = {}) {
+  clearPreauthCookie(res);
+  return res.redirect(303, frontEndUrl('/login', params));
+}
+
+function oneCookie(req: Request, name: string) {
+  const cookieHeader = req.get('cookie') ?? '';
+  const matches = cookieHeader
+    .split(';')
+    .map((part) => part.trim().split('=', 1)[0])
+    .filter((key) => key === name);
+  if (matches.length !== 1) return null;
+  const value: unknown = req.cookies?.[name];
+  return typeof value === 'string' && value ? value : null;
+}
+
+function callbackMatchesRequest(req: Request, config: VirkiOidcConfig) {
+  const expected = new URL(config.redirectUri);
+  const host = req.get('host');
+  return (
+    req.secure &&
+    host?.toLowerCase() === expected.host.toLowerCase() &&
+    req.path === expected.pathname
+  );
+}
+
+virkiRoutes.get('/auth/virki/status', (_req, res) => {
+  try {
+    res.json({ enabled: Boolean(currentConfig()) });
+  } catch {
+    res.json({ enabled: false });
+  }
+});
+
+virkiRoutes.post('/auth/virki/start', async (_req, res) => {
+  let config: VirkiOidcConfig | null;
+  try {
+    config = currentConfig();
+  } catch {
+    return res.status(503).json({ error: 'Login com Virki indisponível' });
+  }
+  if (!config)
+    return res.status(404).json({ error: 'Login com Virki indisponível' });
+
+  const binding = randomBytes(32).toString('base64url');
+  try {
+    const flow = await serviceFor(config).beginLogin(binding);
+    res.cookie(PREAUTH_COOKIE, binding, cookieOptions());
+    return res.json({ authorizationUrl: flow.authorizationUrl });
+  } catch {
+    return res
+      .status(503)
+      .json({ error: 'Não foi possível iniciar o login pelo Virki' });
+  }
+});
+
+virkiRoutes.post(
+  '/auth/virki/link/start',
+  requireAuth,
+  strictBrowserOrigin,
+  async (req, res) => {
+    let config: VirkiOidcConfig | null;
+    try {
+      config = currentConfig();
+    } catch {
+      return res.status(503).json({ error: 'Login com Virki indisponível' });
+    }
+    if (!config)
+      return res.status(404).json({ error: 'Login com Virki indisponível' });
+    if (!req.user) throw unauthorized();
+
+    const userId = requireUserId(req);
+    const user = await authenticate(
+      req.user.email,
+      parseCurrentPassword(bodyOf(req)),
+    );
+    if (user.id !== userId) throw unauthorized('Senha atual inválida');
+
+    const binding = randomBytes(32).toString('base64url');
+    try {
+      const flow = await serviceFor(config).beginLink(
+        user.id,
+        user.sessionVersion,
+        binding,
+      );
+      res.cookie(PREAUTH_COOKIE, binding, cookieOptions());
+      return res.json({ authorizationUrl: flow.authorizationUrl });
+    } catch {
+      return res
+        .status(503)
+        .json({ error: 'Não foi possível iniciar o vínculo com Virki' });
+    }
+  },
+);
+
+virkiRoutes.get('/auth/virki/callback', async (req, res) => {
+  let config: VirkiOidcConfig | null;
+  try {
+    config = currentConfig();
+  } catch {
+    return redirectToLogin(res, { virki: 'erro' });
+  }
+  if (!config || !callbackMatchesRequest(req, config)) {
+    return redirectToLogin(res, { virki: 'erro' });
+  }
+
+  const binding = oneCookie(req, PREAUTH_COOKIE);
+  if (!binding) return redirectToLogin(res, { virki: 'erro' });
+
+  try {
+    const callbackUrl = new URL(req.originalUrl, config.redirectUri).href;
+    const result = await serviceFor(config).completeCallback(
+      callbackUrl,
+      binding,
+    );
+    clearPreauthCookie(res);
+
+    if (result.kind === 'unlinked') {
+      return res.redirect(
+        303,
+        frontEndUrl('/login', {
+          virki: 'nao-vinculada',
+          ...(result.emailMatch ? { sugestao: 'conta-existente' } : {}),
+        }),
+      );
+    }
+
+    if (result.kind === 'linked') {
+      return res.redirect(303, frontEndUrl('/perfil', { virki: 'vinculada' }));
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: result.user.id },
+    });
+    if (!user) return redirectToLogin(res, { virki: 'erro' });
+    setAuthCookie(res, signAuthToken(user.id, user.sessionVersion), req);
+    return res.redirect(303, frontEndUrl('/'));
+  } catch {
+    return redirectToLogin(res, { virki: 'erro' });
+  }
+});
+
+export default virkiRoutes;

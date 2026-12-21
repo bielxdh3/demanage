@@ -6,9 +6,16 @@ import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
 
 const user = {
-  id: 'trusted-user', name: 'Trusted user', email: 'trusted@example.invalid',
-  hasRecoveryCode: true, salary: 0, salaryReceiveDay: null, notes: null,
-  createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+  id: 'trusted-user',
+  name: 'Trusted user',
+  email: 'trusted@example.invalid',
+  hasRecoveryCode: true,
+  virkiLinked: false,
+  salary: 0,
+  salaryReceiveDay: null,
+  notes: null,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
 };
 function success(config: InternalAxiosRequestConfig, data: unknown): AxiosResponse {
   return { config, data, status: 200, statusText: 'OK', headers: {} };

@@ -78,6 +78,7 @@ Checklist vivo das features. Agents devem **sempre** ler este arquivo e seguir a
 ## P1 — Segurança
 
 - [x] **Issue #84 — uso único atômico do código de recuperação (PR draft)** — Evitar corridas entre redefinições simultâneas com atualização condicional pelo hash do código original; rotação e revogação de sessões preservadas, com regressão concorrente e teste PostgreSQL. Implementação para revisão, sem merge ou deploy.
+- [x] **SSO OIDC com Virki (implementação local)** — Adicionar entrada opcional por Authorization Code + PKCE S256, client secret basic e escopos `openid profile email`; validar state, nonce e ID token; persistir fluxos cifrados com consumo único; autenticar por `iss` + `sub`; sugerir e-mail correspondente sem vínculo automático; confirmar vínculos pela senha local; emitir o cookie de sessão atual. O fluxo foi coberto por emissor OIDC simulado e permanece desligado sem as quatro variáveis de ambiente; sem configuração do Hub, merge ou deploy.
 
 ## P1 — Frontend
 

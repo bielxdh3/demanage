@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
 import { loginRedirect } from '@/lib/login-redirect';
 import { useAuthStore } from '@/stores/auth-store';
@@ -44,11 +45,38 @@ export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [virkiEnabled, setVirkiEnabled] = useState(false);
+  const [virkiStarting, setVirkiStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const virkiResult = new URLSearchParams(location.search).get('virki');
+  const virkiMessage =
+    virkiResult === 'nao-vinculada'
+      ? new URLSearchParams(location.search).get('sugestao') === 'conta-existente'
+        ? 'O e-mail verificado sugere uma conta existente. Entre com a senha local e confirme o vínculo em Perfil.'
+        : 'Esta conta ainda não está vinculada. Entre com sua senha e confirme o vínculo em Perfil.'
+      : virkiResult === 'erro'
+        ? 'Não foi possível concluir a entrada com Virki. Tente novamente ou use e-mail e senha.'
+        : null;
 
   useEffect(() => {
     void fetchMe();
   }, [fetchMe]);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .get<{ enabled: boolean }>('/auth/virki/status')
+      .then(({ data }) => {
+        if (active) setVirkiEnabled(data.enabled);
+      })
+      .catch(() => {
+        if (active) setVirkiEnabled(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   if (isLoading) return <AuthLoading />;
 
@@ -94,6 +122,26 @@ export function LoginPage() {
     }
   }
 
+  async function handleVirkiLogin() {
+    setError(null);
+    setVirkiStarting(true);
+    try {
+      const { data } = await api.post<{ authorizationUrl: string }>(
+        '/auth/virki/start',
+        {},
+      );
+      window.location.assign(data.authorizationUrl);
+    } catch (err) {
+      const message = isTransientFailure(err)
+        ? TRANSIENT_MESSAGE
+        : getApiErrorMessage(err, 'Não foi possível iniciar a entrada com Virki');
+      setError(message);
+      toast.error(message);
+    } finally {
+      setVirkiStarting(false);
+    }
+  }
+
   return (
     <AuthCard
       brandTitle='deManage'
@@ -112,6 +160,11 @@ export function LoginPage() {
     >
       <form onSubmit={handleSubmit}>
         <FieldGroup>
+          {virkiMessage ? (
+            <p role='status' className='text-sm text-muted-foreground'>
+              {virkiMessage}
+            </p>
+          ) : null}
           {error ? (
             <p role='alert' className='text-sm text-destructive'>
               {error}
@@ -147,12 +200,33 @@ export function LoginPage() {
               </Link>
             </FieldDescription>
           </Field>
-          <Button type='submit' className='w-full' disabled={submitting}>
+          {virkiEnabled ? (
+            <>
+              <Button
+                type='button'
+                variant='outline'
+                className='w-full'
+                disabled={submitting || virkiStarting}
+                onClick={() => void handleVirkiLogin()}
+              >
+                {virkiStarting ? <Spinner data-icon='inline-start' /> : null}
+                Entrar com Virki
+              </Button>
+              <FieldDescription>
+                A conta só é vinculada após confirmação com sua senha local.
+              </FieldDescription>
+            </>
+          ) : null}
+          <Button
+            type='submit'
+            className='w-full'
+            disabled={submitting || virkiStarting}
+          >
             {submitting ? <Spinner data-icon='inline-start' /> : null}
             Entrar
           </Button>
           <Button type='button' variant='outline' className='w-full'
-            disabled={submitting || !email.trim() || !password}
+            disabled={submitting || virkiStarting || !email.trim() || !password}
             onClick={() => void handleTrustedDeviceLogin()}>
             Entrar usando dispositivo confiável
           </Button>
