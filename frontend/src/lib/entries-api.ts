@@ -31,12 +31,14 @@ export type ApiEntry = {
     month: string;
     amount: string | number;
     receivedAt: string;
+    statementImportKey?: string | null;
   }>;
 };
 
 export type EntryPayload = {
   name: string;
   notes?: string | null;
+  statementImportKey?: string | null;
   amount: number;
   type: IncomeType;
   frequency: IncomeFrequency;
@@ -81,6 +83,7 @@ export function mapEntryToIncome(entry: ApiEntry): Income {
       month: receipt.month,
       amount: Number(receipt.amount),
       receivedAt: receipt.receivedAt,
+      statementImportKey: receipt.statementImportKey ?? null,
     })),
   };
 }
@@ -104,7 +107,12 @@ export async function setEntryReceiptState(
   id: string,
   month: string,
   state: EntryReceiptState,
-  options: { receivedOn?: string; expectedUpdatedAt?: string } = {},
+  options: {
+    receivedOn?: string;
+    expectedUpdatedAt?: string;
+    statementImportKey?: string;
+    expectedAmountCents?: number;
+  } = {},
 ) {
   const { data } = await api.post<ApiEntry>(`/entries/${id}/receipt-state`, {
     month,

@@ -39,6 +39,7 @@ CREATE TEMP TABLE "ExpensePayment" (
 	"month" TEXT NOT NULL,
 	"amount" DECIMAL(12,2) NOT NULL,
 	"paidAt" TIMESTAMP(3) NOT NULL,
+	"statementImportKey" TEXT,
 	"createdAt" TIMESTAMP(3) NOT NULL
 );
 
@@ -84,6 +85,7 @@ CREATE TEMP TABLE "EntryReceipt" (
 	"month" TEXT NOT NULL,
 	"amount" DECIMAL(12,2) NOT NULL,
 	"receivedAt" TIMESTAMP(3) NOT NULL,
+	"statementImportKey" TEXT,
 	"createdAt" TIMESTAMP(3) NOT NULL
 );
 
@@ -158,6 +160,6 @@ INSERT INTO "SalaryVersion" ("id", "entryId", "month", "amount", "receiveDay", "
 	('version-dec', 'entry-z-archived', '2026-12', 9999999999.99, 5, '2026-12-01 00:00:00.000'),
 	('version-nov', 'entry-z-archived', '2026-11', 1234567890.12, 4, '2026-11-01 00:00:00.000');
 
-INSERT INTO "EntryReceipt" ("id", "entryId", "month", "amount", "receivedAt", "createdAt") VALUES
-	('receipt-second', 'entry-z-archived', '2026-11', 0.20, '2026-11-08 12:00:00.000', '2026-11-08 12:00:00.000'),
-	('receipt-first', 'entry-z-archived', '2026-10', 0.10, '2026-11-08 12:00:00.000', '2026-11-07 12:00:00.000');
+INSERT INTO "EntryReceipt" ("id", "entryId", "month", "amount", "receivedAt", "statementImportKey", "createdAt") VALUES
+	('receipt-second', 'entry-z-archived', '2026-11', 0.20, '2026-11-08 12:00:00.000', NULL, '2026-11-08 12:00:00.000'),
+	('receipt-first', 'entry-z-archived', '2026-10', 0.10, '2026-11-08 12:00:00.000', NULL, '2026-11-07 12:00:00.000');

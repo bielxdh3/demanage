@@ -5,20 +5,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { AppError } from '@/http/errors';
+import { todayKeyInSaoPaulo } from '@/lib/civil-date';
+import { prisma } from '@/lib/prisma';
 
 import {
   parseCreateExpense,
   parsePayExpenseBody,
+  parseStatementImportKeyBody,
   parseUpdateExpense,
 } from './expense-input';
 import {
   assertExpenseFrequencyTransitionSafe,
   assertOneOffMutationSafe,
   cashAmountOf,
+  createExpense,
   existingSplitInputs,
   isSafeOneOffCashCorrection,
+  linkCardPurchaseStatementKey,
   projectedRecurringEndAt,
   requiresVersionedCardProjection,
+  serializeExpense,
 } from './expenses';
 
 function status(fn: () => unknown) {
@@ -30,6 +36,32 @@ function status(fn: () => unknown) {
   }
   return null;
 }
+
+test('serializeExpense returns payment import keys but keeps the expense key internal', () => {
+  const paymentImportKey = `arquivo-import:${'a'.repeat(64)}`;
+  const expense = {
+    id: 'expense-1',
+    amount: 12,
+    statementImportKey: null,
+    splits: [],
+    payments: [{
+      month: '2026-09',
+      amount: 12,
+      paidAt: new Date('2026-09-14T12:00:00.000Z'),
+      statementImportKey: paymentImportKey,
+    }, {
+      month: '2026-10',
+      amount: 8,
+      paidAt: new Date('2026-10-14T12:00:00.000Z'),
+      statementImportKey: null,
+    }],
+  } as unknown as Parameters<typeof serializeExpense>[0];
+
+  const serialized = serializeExpense(expense);
+  assert.equal('statementImportKey' in serialized, false);
+  assert.equal(serialized.payments?.[0]?.statementImportKey, paymentImportKey);
+  assert.equal('statementImportKey' in (serialized.payments?.[1] ?? {}), false);
+});
 
 test('schedule-only edits with historical versions must validate the full card cycle', () => {
   assert.equal(requiresVersionedCardProjection(true, false, 2, 'semanal'), true);
@@ -137,6 +169,145 @@ test('create input enforces required fields and category rules', () => {
   );
 });
 
+test('expense creation validates and recovers statement import keys', () => {
+  const marker = `arquivo-import:${'d'.repeat(64)}`;
+  const base = { name: 'Compra do extrato', amount: 10, category: 'outro' };
+
+  assert.equal(parseCreateExpense({ ...base, statementImportKey: marker }).statementImportKey, marker);
+  assert.equal(
+    parseCreateExpense({ ...base, notes: `Importado por arquivo · ${marker}` }).statementImportKey,
+    marker,
+  );
+  assert.equal(
+    status(() => parseCreateExpense({ ...base, statementImportKey: 'invalid' })),
+    400,
+  );
+});
+
+test('createExpense rejects a statement key already linked to a same-user recurring payment', async (t) => {
+  const userId = 'synthetic-user';
+  const statementImportKey = `arquivo-import:${'e'.repeat(64)}`;
+  const today = todayKeyInSaoPaulo();
+  let createCalls = 0;
+  let paymentLookupUserId: string | undefined;
+
+  const fakeTransaction = {
+    $queryRaw: async () => [],
+    expense: {
+      findFirst: async () => null,
+      create: async () => {
+        createCalls += 1;
+        return {
+          id: 'new-expense',
+          frequency: 'unica',
+          amount: 25,
+          createdAt: new Date(`${today}T12:00:00.000Z`),
+          occurredAt: new Date(`${today}T12:00:00.000Z`),
+        };
+      },
+      findUniqueOrThrow: async () => ({ id: 'new-expense' }),
+    },
+    entry: { findFirst: async () => null },
+    expensePayment: {
+      findFirst: async (args: {
+        where?: {
+          statementImportKey?: string;
+          expense?: { is?: { userId?: string } };
+        };
+      }) => {
+        paymentLookupUserId = args.where?.expense?.is?.userId;
+        return args.where?.statementImportKey === statementImportKey &&
+          paymentLookupUserId === userId
+          ? { expenseId: 'paid-recurring-expense', month: today.slice(0, 7) }
+          : null;
+      },
+      create: async () => ({}),
+    },
+    entryReceipt: { findFirst: async () => null },
+    expenseSplit: { deleteMany: async () => ({ count: 0 }) },
+  };
+
+  const prismaInstance = prisma as unknown as Record<string, unknown>;
+  const transactionDescriptor = Object.getOwnPropertyDescriptor(prismaInstance, '$transaction');
+  Object.defineProperty(prismaInstance, '$transaction', {
+    configurable: true,
+    value: async (operation: (tx: unknown) => Promise<unknown>) => operation(fakeTransaction),
+  });
+  t.after(() => {
+    if (transactionDescriptor) {
+      Object.defineProperty(prismaInstance, '$transaction', transactionDescriptor);
+    } else {
+      Reflect.deleteProperty(prismaInstance, '$transaction');
+    }
+  });
+
+  await assert.rejects(
+    () => createExpense(userId, parseCreateExpense({
+      name: 'Débito sintético repetido',
+      amount: 25,
+      category: 'outro',
+      frequency: 'unica',
+      date: today,
+      statementImportKey,
+    })),
+    (error: unknown) => error instanceof AppError && error.status === 409,
+  );
+  assert.equal(createCalls, 0);
+  assert.equal(paymentLookupUserId, userId);
+});
+
+test('createExpense rejects reimporting a statement expense that was voided', async (t) => {
+  const userId = 'synthetic-user';
+  const statementImportKey = `arquivo-import:${'f'.repeat(64)}`;
+  const today = todayKeyInSaoPaulo();
+  let createCalls = 0;
+  const archivedExpense = {
+    id: 'voided-expense',
+    archivedAt: new Date(`${today}T12:00:00.000Z`),
+  };
+  const fakeTransaction = {
+    $queryRaw: async () => [],
+    expense: {
+      findFirst: async () => archivedExpense,
+      create: async () => {
+        createCalls += 1;
+        return {};
+      },
+    },
+    entry: { findFirst: async () => null },
+    expensePayment: { findFirst: async () => null },
+    entryReceipt: { findFirst: async () => null },
+  };
+
+  const prismaInstance = prisma as unknown as Record<string, unknown>;
+  const transactionDescriptor = Object.getOwnPropertyDescriptor(prismaInstance, '$transaction');
+  Object.defineProperty(prismaInstance, '$transaction', {
+    configurable: true,
+    value: async (operation: (tx: unknown) => Promise<unknown>) => operation(fakeTransaction),
+  });
+  t.after(() => {
+    if (transactionDescriptor) {
+      Object.defineProperty(prismaInstance, '$transaction', transactionDescriptor);
+    } else {
+      Reflect.deleteProperty(prismaInstance, '$transaction');
+    }
+  });
+
+  await assert.rejects(
+    () => createExpense(userId, parseCreateExpense({
+      name: 'Despesa sintética anulada',
+      amount: 25,
+      category: 'outro',
+      frequency: 'unica',
+      date: today,
+      statementImportKey,
+    })),
+    (error: unknown) => error instanceof AppError &&
+      error.status === 409 && /anulad[oa]/i.test(error.message),
+  );
+  assert.equal(createCalls, 0);
+});
+
 test('update input keeps absent fields undefined', () => {
   const parsed = parseUpdateExpense({ name: 'Novo nome' });
   assert.equal(parsed.name, 'Novo nome');
@@ -160,11 +331,129 @@ test('update input keeps absent fields undefined', () => {
 });
 
 test('pay body needs a valid month', () => {
-  assert.equal(parsePayExpenseBody({ month: '2026-09' }), '2026-09');
+  assert.deepEqual(
+    parsePayExpenseBody({ month: '2026-09' }),
+    { month: '2026-09', statementImportKey: null },
+  );
   assert.equal(
     status(() => parsePayExpenseBody({ month: '2026-9' })),
     400,
   );
+});
+
+test('pay body validates a statement import key with its reviewed amount', () => {
+  const statementImportKey = `arquivo-import:${'b'.repeat(64)}`;
+  assert.deepEqual(
+    parsePayExpenseBody({ month: '2026-09', statementImportKey, expectedAmountCents: 4000 }),
+    { month: '2026-09', statementImportKey, expectedAmountCents: 4000 },
+  );
+  assert.equal(
+    status(() => parsePayExpenseBody({ month: '2026-09', statementImportKey: 'invalid' })),
+    400,
+  );
+});
+
+test('pay body requires a positive integer expected amount for statement imports', () => {
+  const statementImportKey = `arquivo-import:${'b'.repeat(64)}`;
+
+  assert.deepEqual(
+    parsePayExpenseBody({ month: '2026-09', statementImportKey, expectedAmountCents: 4000 }),
+    { month: '2026-09', statementImportKey, expectedAmountCents: 4000 },
+  );
+  assert.equal(
+    status(() => parsePayExpenseBody({ month: '2026-09', statementImportKey })),
+    400,
+  );
+  assert.equal(
+    status(() => parsePayExpenseBody({ month: '2026-09', statementImportKey, expectedAmountCents: 40.5 })),
+    400,
+  );
+});
+
+test('card statement association body requires the reviewed card identity', () => {
+  const statementImportKey = `arquivo-import:${'b'.repeat(64)}`;
+
+  assert.deepEqual(
+    parseStatementImportKeyBody({
+      statementImportKey,
+      expectedAmountCents: 2500,
+      expectedCardId: 'card-reviewed',
+    }),
+    { statementImportKey, expectedAmountCents: 2500, expectedCardId: 'card-reviewed' },
+  );
+  assert.equal(
+    status(() => parseStatementImportKeyBody({ statementImportKey, expectedAmountCents: 2500 })),
+    400,
+  );
+});
+
+test('card statement association rejects a purchase moved after review under the user lock', async (t) => {
+  const userId = 'synthetic-user';
+  const statementImportKey = `arquivo-import:${'a'.repeat(64)}`;
+  const expense = {
+    id: 'synthetic-expense',
+    userId,
+    cardId: 'card-current',
+    amount: 25,
+    frequency: 'unica',
+    isInvoice: false,
+    notes: null,
+    statementImportKey: null,
+    splits: [],
+  };
+  let lockAcquired = false;
+  let lockUserId: string | undefined;
+  let updateCalls = 0;
+  const fakeTransaction = {
+    $queryRaw: async (...args: unknown[]) => {
+      lockUserId = args[1] as string;
+      lockAcquired = lockUserId === userId;
+      return [];
+    },
+    expense: {
+      findFirst: async () => {
+        assert.equal(lockAcquired, true);
+        return expense;
+      },
+      findFirstOrThrow: async () => expense,
+      update: async () => {
+        updateCalls += 1;
+        return expense;
+      },
+    },
+    entry: { findFirst: async () => null },
+    expensePayment: { findFirst: async () => null },
+    entryReceipt: { findFirst: async () => null },
+  };
+
+  const prismaInstance = prisma as unknown as Record<string, unknown>;
+  const transactionDescriptor = Object.getOwnPropertyDescriptor(prismaInstance, '$transaction');
+  Object.defineProperty(prismaInstance, '$transaction', {
+    configurable: true,
+    value: async (operation: (tx: unknown) => Promise<unknown>) => operation(fakeTransaction),
+  });
+  t.after(() => {
+    if (transactionDescriptor) {
+      Object.defineProperty(prismaInstance, '$transaction', transactionDescriptor);
+    } else {
+      Reflect.deleteProperty(prismaInstance, '$transaction');
+    }
+  });
+
+  await assert.rejects(
+    () => Reflect.apply(linkCardPurchaseStatementKey, undefined, [
+      userId,
+      expense.id,
+      statementImportKey,
+      2500,
+      'card-reviewed',
+    ]),
+    (error: unknown) => error instanceof AppError &&
+      error.status === 409 &&
+      /revise novamente a sugestão/i.test(error.message),
+  );
+  assert.equal(lockUserId, userId);
+  assert.equal(updateCalls, 0);
 });
 
 test('F01: paid one-off cash cannot be repriced or moved to a card', () => {

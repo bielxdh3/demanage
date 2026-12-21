@@ -89,6 +89,7 @@ Checklist vivo das features. Agents devem **sempre** ler este arquivo e seguir a
 ## P2+ — Backlog (não fazer sem pedido explícito)
 
 - [x] **Issue #126 — contrato sintético offline de importação** — Fixture e testes cobrem identidade estável entre páginas/reentregas, sinal do valor pela direção e `billId` nulo quando ausente; sem integração real.
+- [x] **Issue #126 — importação gratuita por arquivo OFX/CSV** — Leitura local de extratos e faturas, revisão por linha, deduplicação sintética e conciliação com despesas/entradas existentes; conciliação confirma sob lock que valor e cartão continuam iguais à revisão, e pede nova revisão se o cartão divergir; sem conexão com provedor.
 - [x] **Issue #126 — BYOK sintético local** — Credenciais `fake_` cifradas por usuário e demonstração local de saldos, transações e faturas; sem chamadas reais ao provedor e sem escrita no ledger.
 - [ ] [HUMAN] **Issue #126 — aceitação real do provedor** — **PRECISA DO DONO** confirmar elegibilidade, custo e cobertura antes de qualquer conta, credencial ou conexão real.
 

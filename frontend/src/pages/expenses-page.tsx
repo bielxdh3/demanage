@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus, Receipt } from 'lucide-react';
+import { FileUp, Plus, Receipt } from 'lucide-react';
 
 import {
   ExpenseDeleteDialog,
@@ -10,6 +10,7 @@ import { ExpenseFormDialog } from '@/components/expenses/expense-form-dialog';
 import { ExpenseListCard } from '@/components/expenses/expense-list-card';
 import { ExpenseSummaryHero } from '@/components/expenses/expense-summary-hero';
 import { ExpenseTable } from '@/components/expenses/expense-table';
+import { FileStatementImportDialog } from '@/components/expenses/file-statement-import-dialog';
 import { useExpenseActions } from '@/components/expenses/use-expense-actions';
 import { PageHeader } from '@/components/layout/page-header';
 import { SectionPanel } from '@/components/layout/section-panel';
@@ -41,6 +42,7 @@ export function ExpensesPage() {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [fileImportOpen, setFileImportOpen] = useState(false);
   const [editing, setEditing] = useState<RecurringExpense | null>(null);
 
   const filtered = useMemo(
@@ -72,10 +74,20 @@ export function ExpensesPage() {
         title='Despesas'
         description='Assinaturas, parcelas, dívidas e outros gastos recorrentes.'
         actions={
-          <Button onClick={() => openForm(null)} className='rounded-lg'>
-            <Plus className='size-4' />
-            Nova despesa
-          </Button>
+          <div className='flex flex-col gap-2 sm:flex-row'>
+            <Button
+              variant='outline'
+              onClick={() => setFileImportOpen(true)}
+              className='min-h-11 rounded-lg'
+            >
+              <FileUp className='size-4' aria-hidden='true' />
+              Importar arquivo
+            </Button>
+            <Button onClick={() => openForm(null)} className='min-h-11 rounded-lg'>
+              <Plus className='size-4' aria-hidden='true' />
+              Nova despesa
+            </Button>
+          </div>
         }
       />
 
@@ -166,6 +178,11 @@ export function ExpensesPage() {
         pending={actions.pending}
         onCancel={() => actions.askDelete(null)}
         onConfirm={actions.runDelete}
+      />
+      <FileStatementImportDialog
+        open={fileImportOpen}
+        onOpenChange={setFileImportOpen}
+        cards={cards}
       />
     </div>
   );

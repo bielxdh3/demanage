@@ -300,16 +300,51 @@ test('OAuth issuer PKCE, consent, scoped bearer and revocation isolate two accou
     });
     assert.equal((await connectionsFor(0)).find((entry) => entry.clientId === chatgptClientId)?.connectedAt,
       initialConnectionTime, 'refresh should not change the original connection time');
-    const concurrentRefresh = await Promise.all([0, 1].map(() => fetch(`${base}/api/oauth/token`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'refresh_token', client_id: chatgptClientId,
-        refresh_token: refreshed.refresh_token,
-        client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
-        client_assertion: signedChatgptAssertion(chatgptKey.privateKey, { aud: `${base}/api/oauth/token` }),
-      }),
-    })));
+    const { OAuthPrismaAdapter } = await import('./adapter');
+    const rotatedRefreshToken = await provider.RefreshToken.find(refreshed.refresh_token);
+    assert.ok(rotatedRefreshToken);
+    const adapterFind = OAuthPrismaAdapter.prototype.find;
+    let releaseRefreshLookups!: () => void;
+    let markRefreshLookupsReady!: () => void;
+    let refreshLookupCount = 0;
+    const refreshLookupsReady = new Promise<void>((resolve) => { markRefreshLookupsReady = resolve; });
+    const continueRefreshLookups = new Promise<void>((resolve) => { releaseRefreshLookups = resolve; });
+    OAuthPrismaAdapter.prototype.find = async function (id) {
+      const payload = await adapterFind.call(this, id);
+      if (id === rotatedRefreshToken.jti) {
+        refreshLookupCount += 1;
+        if (refreshLookupCount === 2) markRefreshLookupsReady();
+        await continueRefreshLookups;
+      }
+      return payload;
+    };
+    let concurrentRefresh: Response[];
+    let lookupTimeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const requests = Promise.all([0, 1].map(() => fetch(`${base}/api/oauth/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token', client_id: chatgptClientId,
+          refresh_token: refreshed.refresh_token,
+          client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+          client_assertion: signedChatgptAssertion(chatgptKey.privateKey, { aud: `${base}/api/oauth/token` }),
+        }),
+      })));
+      await Promise.race([
+        refreshLookupsReady,
+        new Promise<never>((_resolve, reject) => {
+          lookupTimeout = setTimeout(() => reject(new Error('Concurrent refreshes did not reach the adapter together')), 5_000);
+        }),
+      ]);
+      assert.equal(refreshLookupCount, 2, 'both requests read the unconsumed refresh token before either consumes it');
+      releaseRefreshLookups();
+      concurrentRefresh = await requests;
+    } finally {
+      if (lookupTimeout) clearTimeout(lookupTimeout);
+      releaseRefreshLookups();
+      OAuthPrismaAdapter.prototype.find = adapterFind;
+    }
     assert.deepEqual(concurrentRefresh.map((response) => response.status).sort(), [200, 400]);
     const concurrentWinner = concurrentRefresh.find((response) => response.status === 200)!;
     const concurrentPayload = await concurrentWinner.json() as { access_token: string; refresh_token: string };
@@ -342,7 +377,6 @@ test('OAuth issuer PKCE, consent, scoped bearer and revocation isolate two accou
     await assertConnectionState(0, chatgptClientId, 'authorization_pending');
     // A token arriving late for a revoked grant must not complete the new
     // consent. This checks the grant/user/client binding in the adapter.
-    const { OAuthPrismaAdapter } = await import('./adapter');
     const staleTokenId = `stale-${randomUUID()}`;
     await new OAuthPrismaAdapter('AccessToken').upsert(staleTokenId, {
       grantId: refreshArtifact.grantId,
