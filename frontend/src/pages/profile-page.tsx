@@ -6,8 +6,8 @@ import { DeleteAccountSection } from '@/components/profile/delete-account-sectio
 import { ProfileInfoForm } from '@/components/profile/profile-info-form';
 import { ProfileSummary } from '@/components/profile/profile-summary';
 import { RecoverySection } from '@/components/profile/recovery-section';
-import { VirkiLinkSection } from '@/components/profile/virki-link-section';
 import { useCardsOverview } from '@/components/profile/use-cards-overview';
+import { VirkiLinkSection } from '@/components/profile/virki-link-section';
 import { useAuthStore } from '@/stores/auth-store';
 
 export function ProfilePage() {
@@ -44,11 +44,7 @@ export function ProfilePage() {
 
       <div className='grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]'>
         <ProfileInfoForm key={profileKey} user={user} />
-        <CardsSection
-          cards={cards}
-          isLoading={isLoading}
-          isError={isError}
-        />
+        <CardsSection cards={cards} isLoading={isLoading} isError={isError} />
       </div>
 
       <RecoverySection hasRecoveryCode={Boolean(user?.hasRecoveryCode)} />

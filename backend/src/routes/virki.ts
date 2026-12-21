@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import { Router, type Request, type Response } from 'express';
+import { type Request, type Response, Router } from 'express';
 
-import { bodyOf, requireUserId } from '@/http/request';
 import { unauthorized } from '@/http/errors';
+import { bodyOf, requireUserId } from '@/http/request';
 import { setAuthCookie, signAuthToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { requireAuth } from '@/middlewares/require-auth';
 import { strictBrowserOrigin } from '@/middlewares/csrf-protection';
+import { requireAuth } from '@/middlewares/require-auth';
 import { authenticate, parseCurrentPassword } from '@/services/auth';
 import { APP_URL } from '@/utils/var';
 

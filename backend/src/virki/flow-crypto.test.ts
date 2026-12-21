@@ -3,8 +3,8 @@ import test from 'node:test';
 
 import {
   decryptVirkiFlow,
-  encryptVirkiFlow,
   type EncryptedVirkiFlow,
+  encryptVirkiFlow,
 } from './flow-crypto';
 import type { VirkiFlowData } from './oidc';
 
@@ -35,5 +35,7 @@ test('rejects modified encrypted state and a different JWT secret', () => {
 
   assert.throws(() => decryptVirkiFlow(stateHash, modified, secret));
   assert.throws(() => decryptVirkiFlow('b'.repeat(64), encrypted, secret));
-  assert.throws(() => decryptVirkiFlow(stateHash, encrypted, 'different-secret'));
+  assert.throws(() =>
+    decryptVirkiFlow(stateHash, encrypted, 'different-secret'),
+  );
 });
