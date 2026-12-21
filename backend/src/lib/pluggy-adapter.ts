@@ -1,0 +1,313 @@
+type Fetcher = typeof fetch;
+
+export type PluggyAccount = {
+  id: string;
+  type: string;
+  [key: string]: unknown;
+};
+
+export type PluggyRecord = {
+  id: string;
+  [key: string]: unknown;
+};
+
+export type PluggyAccountRecords<T extends PluggyRecord> = {
+  accountId: string;
+  records: T[];
+};
+
+export type PluggySnapshot = {
+  itemId: string;
+  accounts: PluggyAccount[];
+  transactions: PluggyAccountRecords<PluggyRecord>[];
+  bills: PluggyAccountRecords<PluggyRecord>[];
+};
+
+export type PluggyClientConfig = {
+  clientId: string;
+  clientSecret: string;
+  itemId: string;
+  baseUrl?: string;
+  fetcher?: Fetcher;
+  now?: () => number;
+};
+
+export class PluggyApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null = null,
+  ) {
+    super(message);
+    this.name = 'PluggyApiError';
+  }
+}
+
+const API_BASE_URL = 'https://api.pluggy.ai';
+const API_KEY_TTL_MS = 110 * 60 * 1000;
+const PAGE_SIZE = 500;
+const MAX_PAGES = 10_000;
+
+function objectOf(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new PluggyApiError('Pluggy returned an invalid response');
+  }
+  return value as Record<string, unknown>;
+}
+
+function recordsOf<T extends PluggyRecord>(value: unknown): T[] {
+  if (!Array.isArray(value)) {
+    throw new PluggyApiError('Pluggy returned an invalid page');
+  }
+  return value.map((record) => {
+    const parsed = objectOf(record);
+    if (typeof parsed.id !== 'string' || !parsed.id) {
+      throw new PluggyApiError('Pluggy returned an invalid record');
+    }
+    return parsed as T;
+  });
+}
+
+function pageCountOf(value: unknown): number {
+  if (
+    !Number.isInteger(value) ||
+    Number(value) < 0 ||
+    Number(value) > MAX_PAGES
+  ) {
+    throw new PluggyApiError('Pluggy returned an invalid page count');
+  }
+  return Number(value);
+}
+
+function accountPageOf(value: unknown): {
+  results: PluggyAccount[];
+  totalPages: number;
+} {
+  const page = objectOf(value);
+  const results = recordsOf<PluggyAccount>(page.results).map((record) => {
+    if (typeof record.type !== 'string' || !record.type) {
+      throw new PluggyApiError('Pluggy returned an invalid account');
+    }
+    return record;
+  });
+  return { results, totalPages: pageCountOf(page.totalPages) };
+}
+
+function resultPageOf<T extends PluggyRecord>(
+  value: unknown,
+): {
+  results: T[];
+  totalPages: number;
+} {
+  const page = objectOf(value);
+  return {
+    results: recordsOf<T>(page.results),
+    totalPages: pageCountOf(page.totalPages),
+  };
+}
+
+function cursorPageOf<T extends PluggyRecord>(
+  value: unknown,
+): {
+  results: T[];
+  next: string | null;
+} {
+  const page = objectOf(value);
+  if (page.next !== null && typeof page.next !== 'string') {
+    throw new PluggyApiError('Pluggy returned an invalid cursor');
+  }
+  return {
+    results: recordsOf<T>(page.results),
+    next: page.next,
+  };
+}
+
+export function createPluggyClient(config: PluggyClientConfig) {
+  const fetcher = config.fetcher ?? fetch;
+  const now = config.now ?? Date.now;
+  const baseUrl = (config.baseUrl ?? API_BASE_URL).replace(/\/$/, '');
+  if (
+    !config.clientId.trim() ||
+    !config.clientSecret.trim() ||
+    !config.itemId.trim()
+  ) {
+    throw new Error('Pluggy server credentials and item ID are required');
+  }
+
+  let apiKey: string | null = null;
+  let apiKeyExpiresAt = 0;
+  let apiKeyRequest: Promise<string> | null = null;
+
+  async function request(
+    path: string,
+    key?: string,
+    body?: unknown,
+  ): Promise<unknown> {
+    let response: Response;
+    try {
+      response = await fetcher(`${baseUrl}${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: {
+          accept: 'application/json',
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(key ? { 'X-API-KEY': key } : {}),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      throw new PluggyApiError('Pluggy is unavailable');
+    }
+
+    if (!response.ok)
+      throw new PluggyApiError('Pluggy request failed', response.status);
+    try {
+      return (await response.json()) as unknown;
+    } catch {
+      throw new PluggyApiError(
+        'Pluggy returned an invalid response',
+        response.status,
+      );
+    }
+  }
+
+  async function getApiKey(): Promise<string> {
+    if (apiKey && apiKeyExpiresAt > now()) return apiKey;
+    if (!apiKeyRequest) {
+      apiKeyRequest = (async () => {
+        const response = objectOf(
+          await request('/auth', undefined, {
+            clientId: config.clientId,
+            clientSecret: config.clientSecret,
+          }),
+        );
+        if (typeof response.apiKey !== 'string' || !response.apiKey) {
+          throw new PluggyApiError('Pluggy authentication failed');
+        }
+        apiKey = response.apiKey;
+        apiKeyExpiresAt = now() + API_KEY_TTL_MS;
+        return apiKey;
+      })().finally(() => {
+        apiKeyRequest = null;
+      });
+    }
+    return apiKeyRequest;
+  }
+
+  async function get<T>(path: string): Promise<T> {
+    return (await request(path, await getApiKey())) as T;
+  }
+
+  async function getAccounts(): Promise<PluggyAccount[]> {
+    const results: PluggyAccount[] = [];
+    for (let page = 1; page <= MAX_PAGES; page += 1) {
+      const query = new URLSearchParams({
+        itemId: config.itemId,
+        page: String(page),
+        pageSize: String(PAGE_SIZE),
+      });
+      const response = accountPageOf(
+        await get(`/accounts?${query.toString()}`),
+      );
+      results.push(...response.results);
+      if (page >= response.totalPages) return results;
+    }
+    throw new PluggyApiError('Pluggy account pagination exceeded its limit');
+  }
+
+  async function getTransactions(accountId: string): Promise<PluggyRecord[]> {
+    const results: PluggyRecord[] = [];
+    const initialQuery = new URLSearchParams({ accountId });
+    let path = `/v2/transactions?${initialQuery.toString()}`;
+    const cursors = new Set<string>();
+
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const response = cursorPageOf<PluggyRecord>(await get(path));
+      results.push(...response.results);
+      if (response.next === null) return results;
+      if (
+        !response.next.startsWith('?') ||
+        response.next.includes('#') ||
+        cursors.has(response.next)
+      ) {
+        throw new PluggyApiError('Pluggy returned an invalid cursor');
+      }
+      cursors.add(response.next);
+      path = `/v2/transactions${response.next}`;
+    }
+    throw new PluggyApiError(
+      'Pluggy transaction pagination exceeded its limit',
+    );
+  }
+
+  async function getBills(accountId: string): Promise<PluggyRecord[]> {
+    const results: PluggyRecord[] = [];
+    for (let page = 1; page <= MAX_PAGES; page += 1) {
+      const query = new URLSearchParams({
+        accountId,
+        page: String(page),
+        pageSize: String(PAGE_SIZE),
+      });
+      const response = resultPageOf<PluggyRecord>(
+        await get(`/bills?${query.toString()}`),
+      );
+      results.push(...response.results);
+      if (page >= response.totalPages) return results;
+    }
+    throw new PluggyApiError('Pluggy bill pagination exceeded its limit');
+  }
+
+  async function getSnapshot(): Promise<PluggySnapshot> {
+    const accounts = await getAccounts();
+    const transactions: PluggyAccountRecords<PluggyRecord>[] = [];
+    const bills: PluggyAccountRecords<PluggyRecord>[] = [];
+
+    for (const account of accounts) {
+      transactions.push({
+        accountId: account.id,
+        records: await getTransactions(account.id),
+      });
+      if (account.type === 'CREDIT') {
+        bills.push({
+          accountId: account.id,
+          records: await getBills(account.id),
+        });
+      }
+    }
+
+    return { itemId: config.itemId, accounts, transactions, bills };
+  }
+
+  return { getAccounts, getTransactions, getBills, getSnapshot };
+}
+
+export function pluggyClientFromEnv(
+  env: Record<string, string | undefined> = process.env,
+  fetcher?: Fetcher,
+) {
+  const clientId = env.PLUGGY_CLIENT_ID?.trim();
+  const clientSecret = env.PLUGGY_CLIENT_SECRET?.trim();
+  const itemId = env.PLUGGY_ITEM_ID?.trim();
+  if (!clientId || !clientSecret || !itemId) {
+    throw new Error('Pluggy server configuration is incomplete');
+  }
+  return createPluggyClient({
+    clientId,
+    clientSecret,
+    itemId,
+    ...(fetcher ? { fetcher } : {}),
+  });
+}
+
+export function isOpenFinanceProviderEnabled(
+  env: Record<string, string | undefined> = process.env,
+) {
+  return env.OPEN_FINANCE_ENABLED === 'true';
+}
+
+export function isOpenFinanceProviderOwner(
+  userId: string,
+  env: Record<string, string | undefined> = process.env,
+) {
+  const configuredUserId = env.OPEN_FINANCE_USER_ID?.trim();
+  return Boolean(configuredUserId && userId === configuredUserId);
+}

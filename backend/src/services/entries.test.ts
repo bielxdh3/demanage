@@ -35,6 +35,8 @@ test('serializeEntry returns numbers for the entry and its receipts', () => {
     id: 'e1',
     amount: new Prisma.Decimal('120.50'),
     statementImportKey: null,
+    providerImportKey: `pluggy:${'a'.repeat(64)}`,
+    providerFingerprint: 'b'.repeat(64),
     receipts: [
       { id: 'r1', month: '2026-09', amount: new Prisma.Decimal('100') },
     ] as unknown as EntryReceipt[],
@@ -43,6 +45,8 @@ test('serializeEntry returns numbers for the entry and its receipts', () => {
   const serialized = serializeEntry(entry);
   assert.equal(serialized.amount, 120.5);
   assert.equal('statementImportKey' in serialized, false);
+  assert.equal('providerImportKey' in serialized, false);
+  assert.equal('providerFingerprint' in serialized, false);
   assert.equal(serialized.receipts?.[0].amount, 100);
   assert.equal(
     serializeEntry({ ...entry, receipts: undefined }).receipts,

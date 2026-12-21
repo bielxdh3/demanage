@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { api } from '@/lib/api';
 
-test('reopening a paid monthly expense does not pay a second exact match', async () => {
+test('reopening a paid monthly expense after delayed file reading does not pay a second exact match', async () => {
   const browser = new Window({ url: 'http://localhost:5180/' });
   const dom = browser.document as unknown as Document;
   const globalKeys = [
@@ -40,11 +40,13 @@ test('reopening a paid monthly expense does not pay a second exact match', async
   let includePendingDuplicate = false;
   let open = true;
   let root: import('react-dom/client').Root | undefined;
-  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
   const waitFor = async (predicate: () => boolean, message: string) => {
-    for (let attempt = 0; attempt < 50; attempt += 1) {
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
       if (predicate()) return;
-      await act(async () => { await tick(); });
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      });
     }
     assert.fail(message);
   };
@@ -108,7 +110,7 @@ test('reopening a paid monthly expense does not pay a second exact match', async
         ));
       });
     };
-    const loadStatement = async () => {
+    const loadStatement = async (readDelayMs = 0) => {
       const accountInput = dom.querySelector<HTMLInputElement>('#statement-account');
       const fileInput = dom.querySelector<HTMLInputElement>('#statement-file');
       assert.ok(accountInput);
@@ -122,6 +124,16 @@ test('reopening a paid monthly expense does not pay a second exact match', async
       const file = new browser.File([
         'date,description,amount\n2026-12-14,Conta de luz,-40.00',
       ], 'statement.csv', { type: 'text/csv' }) as unknown as File;
+      if (readDelayMs > 0) {
+        const arrayBuffer = file.arrayBuffer.bind(file);
+        Object.defineProperty(file, 'arrayBuffer', {
+          configurable: true,
+          value: async () => {
+            await new Promise<void>((resolve) => setTimeout(resolve, readDelayMs));
+            return arrayBuffer();
+          },
+        });
+      }
       Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
       await act(async () => {
         fileInput.dispatchEvent(new browser.Event('change', { bubbles: true }) as unknown as Event);
@@ -169,7 +181,7 @@ test('reopening a paid monthly expense does not pay a second exact match', async
       },
       'the statement file input should be enabled after reopening the dialog',
     );
-    await loadStatement();
+    await loadStatement(100);
 
     const reopenedDecision = dom.querySelector<HTMLSelectElement>('select[aria-label*="Conta de luz"]');
     assert.ok(reopenedDecision);

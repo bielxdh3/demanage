@@ -201,6 +201,8 @@ export function serializeExpense(
 ) {
   const serializedExpense = { ...expense };
   Reflect.deleteProperty(serializedExpense, 'statementImportKey');
+  Reflect.deleteProperty(serializedExpense, 'providerImportKey');
+  Reflect.deleteProperty(serializedExpense, 'providerFingerprint');
   return {
     ...serializedExpense,
     amount: Number(expense.amount),
