@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import * as openFinanceImport from '@/lib/open-finance-import';
 import { normalizeProviderTransaction } from '@/lib/open-finance-import';
 
 const syntheticProviderPages = [
@@ -42,9 +43,18 @@ const reorderedNormalizedDeliveries = [...syntheticProviderPages]
   .map(normalizeProviderTransaction);
 
 test('provider record identity is stable across pages and duplicate delivery', () => {
-  assert.equal(normalizedDeliveries[0].recordIdentity, normalizedDeliveries[2].recordIdentity);
-  assert.notEqual(normalizedDeliveries[0].recordIdentity, normalizedDeliveries[1].recordIdentity);
-  assert.equal(new Set(normalizedDeliveries.map((record) => record.recordIdentity)).size, 2);
+  assert.equal(
+    normalizedDeliveries[0].recordIdentity,
+    normalizedDeliveries[2].recordIdentity,
+  );
+  assert.notEqual(
+    normalizedDeliveries[0].recordIdentity,
+    normalizedDeliveries[1].recordIdentity,
+  );
+  assert.equal(
+    new Set(normalizedDeliveries.map((record) => record.recordIdentity)).size,
+    2,
+  );
 
   assert.notEqual(
     normalizeProviderTransaction({
@@ -65,7 +75,11 @@ test('provider record identity is stable across pages and duplicate delivery', (
 test('overlapping pages retain identity when optional bill data differs and order changes', () => {
   const normalizedRecordMultiset = (records: typeof normalizedDeliveries) =>
     records
-      .map(({ recordIdentity, signedAmount, billId }) => [recordIdentity, signedAmount, billId])
+      .map(({ recordIdentity, signedAmount, billId }) => [
+        recordIdentity,
+        signedAmount,
+        billId,
+      ])
       .map((record) => JSON.stringify(record))
       .sort();
 
@@ -73,10 +87,16 @@ test('overlapping pages retain identity when optional bill data differs and orde
     normalizedRecordMultiset(reorderedNormalizedDeliveries),
     normalizedRecordMultiset(normalizedDeliveries),
   );
-  assert.equal(normalizedDeliveries[0].recordIdentity, normalizedDeliveries[2].recordIdentity);
+  assert.equal(
+    normalizedDeliveries[0].recordIdentity,
+    normalizedDeliveries[2].recordIdentity,
+  );
   assert.equal(normalizedDeliveries[0].billId, 'synthetic-bill-001');
   assert.equal(normalizedDeliveries[2].billId, null);
-  assert.equal(new Set(normalizedDeliveries.map((record) => record.recordIdentity)).size, 2);
+  assert.equal(
+    new Set(normalizedDeliveries.map((record) => record.recordIdentity)).size,
+    2,
+  );
 });
 
 test('provider direction determines the signed amount exactly', () => {
@@ -87,4 +107,429 @@ test('provider direction determines the signed amount exactly', () => {
 test('missing provider bill data is represented explicitly', () => {
   assert.equal(normalizedDeliveries[0].billId, 'synthetic-bill-001');
   assert.equal(normalizedDeliveries[1].billId, null);
+});
+
+test('Pluggy import identity and content fingerprint are stable and separate', () => {
+  const transaction = normalizeProviderTransaction({
+    provider: 'pluggy',
+    itemId: 'sandbox-item-001',
+    accountId: 'sandbox-account-001',
+    transactionId: 'sandbox-transaction-001',
+    direction: 'debit',
+    amountMagnitude: '25.40',
+    date: '2026-12-10',
+    currency: 'BRL',
+    status: 'POSTED',
+    description: '  Padaria   de Teste ',
+  });
+
+  assert.equal(
+    transaction.providerImportKey,
+    'pluggy:147b03eb8f484978591898eff929a0a85e861343ea0a95aad91983745d6cf45a',
+  );
+  assert.equal(
+    transaction.fingerprint,
+    '1bbe3c8680cf1de588884b6544e03707eaa1549d6e010957a00a64a1b9c91cc7',
+  );
+  assert.equal(transaction.signedAmount, '-25.40');
+});
+
+test('server-side Pluggy adapter follows every page with one synthetic API key', async () => {
+  const exports = openFinanceImport as unknown as {
+    createPluggyClient?: (config: {
+      clientId: string;
+      clientSecret: string;
+      itemId: string;
+      baseUrl: string;
+      fetcher: typeof fetch;
+      now: () => number;
+    }) => {
+      getSnapshot: () => Promise<{
+        accounts: Array<{ id: string; type: string }>;
+        transactions: Array<{
+          accountId: string;
+          records: Array<{ id: string }>;
+        }>;
+        bills: Array<{ accountId: string; records: Array<{ id: string }> }>;
+      }>;
+    };
+  };
+  assert.equal(typeof exports.createPluggyClient, 'function');
+  if (!exports.createPluggyClient) return;
+
+  const requests: Array<{ path: string; apiKey: string | null }> = [];
+  let authRequests = 0;
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const path = `${url.pathname}${url.search}`;
+    const apiKey = new Headers(init?.headers).get('X-API-KEY');
+    requests.push({ path, apiKey });
+
+    if (url.pathname === '/auth') {
+      authRequests += 1;
+      return Response.json({ apiKey: 'synthetic-pluggy-api-key' });
+    }
+    if (url.pathname === '/accounts' && url.searchParams.get('page') === '1') {
+      return Response.json({
+        page: 1,
+        totalPages: 2,
+        results: [{ id: 'synthetic-bank-account', type: 'BANK' }],
+      });
+    }
+    if (url.pathname === '/accounts') {
+      return Response.json({
+        page: 2,
+        totalPages: 2,
+        results: [{ id: 'synthetic-card-account', type: 'CREDIT' }],
+      });
+    }
+    if (url.pathname === '/v2/transactions' && !url.searchParams.has('after')) {
+      return Response.json({
+        results: [{ id: 'synthetic-bank-transaction-1' }],
+        next: '?accountId=synthetic-bank-account&after=synthetic-cursor',
+      });
+    }
+    if (url.pathname === '/v2/transactions') {
+      return Response.json({
+        results: [{ id: 'synthetic-bank-transaction-2' }],
+        next: null,
+      });
+    }
+    if (url.pathname === '/bills' && url.searchParams.get('page') === '1') {
+      return Response.json({
+        page: 1,
+        totalPages: 2,
+        results: [{ id: 'synthetic-bill-1' }],
+      });
+    }
+    if (url.pathname === '/bills') {
+      return Response.json({
+        page: 2,
+        totalPages: 2,
+        results: [{ id: 'synthetic-bill-2' }],
+      });
+    }
+    throw new Error(`Unexpected synthetic request: ${path}`);
+  };
+
+  const client = exports.createPluggyClient({
+    clientId: 'synthetic-client-id',
+    clientSecret: 'synthetic-client-secret',
+    itemId: 'synthetic-item-id',
+    baseUrl: 'https://pluggy.synthetic.invalid',
+    fetcher,
+    now: () => 1_000,
+  });
+  const snapshot = await client.getSnapshot();
+
+  assert.equal(snapshot.accounts.length, 2);
+  assert.equal(snapshot.transactions[0].records.length, 2);
+  assert.equal(snapshot.bills[0].records.length, 2);
+  assert.equal(authRequests, 1);
+  assert.ok(
+    requests.some(
+      ({ path }) =>
+        path === '/accounts?itemId=synthetic-item-id&page=1&pageSize=500',
+    ),
+  );
+  assert.ok(
+    requests.some(
+      ({ path }) =>
+        path === '/accounts?itemId=synthetic-item-id&page=2&pageSize=500',
+    ),
+  );
+  assert.ok(
+    requests.some(
+      ({ path }) =>
+        path === '/v2/transactions?accountId=synthetic-bank-account',
+    ),
+  );
+  assert.ok(
+    requests.some(
+      ({ path }) =>
+        path ===
+        '/v2/transactions?accountId=synthetic-bank-account&after=synthetic-cursor',
+    ),
+  );
+  assert.ok(
+    requests.some(
+      ({ path }) =>
+        path === '/bills?accountId=synthetic-card-account&page=2&pageSize=500',
+    ),
+  );
+  assert.ok(
+    requests.filter(({ apiKey }) => apiKey === 'synthetic-pluggy-api-key')
+      .length >= 6,
+  );
+});
+
+test('Pluggy API failures do not expose response bodies or server credentials', async () => {
+  const exports = openFinanceImport as unknown as {
+    createPluggyClient?: (config: {
+      clientId: string;
+      clientSecret: string;
+      itemId: string;
+      fetcher: typeof fetch;
+    }) => { getAccounts: () => Promise<unknown> };
+  };
+  assert.equal(typeof exports.createPluggyClient, 'function');
+  if (!exports.createPluggyClient) return;
+
+  const client = exports.createPluggyClient({
+    clientId: 'synthetic-client-id',
+    clientSecret: 'synthetic-client-secret',
+    itemId: 'synthetic-item-id',
+    fetcher: async (input) => {
+      const url = new URL(String(input));
+      return url.pathname === '/auth'
+        ? Response.json({ apiKey: 'synthetic-api-key' })
+        : Response.json({ message: 'synthetic-client-secret' }, { status: 401 });
+    },
+  });
+
+  await assert.rejects(client.getAccounts(), (error: unknown) => {
+    assert.equal(error instanceof Error, true);
+    assert.equal(String(error).includes('synthetic-client-secret'), false);
+    assert.equal(String(error).includes('synthetic-api-key'), false);
+    return true;
+  });
+});
+
+test('empty Pluggy account pages are valid and do not trigger a fake page failure', async () => {
+  const exports = openFinanceImport as unknown as {
+    createPluggyClient?: (config: {
+      clientId: string;
+      clientSecret: string;
+      itemId: string;
+      fetcher: typeof fetch;
+    }) => { getAccounts: () => Promise<unknown> };
+  };
+  assert.equal(typeof exports.createPluggyClient, 'function');
+  if (!exports.createPluggyClient) return;
+
+  const client = exports.createPluggyClient({
+    clientId: 'synthetic-client-id',
+    clientSecret: 'synthetic-client-secret',
+    itemId: 'synthetic-item-id',
+    fetcher: async (input) => {
+      const url = new URL(String(input));
+      return url.pathname === '/auth'
+        ? Response.json({ apiKey: 'synthetic-api-key' })
+        : Response.json({ page: 1, totalPages: 0, results: [] });
+    },
+  });
+
+  assert.deepEqual(await client.getAccounts(), []);
+});
+
+test('reconciliation only suggests exact one-off matches and holds pending or ambiguous rows', () => {
+  const exports = openFinanceImport as unknown as {
+    reconcileProviderTransaction?: (
+      transaction: ReturnType<typeof normalizeProviderTransaction> & {
+        direction: 'credit' | 'debit';
+        date: string;
+        status: string;
+      },
+      context: {
+        accountType: 'BANK' | 'CREDIT';
+        cardId: string | null;
+        existing: Array<{
+          id: string;
+          kind: 'expense' | 'entry';
+          amountCents: number;
+          date: string;
+          frequency: 'unica' | 'mensal';
+          cardId: string | null;
+          providerImportKey?: string | null;
+          isInvoice?: boolean;
+          archivedAt?: string | null;
+          voidedAt?: string | null;
+        }>;
+      },
+    ) => { status: string; candidates: Array<{ id: string }> };
+  };
+  assert.equal(typeof exports.reconcileProviderTransaction, 'function');
+  if (!exports.reconcileProviderTransaction) return;
+
+  const expense = {
+    id: 'synthetic-expense-1',
+    kind: 'expense' as const,
+    amountCents: 2540,
+    date: '2026-12-10',
+    frequency: 'unica' as const,
+    cardId: null,
+  };
+  const bankDebit = {
+    ...normalizeProviderTransaction({
+      provider: 'pluggy',
+      itemId: 'sandbox-item-001',
+      accountId: 'sandbox-bank-account',
+      transactionId: 'sandbox-bank-transaction',
+      direction: 'debit' as const,
+      amountMagnitude: '25.40',
+      date: '2026-12-10',
+      currency: 'BRL',
+      status: 'POSTED',
+      description: 'Padaria de Teste',
+    }),
+    direction: 'debit' as const,
+    date: '2026-12-10',
+    status: 'POSTED',
+  };
+  const reconcile = exports.reconcileProviderTransaction;
+
+  assert.deepEqual(
+    reconcile(bankDebit, {
+      accountType: 'BANK',
+      cardId: null,
+      existing: [expense],
+    }),
+    {
+      status: 'review_match',
+      candidates: [{ id: 'synthetic-expense-1', kind: 'expense' }],
+    },
+  );
+  assert.deepEqual(
+    reconcile(
+      { ...bankDebit, status: 'PENDING' },
+      { accountType: 'BANK', cardId: null, existing: [expense] },
+    ),
+    { status: 'pending', candidates: [] },
+  );
+  assert.deepEqual(
+    reconcile(bankDebit, {
+      accountType: 'BANK',
+      cardId: null,
+      existing: [expense, { ...expense, id: 'synthetic-expense-2' }],
+    }),
+    {
+      status: 'ambiguous',
+      candidates: [
+        { id: 'synthetic-expense-1', kind: 'expense' },
+        { id: 'synthetic-expense-2', kind: 'expense' },
+      ],
+    },
+  );
+  assert.deepEqual(
+    reconcile(bankDebit, {
+      accountType: 'BANK',
+      cardId: null,
+      existing: [
+        { ...expense, providerImportKey: bankDebit.providerImportKey },
+      ],
+    }),
+    {
+      status: 'duplicate',
+      candidates: [{ id: 'synthetic-expense-1', kind: 'expense' }],
+    },
+  );
+  assert.deepEqual(
+    reconcile(bankDebit, {
+      accountType: 'BANK',
+      cardId: null,
+      existing: [
+        {
+          ...expense,
+          id: 'synthetic-card-invoice',
+          cardId: 'synthetic-card-1',
+          isInvoice: true,
+        },
+      ],
+    }),
+    {
+      status: 'review_invoice_payment',
+      candidates: [{ id: 'synthetic-card-invoice', kind: 'expense' }],
+    },
+  );
+  assert.deepEqual(
+    reconcile(
+      { ...bankDebit, description: 'Pagamento da fatura do Cartão' },
+      {
+        accountType: 'BANK',
+        cardId: null,
+        existing: [],
+      },
+    ),
+    { status: 'review_invoice_payment', candidates: [] },
+  );
+});
+
+test('Pluggy provider access is disabled unless OPEN_FINANCE_ENABLED is true', () => {
+  const exports = openFinanceImport as unknown as {
+    isOpenFinanceProviderEnabled?: (
+      env: Record<string, string | undefined>,
+    ) => boolean;
+  };
+  assert.equal(typeof exports.isOpenFinanceProviderEnabled, 'function');
+  if (!exports.isOpenFinanceProviderEnabled) return;
+
+  assert.equal(exports.isOpenFinanceProviderEnabled({}), false);
+  assert.equal(
+    exports.isOpenFinanceProviderEnabled({ OPEN_FINANCE_ENABLED: 'false' }),
+    false,
+  );
+  assert.equal(
+    exports.isOpenFinanceProviderEnabled({ OPEN_FINANCE_ENABLED: 'true' }),
+    true,
+  );
+});
+
+test('Pluggy transaction normalization uses provider direction and São Paulo civil date', () => {
+  const exports = openFinanceImport as unknown as {
+    normalizePluggyTransaction?: (
+      itemId: string,
+      accountId: string,
+      record: Record<string, unknown>,
+    ) => ReturnType<typeof normalizeProviderTransaction>;
+  };
+  assert.equal(typeof exports.normalizePluggyTransaction, 'function');
+  if (!exports.normalizePluggyTransaction) return;
+
+  const transaction = exports.normalizePluggyTransaction(
+    'sandbox-item-001',
+    'sandbox-credit-account-001',
+    {
+      id: 'sandbox-credit-transaction-001',
+      type: 'DEBIT',
+      amount: 25.4,
+      date: '2026-12-10T02:30:00.000Z',
+      currencyCode: 'BRL',
+      status: 'POSTED',
+      description: 'Compra sintética',
+      creditCardMetadata: { billId: 'sandbox-bill-001' },
+    },
+  );
+
+  assert.equal(transaction.direction, 'debit');
+  assert.equal(transaction.signedAmount, '-25.40');
+  assert.equal(transaction.date, '2026-12-09');
+  assert.equal(transaction.billId, 'sandbox-bill-001');
+});
+
+test('provider item access is scoped to the server-configured user', () => {
+  const exports = openFinanceImport as unknown as {
+    isOpenFinanceProviderOwner?: (
+      userId: string,
+      env: Record<string, string | undefined>,
+    ) => boolean;
+  };
+  assert.equal(typeof exports.isOpenFinanceProviderOwner, 'function');
+  if (!exports.isOpenFinanceProviderOwner) return;
+
+  assert.equal(
+    exports.isOpenFinanceProviderOwner('synthetic-owner', {}),
+    false,
+  );
+  assert.equal(
+    exports.isOpenFinanceProviderOwner('synthetic-other-user', {
+      OPEN_FINANCE_USER_ID: 'synthetic-owner',
+    }),
+    false,
+  );
+  assert.equal(
+    exports.isOpenFinanceProviderOwner('synthetic-owner', {
+      OPEN_FINANCE_USER_ID: 'synthetic-owner',
+    }),
+    true,
+  );
 });

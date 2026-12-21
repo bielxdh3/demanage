@@ -1,0 +1,444 @@
+import {
+  AppError,
+  badRequest,
+  conflict,
+  notFound,
+  serviceUnavailable,
+} from '@/http/errors';
+import { dayKeyOfDate } from '@/lib/civil-date';
+import {
+  type ExistingLedgerRecord,
+  normalizePluggyTransaction,
+  reconcileProviderTransaction,
+} from '@/lib/open-finance-import';
+import {
+  isOpenFinanceProviderEnabled,
+  isOpenFinanceProviderOwner,
+  type PluggyAccount,
+  pluggyClientFromEnv,
+  type PluggyRecord,
+} from '@/lib/pluggy-adapter';
+import { prisma } from '@/lib/prisma';
+
+type PluggyAccountMap = {
+  userId: string;
+  providerItemId: string;
+  providerAccountId: string;
+  accountType: string;
+  cardId: string | null;
+};
+
+let providerClient: ReturnType<typeof pluggyClientFromEnv> | null = null;
+
+function getProviderClient() {
+  if (!providerClient) providerClient = pluggyClientFromEnv();
+  return providerClient;
+}
+
+function assertProviderAccess(userId: string) {
+  if (!isOpenFinanceProviderEnabled()) {
+    throw serviceUnavailable('A sincronização Open Finance está desativada');
+  }
+  if (!isOpenFinanceProviderOwner(userId)) {
+    throw notFound('Conexão Open Finance não encontrada');
+  }
+  const itemId = process.env.PLUGGY_ITEM_ID?.trim();
+  if (!itemId) {
+    throw serviceUnavailable('Item do provedor Open Finance não configurado');
+  }
+  return itemId;
+}
+
+function centsOf(amount: { toFixed: (digits: number) => string }) {
+  return Number(amount.toFixed(2).replace('.', ''));
+}
+
+function accountFields(account: PluggyAccount, mapping: PluggyAccountMap) {
+  return {
+    id: account.id,
+    type: account.type,
+    name: typeof account.name === 'string' ? account.name : null,
+    balance: typeof account.balance === 'number' ? account.balance : null,
+    currencyCode:
+      typeof account.currencyCode === 'string' ? account.currencyCode : null,
+    cardId: mapping.cardId,
+  };
+}
+
+function billFields(record: PluggyRecord) {
+  const financeCharges = Array.isArray(record.financeCharges)
+    ? record.financeCharges
+        .map((charge) => {
+          if (!charge || typeof charge !== 'object' || Array.isArray(charge))
+            return null;
+          const row = charge as Record<string, unknown>;
+          return {
+            id: typeof row.id === 'string' ? row.id : null,
+            type: typeof row.type === 'string' ? row.type : null,
+            amount: typeof row.amount === 'number' ? row.amount : null,
+            currencyCode:
+              typeof row.currencyCode === 'string' ? row.currencyCode : null,
+          };
+        })
+        .filter((charge) => charge !== null)
+    : [];
+  const payments = Array.isArray(record.payments)
+    ? record.payments
+        .map((payment) => {
+          if (!payment || typeof payment !== 'object' || Array.isArray(payment))
+            return null;
+          const row = payment as Record<string, unknown>;
+          return {
+            id: typeof row.id === 'string' ? row.id : null,
+            valueType: typeof row.valueType === 'string' ? row.valueType : null,
+            paymentDate:
+              typeof row.paymentDate === 'string' ? row.paymentDate : null,
+            amount: typeof row.amount === 'number' ? row.amount : null,
+            currencyCode:
+              typeof row.currencyCode === 'string' ? row.currencyCode : null,
+          };
+        })
+        .filter((payment) => payment !== null)
+    : [];
+  return {
+    id: record.id,
+    dueDate: typeof record.dueDate === 'string' ? record.dueDate : null,
+    billClosingDate:
+      typeof record.billClosingDate === 'string'
+        ? record.billClosingDate
+        : null,
+    totalAmount:
+      typeof record.totalAmount === 'number' ? record.totalAmount : null,
+    totalAmountCurrencyCode:
+      typeof record.totalAmountCurrencyCode === 'string'
+        ? record.totalAmountCurrencyCode
+        : null,
+    minimumPaymentAmount:
+      typeof record.minimumPaymentAmount === 'number'
+        ? record.minimumPaymentAmount
+        : null,
+    allowsInstallments:
+      typeof record.allowsInstallments === 'boolean'
+        ? record.allowsInstallments
+        : null,
+    financeCharges,
+    payments,
+  };
+}
+
+function transactionCardFields(record: PluggyRecord) {
+  const metadata = record.creditCardMetadata;
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+    return {
+      installmentNumber: null,
+      totalInstallments: null,
+      totalAmount: null,
+      purchaseDate: null,
+    };
+  }
+  const card = metadata as Record<string, unknown>;
+  return {
+    installmentNumber:
+      typeof card.installmentNumber === 'number'
+        ? card.installmentNumber
+        : null,
+    totalInstallments:
+      typeof card.totalInstallments === 'number' ? card.totalInstallments : null,
+    totalAmount:
+      typeof card.totalAmount === 'number' ? card.totalAmount : null,
+    purchaseDate:
+      typeof card.purchaseDate === 'string' ? card.purchaseDate : null,
+  };
+}
+
+export async function getPluggyProviderPreview(userId: string) {
+  const configuredItemId = assertProviderAccess(userId);
+  const existingItem = await prisma.openFinanceProviderItem.findUnique({
+    where: { providerItemId: configuredItemId },
+    select: { userId: true },
+  });
+  if (existingItem && existingItem.userId !== userId) {
+    throw conflict('Este item já está vinculado a outro usuário');
+  }
+  let client: ReturnType<typeof pluggyClientFromEnv>;
+  try {
+    client = getProviderClient();
+  } catch {
+    throw serviceUnavailable('Configuração server-side do Pluggy indisponível');
+  }
+
+  let snapshot: Awaited<ReturnType<typeof client.getSnapshot>>;
+  try {
+    snapshot = await client.getSnapshot();
+  } catch {
+    throw serviceUnavailable(
+      'Não foi possível consultar o provedor Open Finance',
+    );
+  }
+  if (snapshot.itemId !== configuredItemId) {
+    throw serviceUnavailable(
+      'Item do provedor Open Finance não corresponde à configuração',
+    );
+  }
+
+  const expenses = await prisma.expense.findMany({
+    where: {
+      userId,
+      frequency: 'unica',
+      archivedAt: null,
+      voidedAt: null,
+    },
+    select: {
+      id: true,
+      amount: true,
+      occurredAt: true,
+      cardId: true,
+      providerImportKey: true,
+      isInvoice: true,
+    },
+  });
+  const entries = await prisma.entry.findMany({
+    where: { userId, frequency: 'unica', archivedAt: null },
+    select: {
+      id: true,
+      amount: true,
+      date: true,
+      providerImportKey: true,
+    },
+  });
+  const existing: ExistingLedgerRecord[] = [
+    ...expenses.flatMap((expense) =>
+      expense.occurredAt
+        ? [
+            {
+              id: expense.id,
+              kind: 'expense' as const,
+              amountCents: centsOf(expense.amount),
+              date: dayKeyOfDate(expense.occurredAt),
+              frequency: 'unica' as const,
+              cardId: expense.cardId,
+              providerImportKey: expense.providerImportKey,
+              isInvoice: expense.isInvoice,
+            },
+          ]
+        : [],
+    ),
+    ...entries.flatMap((entry) =>
+      entry.date
+        ? [
+            {
+              id: entry.id,
+              kind: 'entry' as const,
+              amountCents: centsOf(entry.amount),
+              date: dayKeyOfDate(entry.date),
+              frequency: 'unica' as const,
+              cardId: null,
+              providerImportKey: entry.providerImportKey,
+            },
+          ]
+        : [],
+    ),
+  ];
+
+  const syncedAt = new Date();
+  const accountMappings = new Map<string, PluggyAccountMap>();
+  try {
+    await prisma.$transaction(async (tx) => {
+      const currentItem = await tx.openFinanceProviderItem.findUnique({
+        where: { providerItemId: snapshot.itemId },
+        select: { userId: true },
+      });
+      if (currentItem && currentItem.userId !== userId) {
+        throw conflict('Este item já está vinculado a outro usuário');
+      }
+      await tx.openFinanceProviderItem.upsert({
+        where: { providerItemId: snapshot.itemId },
+        create: {
+          userId,
+          providerItemId: snapshot.itemId,
+          lastSyncedAt: syncedAt,
+        },
+        update: { lastSyncedAt: syncedAt },
+      });
+      for (const account of snapshot.accounts) {
+        const mapping = await tx.openFinanceProviderAccount.upsert({
+          where: {
+            providerItemId_providerAccountId: {
+              providerItemId: snapshot.itemId,
+              providerAccountId: account.id,
+            },
+          },
+          create: {
+            userId,
+            providerItemId: snapshot.itemId,
+            providerAccountId: account.id,
+            accountType: account.type,
+          },
+          update: { accountType: account.type },
+          select: {
+            userId: true,
+            providerItemId: true,
+            providerAccountId: true,
+            accountType: true,
+            cardId: true,
+          },
+        });
+        if (mapping.userId !== userId) {
+          throw conflict(
+            'Esta conta do provedor já está vinculada a outro usuário',
+          );
+        }
+        accountMappings.set(account.id, mapping);
+      }
+
+      const auditRows = snapshot.transactions.flatMap(
+        ({ accountId, records }) => {
+          const accountMapping = accountMappings.get(accountId);
+          if (!accountMapping) return [];
+          return records.map((record) => {
+            const transaction = normalizePluggyTransaction(
+              snapshot.itemId,
+              accountId,
+              record,
+            );
+            const decision =
+              accountMapping.accountType === 'BANK' ||
+              accountMapping.accountType === 'CREDIT'
+                ? reconcileProviderTransaction(transaction, {
+                    accountType: accountMapping.accountType,
+                    cardId: accountMapping.cardId,
+                    existing,
+                  })
+                : { status: 'review' as const, candidates: [] };
+            const candidate =
+              decision.candidates.length === 1 ? decision.candidates[0] : null;
+            return {
+              userId,
+              providerItemId: snapshot.itemId,
+              providerAccountId: accountId,
+              providerTransactionId: record.id,
+              providerImportKey: transaction.providerImportKey,
+              providerFingerprint: transaction.fingerprint,
+              action: decision.status,
+              ledgerKind: candidate?.kind ?? null,
+              ledgerId: candidate?.id ?? null,
+            };
+          });
+        },
+      );
+      if (auditRows.length > 0) {
+        await tx.openFinanceImportAudit.createMany({ data: auditRows });
+      }
+    });
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    throw serviceUnavailable(
+      'Não foi possível registrar a prévia Open Finance',
+    );
+  }
+
+  const accounts = snapshot.accounts.map((account) => {
+    const mapping = accountMappings.get(account.id);
+    if (!mapping) throw serviceUnavailable('Conta do provedor incompleta');
+    return accountFields(account, mapping);
+  });
+  const transactions = snapshot.transactions.flatMap(
+    ({ accountId, records }) => {
+      const mapping = accountMappings.get(accountId);
+      if (!mapping) return [];
+      return records.map((record) => {
+        const transaction = normalizePluggyTransaction(
+          snapshot.itemId,
+          accountId,
+          record,
+        );
+        const decision =
+          mapping.accountType === 'BANK' || mapping.accountType === 'CREDIT'
+            ? reconcileProviderTransaction(transaction, {
+                accountType: mapping.accountType,
+                cardId: mapping.cardId,
+                existing,
+              })
+            : { status: 'review' as const, candidates: [] };
+        return {
+          id: record.id,
+          accountId,
+          date: transaction.date,
+          description: transaction.description,
+          amount: transaction.signedAmount,
+          currencyCode: transaction.currency,
+          status: transaction.status,
+          billId: transaction.billId,
+          operationType:
+            typeof record.operationType === 'string' ? record.operationType : null,
+          ...transactionCardFields(record),
+          providerImportKey: transaction.providerImportKey,
+          fingerprint: transaction.fingerprint,
+          reconciliation: decision.status,
+          candidates: decision.candidates,
+        };
+      });
+    },
+  );
+
+  return {
+    provider: 'pluggy',
+    providerItemId: snapshot.itemId,
+    syncedAt: syncedAt.toISOString(),
+    accounts,
+    transactions,
+    bills: snapshot.bills.map(({ accountId, records }) => ({
+      accountId,
+      records: records.map(billFields),
+    })),
+  };
+}
+
+export async function mapPluggyAccountToCard(
+  userId: string,
+  providerAccountId: string,
+  cardId: unknown,
+) {
+  const providerItemId = assertProviderAccess(userId);
+  if (cardId !== null && (typeof cardId !== 'string' || !cardId.trim())) {
+    throw badRequest('Cartão inválido');
+  }
+
+  const mapping = await prisma.openFinanceProviderAccount.findUnique({
+    where: {
+      providerItemId_providerAccountId: { providerItemId, providerAccountId },
+    },
+  });
+  if (!mapping || mapping.userId !== userId) {
+    throw notFound('Conta do provedor não encontrada');
+  }
+  if (mapping.accountType !== 'CREDIT' && cardId !== null) {
+    throw badRequest(
+      'Somente contas de cartão podem ser vinculadas a um cartão',
+    );
+  }
+  if (typeof cardId === 'string') {
+    const card = await prisma.card.findFirst({
+      where: { id: cardId, userId },
+      select: { id: true },
+    });
+    if (!card) throw badRequest('Cartão não encontrado');
+  }
+
+  await prisma.$transaction([
+    prisma.openFinanceProviderAccount.update({
+      where: { id: mapping.id },
+      data: { cardId },
+    }),
+    prisma.openFinanceImportAudit.create({
+      data: {
+        userId,
+        providerItemId,
+        providerAccountId,
+        providerImportKey: `account:${providerAccountId}`,
+        action: cardId === null ? 'card_unmapped' : 'card_mapped',
+      },
+    }),
+  ]);
+  return { providerAccountId, cardId };
+}

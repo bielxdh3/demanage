@@ -18,6 +18,8 @@ test('Open Finance status and mutations require an authenticated session', async
     { method: 'PUT', path: '/open-finance/credentials' },
     { method: 'POST', path: '/open-finance/sync' },
     { method: 'DELETE', path: '/open-finance/credentials' },
+    { method: 'GET', path: '/open-finance/provider/preview' },
+    { method: 'PUT', path: '/open-finance/provider/accounts/synthetic-account/card' },
   ] as const;
 
   try {

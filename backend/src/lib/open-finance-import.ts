@@ -1,9 +1,25 @@
+import { createHash } from 'node:crypto';
+
+import { dayKeyInSaoPaulo, parseDayKey } from '@/lib/civil-date';
+
+export {
+  createPluggyClient,
+  isOpenFinanceProviderEnabled,
+  isOpenFinanceProviderOwner,
+  pluggyClientFromEnv,
+} from './pluggy-adapter';
+
 export type ProviderTransaction = {
   provider: string;
+  itemId?: string | null;
   accountId: string;
   transactionId: string;
   direction: 'credit' | 'debit';
   amountMagnitude: string;
+  date?: string | null;
+  currency?: string | null;
+  status?: string | null;
+  description?: string | null;
   billId?: string | null;
 };
 
@@ -12,6 +28,34 @@ export function normalizeProviderTransaction(transaction: ProviderTransaction) {
     transaction.direction === 'debit'
       ? `-${transaction.amountMagnitude}`
       : transaction.amountMagnitude;
+  const description =
+    transaction.description
+      ?.normalize('NFKC')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toLocaleLowerCase('pt-BR') ?? null;
+  const providerImportKey = `${transaction.provider}:${createHash('sha256')
+    .update(
+      JSON.stringify([
+        transaction.provider,
+        transaction.itemId ?? null,
+        transaction.accountId,
+        transaction.transactionId,
+      ]),
+    )
+    .digest('hex')}`;
+  const fingerprint = createHash('sha256')
+    .update(
+      JSON.stringify([
+        transaction.date ?? null,
+        transaction.currency ?? null,
+        signedAmount,
+        transaction.status ?? null,
+        description,
+        transaction.billId ?? null,
+      ]),
+    )
+    .digest('hex');
 
   return {
     recordIdentity: JSON.stringify([
@@ -19,7 +63,206 @@ export function normalizeProviderTransaction(transaction: ProviderTransaction) {
       transaction.accountId,
       transaction.transactionId,
     ]),
+    direction: transaction.direction,
     signedAmount,
+    date: transaction.date ?? null,
+    currency: transaction.currency ?? null,
+    status: transaction.status ?? null,
+    description: transaction.description ?? null,
     billId: transaction.billId ?? null,
+    providerImportKey,
+    fingerprint,
   };
+}
+
+function amountMagnitudeOf(value: unknown): string {
+  if (typeof value !== 'number' && typeof value !== 'string') {
+    throw new Error('Pluggy transaction amount is invalid');
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new Error('Pluggy transaction amount is invalid');
+  }
+  const magnitude = String(Math.abs(Number(value)));
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(magnitude);
+  if (!match) throw new Error('Pluggy transaction amount is invalid');
+  return `${match[1]}.${(match[2] ?? '').padEnd(2, '0')}`;
+}
+
+function dayKeyOfProviderDate(value: unknown): string {
+  if (typeof value !== 'string')
+    throw new Error('Pluggy transaction date is invalid');
+  if (parseDayKey(value)) return value;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime()))
+    throw new Error('Pluggy transaction date is invalid');
+  return dayKeyInSaoPaulo(date);
+}
+
+export function normalizePluggyTransaction(
+  itemId: string,
+  accountId: string,
+  record: Record<string, unknown>,
+) {
+  const direction =
+    record.type === 'DEBIT'
+      ? 'debit'
+      : record.type === 'CREDIT'
+        ? 'credit'
+        : null;
+  if (
+    !direction ||
+    typeof record.id !== 'string' ||
+    typeof record.currencyCode !== 'string' ||
+    typeof record.status !== 'string' ||
+    typeof record.description !== 'string'
+  ) {
+    throw new Error('Pluggy transaction is invalid');
+  }
+  const creditCardMetadata = record.creditCardMetadata;
+  const billId =
+    creditCardMetadata &&
+    typeof creditCardMetadata === 'object' &&
+    !Array.isArray(creditCardMetadata) &&
+    typeof (creditCardMetadata as Record<string, unknown>).billId === 'string'
+      ? ((creditCardMetadata as Record<string, unknown>).billId as string)
+      : null;
+
+  return normalizeProviderTransaction({
+    provider: 'pluggy',
+    itemId,
+    accountId,
+    transactionId: record.id,
+    direction,
+    amountMagnitude: amountMagnitudeOf(record.amount),
+    date: dayKeyOfProviderDate(record.date),
+    currency: record.currencyCode,
+    status: record.status,
+    description: record.description,
+    billId,
+  });
+}
+
+export type ExistingLedgerRecord = {
+  id: string;
+  kind: 'expense' | 'entry';
+  amountCents: number;
+  date: string;
+  frequency: 'unica' | 'mensal';
+  cardId: string | null;
+  providerImportKey?: string | null;
+  isInvoice?: boolean;
+  archivedAt?: string | null;
+  voidedAt?: string | null;
+};
+
+export type ReconciliationStatus =
+  | 'pending'
+  | 'duplicate'
+  | 'needs_card'
+  | 'review'
+  | 'review_invoice_payment'
+  | 'review_match'
+  | 'ambiguous'
+  | 'new';
+
+type ReconciliationCandidate = Pick<ExistingLedgerRecord, 'id' | 'kind'>;
+
+function candidatesOf(
+  records: ExistingLedgerRecord[],
+): ReconciliationCandidate[] {
+  return records.map(({ id, kind }) => ({ id, kind }));
+}
+
+export function reconcileProviderTransaction(
+  transaction: ReturnType<typeof normalizeProviderTransaction>,
+  context: {
+    accountType: 'BANK' | 'CREDIT';
+    cardId: string | null;
+    existing: ExistingLedgerRecord[];
+  },
+): { status: ReconciliationStatus; candidates: ReconciliationCandidate[] } {
+  const identityMatches = context.existing
+    .filter(
+      (record) => record.providerImportKey === transaction.providerImportKey,
+    )
+    .sort((left, right) => left.id.localeCompare(right.id));
+  if (identityMatches.length > 0) {
+    return { status: 'duplicate', candidates: candidatesOf(identityMatches) };
+  }
+
+  if (transaction.status?.toUpperCase() === 'PENDING') {
+    return { status: 'pending', candidates: [] };
+  }
+  if (transaction.status?.toUpperCase() !== 'POSTED' || !transaction.date) {
+    return { status: 'review', candidates: [] };
+  }
+  if (transaction.currency !== 'BRL') {
+    return { status: 'review', candidates: [] };
+  }
+  if (context.accountType === 'CREDIT' && transaction.direction === 'credit') {
+    return { status: 'review', candidates: [] };
+  }
+  if (context.accountType === 'CREDIT' && !context.cardId) {
+    return { status: 'needs_card', candidates: [] };
+  }
+
+  const description =
+    transaction.description?.normalize('NFKC').toLocaleLowerCase('pt-BR') ?? '';
+  if (
+    context.accountType === 'BANK' &&
+    transaction.direction === 'debit' &&
+    /fatura|cart[aã]o/.test(description)
+  ) {
+    return { status: 'review_invoice_payment', candidates: [] };
+  }
+
+  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(transaction.signedAmount);
+  if (!match) return { status: 'review', candidates: [] };
+  const amountCents =
+    Number(match[2]) * 100 + Number((match[3] ?? '').padEnd(2, '0'));
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
+    return { status: 'review', candidates: [] };
+  }
+  const date = transaction.date.slice(0, 10);
+  if (context.accountType === 'BANK' && transaction.direction === 'debit') {
+    const invoiceCandidates = context.existing
+      .filter(
+        (record) =>
+          record.kind === 'expense' &&
+          record.isInvoice === true &&
+          record.amountCents === amountCents &&
+          record.date.slice(0, 10) === date &&
+          !record.archivedAt &&
+          !record.voidedAt,
+      )
+      .sort((left, right) => left.id.localeCompare(right.id));
+    if (invoiceCandidates.length > 0) {
+      return {
+        status: 'review_invoice_payment',
+        candidates: candidatesOf(invoiceCandidates),
+      };
+    }
+  }
+  const expectedKind = transaction.direction === 'debit' ? 'expense' : 'entry';
+  const candidates = context.existing
+    .filter(
+      (record) =>
+        record.kind === expectedKind &&
+        record.frequency === 'unica' &&
+        !record.isInvoice &&
+        record.amountCents === amountCents &&
+        record.date.slice(0, 10) === date &&
+        !record.archivedAt &&
+        !record.voidedAt &&
+        (context.accountType === 'CREDIT'
+          ? record.kind === 'expense' && record.cardId === context.cardId
+          : record.cardId === null),
+    )
+    .sort((left, right) => left.id.localeCompare(right.id));
+
+  if (candidates.length > 1)
+    return { status: 'ambiguous', candidates: candidatesOf(candidates) };
+  if (candidates.length === 1)
+    return { status: 'review_match', candidates: candidatesOf(candidates) };
+  return { status: 'new', candidates: [] };
 }
