@@ -12,6 +12,8 @@ Esta tela demonstra um fluxo BYOK de Open Finance usando somente dados sintétic
 
 O backend cifra as chaves com AES-256-GCM e as associa ao usuário autenticado. A API nunca devolve os valores salvos. A sincronização calcula um snapshot determinístico e sintético; ela não grava no ledger financeiro.
 
+Depois da sincronização, **Revisar e conciliar movimentações** permite comparar os movimentos com registros fictícios tipados. As decisões ficam em rascunho somente na tela atual, desaparecem ao sair ou sincronizar de novo e não registram pagamentos, recebimentos ou compras no ledger. Compras ligadas a uma fatura são tratadas como movimentações de cartão.
+
 ## Rotas locais
 
 - `GET /open-finance` retorna o estado da demonstração daquele usuário.
