@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
-    "test:unit": "tsx --test \"src/**/*.test.ts\"",
+    "test:unit": "tsx --test \"src/**/*.test.ts\" && node --test scripts/open-finance-migration-drift.test.mjs",
     "test:integration": "tsx --test --test-concurrency=1 \"src/**/*.itest.ts\"",
     "test:go-contract": "tsx scripts/go-contract.ts",
     "test:go-contract:load": "tsx scripts/go-contract.ts --load",
