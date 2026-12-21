@@ -1,0 +1,219 @@
+/* eslint-disable simple-import-sort/imports -- db-env must load before the Prisma-backed service */
+import '@/test-support/db-env';
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { normalizeProviderTransaction } from '@/lib/open-finance-import';
+
+type LedgerRow = {
+  id: string;
+  kind: 'expense' | 'entry';
+  frequency: 'unica' | 'mensal' | 'semanal';
+  archived: boolean;
+  voided: boolean;
+};
+
+type Snapshot = {
+  itemId: string;
+  accounts: Array<{ id: string; type: string }>;
+  transactions: Array<{
+    accountId: string;
+    records: Array<Record<string, unknown> & { id: string }>;
+  }>;
+  bills: [];
+};
+
+type Preview = (
+  userId: string,
+  snapshot: Snapshot,
+  database?: unknown,
+) => Promise<{
+  transactions: Array<{
+    id: string;
+    reconciliation: string;
+    candidates: Array<{ id: string; kind: string }>;
+  }>;
+}>;
+
+async function loadPreview() {
+  const service =
+    (await import('@/services/open-finance-provider')) as unknown as {
+      createPluggyProviderPreview?: Preview;
+    };
+  assert.equal(typeof service.createPluggyProviderPreview, 'function');
+  return service.createPluggyProviderPreview;
+}
+
+function importKey(id: string) {
+  return normalizeProviderTransaction({
+    provider: 'pluggy',
+    itemId: 'synthetic-item',
+    accountId: 'synthetic-account',
+    transactionId: id,
+    direction: 'debit',
+    amountMagnitude: '10.00',
+  }).providerImportKey;
+}
+
+function row(
+  id: string,
+  kind: LedgerRow['kind'],
+  frequency: LedgerRow['frequency'],
+  state?: 'archived' | 'voided',
+): LedgerRow {
+  return {
+    id,
+    kind,
+    frequency,
+    archived: state === 'archived',
+    voided: state === 'voided',
+  };
+}
+
+function snapshot(ids: string[]): Snapshot {
+  return {
+    itemId: 'synthetic-item',
+    accounts: [{ id: 'synthetic-account', type: 'BANK' }],
+    transactions: [
+      {
+        accountId: 'synthetic-account',
+        records: ids.map((id) => ({
+          id,
+          type: 'DEBIT',
+          amount: 10,
+          date: '2026-12-10',
+          currencyCode: 'BRL',
+          status: 'POSTED',
+          description: 'Compra sintética',
+        })),
+      },
+    ],
+    bills: [],
+  };
+}
+
+function fakeDatabase(rows: LedgerRow[]) {
+  const auditIds = new Set<string>();
+  let insertNumber = 0;
+  const selected = (args: unknown, kind: LedgerRow['kind']) => {
+    const where = (args as { where: Record<string, unknown> }).where;
+    const includesImported = Array.isArray(where.OR)
+      ? where.OR.some(
+          (clause) =>
+            (clause as { providerImportKey?: { not?: unknown } })
+              .providerImportKey?.not === null,
+        )
+      : false;
+    return rows
+      .filter(
+        (record) =>
+          where.userId === 'synthetic-user' &&
+          record.kind === kind &&
+          ((record.frequency === 'unica' &&
+            !record.archived &&
+            !record.voided) ||
+            (includesImported && Boolean(record.id))),
+      )
+      .map((record) => ({
+        id: record.id,
+        amount: 10,
+        occurredAt: new Date('2026-12-10T12:00:00.000Z'),
+        date: new Date('2026-12-10T12:00:00.000Z'),
+        cardId: null,
+        frequency: record.frequency,
+        archivedAt: record.archived
+          ? new Date('2026-12-11T12:00:00.000Z')
+          : null,
+        voidedAt: record.voided ? new Date('2026-12-11T12:00:00.000Z') : null,
+        providerImportKey: importKey(record.id),
+        isInvoice: false,
+      }));
+  };
+  const tx = {
+    openFinanceProviderItem: {
+      findUnique: async () => null,
+      upsert: async () => ({}),
+    },
+    openFinanceProviderAccount: {
+      upsert: async () => ({
+        userId: 'synthetic-user',
+        providerItemId: 'synthetic-item',
+        providerAccountId: 'synthetic-account',
+        accountType: 'BANK',
+        cardId: null,
+      }),
+    },
+    openFinanceImportAudit: {
+      createMany: async (args: {
+        data: Array<{ id?: string }>;
+        skipDuplicates?: boolean;
+      }) => {
+        insertNumber += 1;
+        args.data.forEach(({ id }, index) => {
+          const key = id ?? `generated-${insertNumber}-${index}`;
+          if (auditIds.has(key)) {
+            if (!args.skipDuplicates) throw new Error('Duplicate audit id');
+            return;
+          }
+          auditIds.add(key);
+        });
+        return { count: args.data.length };
+      },
+    },
+  };
+  return {
+    auditIds,
+    database: {
+      expense: { findMany: (args: unknown) => selected(args, 'expense') },
+      entry: { findMany: (args: unknown) => selected(args, 'entry') },
+      $transaction: (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+    } as never,
+  };
+}
+
+test('provider preview detects archived, voided, and recurring imported ledger rows as duplicates', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const ids = [
+    'expense-archived',
+    'expense-voided',
+    'expense-recurring',
+    'entry-archived',
+    'entry-recurring',
+  ];
+  const fake = fakeDatabase([
+    row(ids[0], 'expense', 'unica', 'archived'),
+    row(ids[1], 'expense', 'unica', 'voided'),
+    row(ids[2], 'expense', 'mensal'),
+    row(ids[3], 'entry', 'unica', 'archived'),
+    row(ids[4], 'entry', 'semanal'),
+  ]);
+  const result = await createPreview(
+    'synthetic-user',
+    snapshot(ids),
+    fake.database,
+  );
+
+  assert.deepEqual(
+    result.transactions.map(({ id, reconciliation, candidates }) => [
+      id,
+      reconciliation,
+      candidates.map(({ id: candidateId }) => candidateId),
+    ]),
+    ids.map((id) => [id, 'duplicate', [id]]),
+  );
+});
+
+test('provider preview does not append duplicate audit rows for an unchanged snapshot', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const fake = fakeDatabase([]);
+  const unchangedSnapshot = snapshot(['transaction-1']);
+  await createPreview('synthetic-user', unchangedSnapshot, fake.database);
+  await createPreview('synthetic-user', unchangedSnapshot, fake.database);
+
+  assert.equal(fake.auditIds.size, 1);
+});

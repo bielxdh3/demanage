@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import {
   AppError,
   badRequest,
@@ -17,6 +19,7 @@ import {
   type PluggyAccount,
   pluggyClientFromEnv,
   type PluggyRecord,
+  type PluggySnapshot,
 } from '@/lib/pluggy-adapter';
 import { prisma } from '@/lib/prisma';
 
@@ -26,6 +29,13 @@ type PluggyAccountMap = {
   providerAccountId: string;
   accountType: string;
   cardId: string | null;
+};
+
+type EvaluatedProviderTransaction = {
+  accountId: string;
+  record: PluggyRecord;
+  transaction: ReturnType<typeof normalizePluggyTransaction>;
+  decision: ReturnType<typeof reconcileProviderTransaction>;
 };
 
 let providerClient: ReturnType<typeof pluggyClientFromEnv> | null = null;
@@ -180,70 +190,81 @@ export async function getPluggyProviderPreview(userId: string) {
       'Item do provedor Open Finance não corresponde à configuração',
     );
   }
+  return createPluggyProviderPreview(userId, snapshot);
+}
 
-  const expenses = await prisma.expense.findMany({
+export async function createPluggyProviderPreview(
+  userId: string,
+  snapshot: PluggySnapshot,
+  database: typeof prisma = prisma,
+) {
+  const expenses = await database.expense.findMany({
     where: {
       userId,
-      frequency: 'unica',
-      archivedAt: null,
-      voidedAt: null,
+      OR: [
+        { providerImportKey: { not: null } },
+        { frequency: 'unica', archivedAt: null, voidedAt: null },
+      ],
     },
     select: {
       id: true,
       amount: true,
       occurredAt: true,
       cardId: true,
+      frequency: true,
+      archivedAt: true,
+      voidedAt: true,
       providerImportKey: true,
       isInvoice: true,
     },
   });
-  const entries = await prisma.entry.findMany({
-    where: { userId, frequency: 'unica', archivedAt: null },
+  const entries = await database.entry.findMany({
+    where: {
+      userId,
+      OR: [
+        { providerImportKey: { not: null } },
+        { frequency: 'unica', archivedAt: null },
+      ],
+    },
     select: {
       id: true,
       amount: true,
       date: true,
+      frequency: true,
+      archivedAt: true,
       providerImportKey: true,
     },
   });
   const existing: ExistingLedgerRecord[] = [
-    ...expenses.flatMap((expense) =>
-      expense.occurredAt
-        ? [
-            {
-              id: expense.id,
-              kind: 'expense' as const,
-              amountCents: centsOf(expense.amount),
-              date: dayKeyOfDate(expense.occurredAt),
-              frequency: 'unica' as const,
-              cardId: expense.cardId,
-              providerImportKey: expense.providerImportKey,
-              isInvoice: expense.isInvoice,
-            },
-          ]
-        : [],
-    ),
-    ...entries.flatMap((entry) =>
-      entry.date
-        ? [
-            {
-              id: entry.id,
-              kind: 'entry' as const,
-              amountCents: centsOf(entry.amount),
-              date: dayKeyOfDate(entry.date),
-              frequency: 'unica' as const,
-              cardId: null,
-              providerImportKey: entry.providerImportKey,
-            },
-          ]
-        : [],
-    ),
+    ...expenses.map((expense) => ({
+      id: expense.id,
+      kind: 'expense' as const,
+      amountCents: centsOf(expense.amount),
+      date: expense.occurredAt ? dayKeyOfDate(expense.occurredAt) : '',
+      frequency: expense.frequency,
+      cardId: expense.cardId,
+      providerImportKey: expense.providerImportKey,
+      isInvoice: expense.isInvoice,
+      archivedAt: expense.archivedAt?.toISOString() ?? null,
+      voidedAt: expense.voidedAt?.toISOString() ?? null,
+    })),
+    ...entries.map((entry) => ({
+      id: entry.id,
+      kind: 'entry' as const,
+      amountCents: centsOf(entry.amount),
+      date: entry.date ? dayKeyOfDate(entry.date) : '',
+      frequency: entry.frequency,
+      cardId: null,
+      providerImportKey: entry.providerImportKey,
+      archivedAt: entry.archivedAt?.toISOString() ?? null,
+    })),
   ];
 
   const syncedAt = new Date();
   const accountMappings = new Map<string, PluggyAccountMap>();
+  let evaluatedTransactions: EvaluatedProviderTransaction[] = [];
   try {
-    await prisma.$transaction(async (tx) => {
+    await database.$transaction(async (tx) => {
       const currentItem = await tx.openFinanceProviderItem.findUnique({
         where: { providerItemId: snapshot.itemId },
         select: { userId: true },
@@ -291,10 +312,10 @@ export async function getPluggyProviderPreview(userId: string) {
         accountMappings.set(account.id, mapping);
       }
 
-      const auditRows = snapshot.transactions.flatMap(
+      evaluatedTransactions = snapshot.transactions.flatMap(
         ({ accountId, records }) => {
-          const accountMapping = accountMappings.get(accountId);
-          if (!accountMapping) return [];
+          const mapping = accountMappings.get(accountId);
+          if (!mapping) return [];
           return records.map((record) => {
             const transaction = normalizePluggyTransaction(
               snapshot.itemId,
@@ -302,32 +323,52 @@ export async function getPluggyProviderPreview(userId: string) {
               record,
             );
             const decision =
-              accountMapping.accountType === 'BANK' ||
-              accountMapping.accountType === 'CREDIT'
+              mapping.accountType === 'BANK' || mapping.accountType === 'CREDIT'
                 ? reconcileProviderTransaction(transaction, {
-                    accountType: accountMapping.accountType,
-                    cardId: accountMapping.cardId,
+                    accountType: mapping.accountType,
+                    cardId: mapping.cardId,
                     existing,
                   })
                 : { status: 'review' as const, candidates: [] };
-            const candidate =
-              decision.candidates.length === 1 ? decision.candidates[0] : null;
-            return {
-              userId,
-              providerItemId: snapshot.itemId,
-              providerAccountId: accountId,
-              providerTransactionId: record.id,
-              providerImportKey: transaction.providerImportKey,
-              providerFingerprint: transaction.fingerprint,
-              action: decision.status,
-              ledgerKind: candidate?.kind ?? null,
-              ledgerId: candidate?.id ?? null,
-            };
+            return { accountId, record, transaction, decision };
           });
         },
       );
+      const auditRows = evaluatedTransactions.map(
+        ({ accountId, record, transaction, decision }) => {
+          const candidate =
+            decision.candidates.length === 1 ? decision.candidates[0] : null;
+          return {
+            id: `open_finance_${createHash('sha256')
+              .update(
+                JSON.stringify([
+                  userId,
+                  snapshot.itemId,
+                  accountId,
+                  transaction.providerImportKey,
+                  transaction.fingerprint,
+                  decision.status,
+                  decision.candidates.map(({ kind, id }) => [kind, id]),
+                ]),
+              )
+              .digest('hex')}`,
+            userId,
+            providerItemId: snapshot.itemId,
+            providerAccountId: accountId,
+            providerTransactionId: record.id,
+            providerImportKey: transaction.providerImportKey,
+            providerFingerprint: transaction.fingerprint,
+            action: decision.status,
+            ledgerKind: candidate?.kind ?? null,
+            ledgerId: candidate?.id ?? null,
+          };
+        },
+      );
       if (auditRows.length > 0) {
-        await tx.openFinanceImportAudit.createMany({ data: auditRows });
+        await tx.openFinanceImportAudit.createMany({
+          data: auditRows,
+          skipDuplicates: true,
+        });
       }
     });
   } catch (error) {
@@ -342,42 +383,27 @@ export async function getPluggyProviderPreview(userId: string) {
     if (!mapping) throw serviceUnavailable('Conta do provedor incompleta');
     return accountFields(account, mapping);
   });
-  const transactions = snapshot.transactions.flatMap(
-    ({ accountId, records }) => {
-      const mapping = accountMappings.get(accountId);
-      if (!mapping) return [];
-      return records.map((record) => {
-        const transaction = normalizePluggyTransaction(
-          snapshot.itemId,
-          accountId,
-          record,
-        );
-        const decision =
-          mapping.accountType === 'BANK' || mapping.accountType === 'CREDIT'
-            ? reconcileProviderTransaction(transaction, {
-                accountType: mapping.accountType,
-                cardId: mapping.cardId,
-                existing,
-              })
-            : { status: 'review' as const, candidates: [] };
-        return {
-          id: record.id,
-          accountId,
-          date: transaction.date,
-          description: transaction.description,
-          amount: transaction.signedAmount,
-          currencyCode: transaction.currency,
-          status: transaction.status,
-          billId: transaction.billId,
-          operationType:
-            typeof record.operationType === 'string' ? record.operationType : null,
-          ...transactionCardFields(record),
-          providerImportKey: transaction.providerImportKey,
-          fingerprint: transaction.fingerprint,
-          reconciliation: decision.status,
-          candidates: decision.candidates,
-        };
-      });
+  const transactions = evaluatedTransactions.map(
+    ({ accountId, record, transaction, decision }) => {
+      return {
+        id: record.id,
+        accountId,
+        date: transaction.date,
+        description: transaction.description,
+        amount: transaction.signedAmount,
+        currencyCode: transaction.currency,
+        status: transaction.status,
+        billId: transaction.billId,
+        operationType:
+          typeof record.operationType === 'string'
+            ? record.operationType
+            : null,
+        ...transactionCardFields(record),
+        providerImportKey: transaction.providerImportKey,
+        fingerprint: transaction.fingerprint,
+        reconciliation: decision.status,
+        candidates: decision.candidates,
+      };
     },
   );
 

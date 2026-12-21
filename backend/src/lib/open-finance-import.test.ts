@@ -454,6 +454,75 @@ test('reconciliation only suggests exact one-off matches and holds pending or am
   );
 });
 
+test('invoice payment description retains exact matching invoice candidates', () => {
+  const exports = openFinanceImport as unknown as {
+    reconcileProviderTransaction?: (
+      transaction: ReturnType<typeof normalizeProviderTransaction> & {
+        direction: 'credit' | 'debit';
+        date: string;
+        status: string;
+        description: string;
+      },
+      context: {
+        accountType: 'BANK' | 'CREDIT';
+        cardId: string | null;
+        existing: Array<{
+          id: string;
+          kind: 'expense' | 'entry';
+          amountCents: number;
+          date: string;
+          frequency: 'unica' | 'mensal';
+          cardId: string | null;
+          isInvoice?: boolean;
+        }>;
+      },
+    ) => { status: string; candidates: Array<{ id: string }> };
+  };
+  assert.equal(typeof exports.reconcileProviderTransaction, 'function');
+  if (!exports.reconcileProviderTransaction) return;
+
+  const transaction = {
+    ...normalizeProviderTransaction({
+      provider: 'pluggy',
+      itemId: 'sandbox-item-001',
+      accountId: 'sandbox-bank-account',
+      transactionId: 'sandbox-invoice-payment',
+      direction: 'debit',
+      amountMagnitude: '254.00',
+      date: '2026-12-10',
+      currency: 'BRL',
+      status: 'POSTED',
+      description: 'Pagamento da fatura do Cartão',
+    }),
+    direction: 'debit' as const,
+    date: '2026-12-10',
+    status: 'POSTED',
+    description: 'Pagamento da fatura do Cartão',
+  };
+
+  assert.deepEqual(
+    exports.reconcileProviderTransaction(transaction, {
+      accountType: 'BANK',
+      cardId: null,
+      existing: [
+        {
+          id: 'synthetic-invoice-expense',
+          kind: 'expense',
+          amountCents: 25400,
+          date: '2026-12-10',
+          frequency: 'unica',
+          cardId: 'synthetic-card-1',
+          isInvoice: true,
+        },
+      ],
+    }),
+    {
+      status: 'review_invoice_payment',
+      candidates: [{ id: 'synthetic-invoice-expense', kind: 'expense' }],
+    },
+  );
+});
+
 test('Pluggy provider access is disabled unless OPEN_FINANCE_ENABLED is true', () => {
   const exports = openFinanceImport as unknown as {
     isOpenFinanceProviderEnabled?: (

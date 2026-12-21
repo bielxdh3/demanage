@@ -147,7 +147,7 @@ export type ExistingLedgerRecord = {
   kind: 'expense' | 'entry';
   amountCents: number;
   date: string;
-  frequency: 'unica' | 'mensal';
+  frequency: 'unica' | 'mensal' | 'semanal';
   cardId: string | null;
   providerImportKey?: string | null;
   isInvoice?: boolean;
@@ -208,14 +208,6 @@ export function reconcileProviderTransaction(
 
   const description =
     transaction.description?.normalize('NFKC').toLocaleLowerCase('pt-BR') ?? '';
-  if (
-    context.accountType === 'BANK' &&
-    transaction.direction === 'debit' &&
-    /fatura|cart[aã]o/.test(description)
-  ) {
-    return { status: 'review_invoice_payment', candidates: [] };
-  }
-
   const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(transaction.signedAmount);
   if (!match) return { status: 'review', candidates: [] };
   const amountCents =
@@ -242,6 +234,13 @@ export function reconcileProviderTransaction(
         candidates: candidatesOf(invoiceCandidates),
       };
     }
+  }
+  if (
+    context.accountType === 'BANK' &&
+    transaction.direction === 'debit' &&
+    /fatura|cart[aã]o/.test(description)
+  ) {
+    return { status: 'review_invoice_payment', candidates: [] };
   }
   const expectedKind = transaction.direction === 'debit' ? 'expense' : 'entry';
   const candidates = context.existing
