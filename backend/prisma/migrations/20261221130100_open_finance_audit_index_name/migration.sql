@@ -1,0 +1,2 @@
+ALTER INDEX "OpenFinanceImportAudit_providerItemId_providerAccountId_provide"
+  RENAME TO "OpenFinanceImportAudit_providerItemId_providerAccountId_pro_idx";
