@@ -282,20 +282,18 @@ export function listEntries(userId: string) {
   });
 }
 
-export async function createEntry(userId: string, input: CreateEntryInput) {
+export async function createEntry(
+  userId: string,
+  input: CreateEntryInput,
+  /** Caller's transaction, already holding the user write lock. */
+  transaction?: Prisma.TransactionClient,
+) {
   const schedule = resolveSchedule({
     kind: 'income',
     frequency: input.frequency,
     body: input.schedule,
   });
   const create = async (db: EntryCreateClient) => {
-    if (input.provider) {
-      const imported = await db.entry.findFirst({
-        where: { userId, providerImportKey: input.provider.providerImportKey },
-        include: entryInclude,
-      });
-      if (imported) return imported;
-    }
     if (input.statementImportKey) {
       const [existingEntry, existingExpense, existingPayment, existingReceipt] = await Promise.all([
         db.entry.findFirst({
@@ -367,7 +365,7 @@ export async function createEntry(userId: string, input: CreateEntryInput) {
   const { provider } = input;
   if (provider) {
     // A posted bank credit confirmed by the user is money already received.
-    return withUserWriteLockTransaction(userId, async (tx) => {
+    const receive = async (tx: Prisma.TransactionClient) => {
       const entry = await create(tx);
       const receivedOn = dayKeyOfDate(entry.date!);
       const month = receivedOn.slice(0, 7);
@@ -382,8 +380,12 @@ export async function createEntry(userId: string, input: CreateEntryInput) {
         data: { receivedForMonth: month, receivedAt },
         include: entryInclude,
       });
-    });
+    };
+    return transaction
+      ? receive(transaction)
+      : withUserWriteLockTransaction(userId, receive);
   }
+  if (transaction) return create(transaction);
   return input.statementImportKey
     ? withUserWriteLockTransaction(userId, create)
     : create(prisma);

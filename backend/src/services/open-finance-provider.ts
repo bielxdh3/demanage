@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import type { Prisma } from '@/generated/prisma/client';
 import {
   AppError,
   badRequest,
@@ -607,88 +608,108 @@ export async function importPluggyTransaction(
   }
 
   const provider = { providerImportKey, providerFingerprint: fingerprint };
-  const candidate = transaction.candidates[0];
-  let ledger: { kind: 'expense' | 'entry'; id: string };
-  let result: 'imported' | 'linked';
-
-  if (transaction.reconciliation === 'review_match' && candidate) {
-    await linkLedgerRecord(userId, candidate, provider);
-    ledger = candidate;
-    result = 'linked';
-  } else if (transaction.reconciliation === 'new') {
-    const account = preview.accounts.find(
-      (row) => row.id === transaction.accountId,
-    );
-    if (!account) throw conflict('Conta do provedor não encontrada');
-    const amount = Math.abs(Number(transaction.amount));
-    const name = transaction.description?.trim().slice(0, 100) || 'Banco';
-    const notes = 'Importado do banco';
-    if (Number(transaction.amount) < 0) {
-      const expense = await createExpense(userId, {
-        ...parseCreateExpense({
-          name,
-          amount,
-          category: 'outro',
-          frequency: 'unica',
-          notes,
-          date: transaction.date,
-          ...(account.type === 'CREDIT' ? { cardId: account.cardId } : {}),
-        }),
-        provider,
-      });
-      ledger = { kind: 'expense', id: expense.id };
-    } else {
-      const entry = await createEntry(userId, {
-        ...parseCreateEntry({
-          name,
-          amount,
-          type: 'outro',
-          frequency: 'unica',
-          notes,
-          date: transaction.date,
-        }),
-        provider,
-      });
-      ledger = { kind: 'entry', id: entry.id };
+  // The ledger write and its audit event commit together or not at all.
+  const result = await withUserWriteLockTransaction(userId, async (tx) => {
+    // Checked under the lock: a concurrent confirmation may have just won.
+    const imported = { where: { userId, providerImportKey }, select: { id: true } };
+    if (
+      (await tx.expense.findFirst(imported)) ||
+      (await tx.entry.findFirst(imported))
+    ) {
+      return 'already_imported' as const;
     }
-    result = 'imported';
-  } else {
-    throw conflict('Esta movimentação precisa de revisão manual');
-  }
 
-  await prisma.openFinanceImportAudit.create({
-    data: {
-      userId,
-      providerItemId: preview.providerItemId,
-      providerAccountId: transaction.accountId,
-      providerTransactionId: transaction.id,
-      providerImportKey,
-      providerFingerprint: fingerprint,
-      action: result,
-      ledgerKind: ledger.kind,
-      ledgerId: ledger.id,
-    },
+    const candidate = transaction.candidates[0];
+    let ledger: { kind: 'expense' | 'entry'; id: string };
+    let action: 'imported' | 'linked';
+
+    if (transaction.reconciliation === 'review_match' && candidate) {
+      await linkLedgerRecord(tx, userId, candidate, provider);
+      ledger = candidate;
+      action = 'linked';
+    } else if (transaction.reconciliation === 'new') {
+      const account = preview.accounts.find(
+        (row) => row.id === transaction.accountId,
+      );
+      if (!account) throw conflict('Conta do provedor não encontrada');
+      const amount = Math.abs(Number(transaction.amount));
+      const name = transaction.description?.trim().slice(0, 100) || 'Banco';
+      const notes = 'Importado do banco';
+      if (Number(transaction.amount) < 0) {
+        const expense = await createExpense(
+          userId,
+          {
+            ...parseCreateExpense({
+              name,
+              amount,
+              category: 'outro',
+              frequency: 'unica',
+              notes,
+              date: transaction.date,
+              ...(account.type === 'CREDIT' ? { cardId: account.cardId } : {}),
+            }),
+            provider,
+          },
+          tx,
+        );
+        ledger = { kind: 'expense', id: expense.id };
+      } else {
+        const entry = await createEntry(
+          userId,
+          {
+            ...parseCreateEntry({
+              name,
+              amount,
+              type: 'outro',
+              frequency: 'unica',
+              notes,
+              date: transaction.date,
+            }),
+            provider,
+          },
+          tx,
+        );
+        ledger = { kind: 'entry', id: entry.id };
+      }
+      action = 'imported';
+    } else {
+      throw conflict('Esta movimentação precisa de revisão manual');
+    }
+
+    await tx.openFinanceImportAudit.create({
+      data: {
+        userId,
+        providerItemId: preview.providerItemId,
+        providerAccountId: transaction.accountId,
+        providerTransactionId: transaction.id,
+        providerImportKey,
+        providerFingerprint: fingerprint,
+        action,
+        ledgerKind: ledger.kind,
+        ledgerId: ledger.id,
+      },
+    });
+    return action;
   });
   return { result };
 }
 
 /** Marks an existing manual record as this provider movement; values stay untouched. */
 async function linkLedgerRecord(
+  tx: Prisma.TransactionClient,
   userId: string,
   candidate: { kind: 'expense' | 'entry'; id: string },
   provider: { providerImportKey: string; providerFingerprint: string },
 ) {
-  await withUserWriteLockTransaction(userId, async (tx) => {
-    const args = {
-      where: { id: candidate.id, userId, providerImportKey: null },
-      data: provider,
-    };
-    const { count } =
-      candidate.kind === 'expense'
-        ? await tx.expense.updateMany(args)
-        : await tx.entry.updateMany(args);
-    if (count !== 1) {
-      throw conflict('O lançamento mudou. Revise a importação');
-    }
-  });
+  const args = {
+    where: { id: candidate.id, userId, providerImportKey: null },
+    data: provider,
+  };
+  const { count } =
+    candidate.kind === 'expense'
+      ? await tx.expense.updateMany(args)
+      : await tx.entry.updateMany(args);
+  if (count !== 1) {
+    throw conflict('O lançamento mudou. Revise a importação');
+  }
 }
