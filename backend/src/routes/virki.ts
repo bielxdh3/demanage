@@ -87,9 +87,9 @@ function oneCookie(req: Request, name: string) {
     .split(';')
     .map((part) => part.trim().split('=', 1)[0])
     .filter((key) => key === name);
-  if (matches.length !== 1) return null;
-  const value: unknown = req.cookies?.[name];
-  return typeof value === 'string' && value ? value : null;
+  // Ausente ou duplicado vira '', que nenhum fluxo armazenado aceita.
+  const value: unknown = matches.length === 1 ? req.cookies?.[name] : '';
+  return typeof value === 'string' ? value : '';
 }
 
 function callbackMatchesRequest(req: Request, config: VirkiOidcConfig) {
@@ -183,7 +183,6 @@ virkiRoutes.get('/auth/virki/callback', async (req, res) => {
   }
 
   const binding = oneCookie(req, PREAUTH_COOKIE);
-  if (!binding) return redirectToLogin(res, { virki: 'erro' });
 
   try {
     const callbackUrl = new URL(req.originalUrl, config.redirectUri).href;

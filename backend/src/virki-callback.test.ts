@@ -1,0 +1,72 @@
+/* eslint-disable simple-import-sort/imports -- db-env precisa ser o primeiro import (define DATABASE_URL antes de carregar @/lib/prisma) */
+import '@/test-support/db-env';
+
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { type IncomingMessage, request } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import test, { mock } from 'node:test';
+
+import { createApp } from '@/app';
+import { prisma } from '@/lib/prisma';
+
+const env = {
+  VIRKI_ISSUER: 'https://virki.test',
+  VIRKI_CLIENT_ID: 'demanage',
+  VIRKI_CLIENT_SECRET: 'test-only-client-secret',
+  VIRKI_REDIRECT_URI: 'https://demanage.test/auth/virki/callback',
+};
+
+// A decisão de aceitar o callback é do servidor (hash do binding no banco),
+// nunca da presença de um cookie enviado pelo cliente.
+test('Virki callback leaves the browser binding decision to the server-side flow match', async () => {
+  const previous = Object.keys(env).map((key) => [key, process.env[key]]);
+  Object.assign(process.env, env);
+  // Prisma 7 expõe $queryRaw por proxy: mock.method não o enxerga, então troca direto.
+  const originalQueryRaw = prisma.$queryRaw;
+  const consume = mock.fn(async (..._args: unknown[]) => []);
+  prisma.$queryRaw = consume as never;
+  const server = createApp({ logRequests: false }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  try {
+    const cookies = [
+      undefined,
+      '__Host-demanage-virki-preauth=a; __Host-demanage-virki-preauth=b',
+    ];
+    for (const cookie of cookies) {
+      consume.mock.resetCalls();
+      const req = request({
+        port: (server.address() as AddressInfo).port,
+        host: '127.0.0.1',
+        path: '/auth/virki/callback?state=s&code=c',
+        headers: {
+          Host: 'demanage.test',
+          'X-Forwarded-Proto': 'https',
+          ...(cookie ? { Cookie: cookie } : {}),
+        },
+      });
+      req.end();
+      const [response] = (await once(req, 'response')) as [IncomingMessage];
+      response.resume();
+
+      assert.equal(response.statusCode, 303);
+      assert.match(response.headers.location ?? '', /\/login\?virki=erro$/);
+      assert.doesNotMatch(
+        String(response.headers['set-cookie']),
+        /demanage-token=/,
+      );
+      assert.equal(consume.mock.callCount(), 1);
+      const [, , bindingHash] = consume.mock.calls[0]!.arguments as unknown[];
+      assert.equal(bindingHash, createHash('sha256').update('').digest('hex'));
+    }
+  } finally {
+    prisma.$queryRaw = originalQueryRaw;
+    server.close();
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key!];
+      else process.env[key!] = value;
+    }
+  }
+});
