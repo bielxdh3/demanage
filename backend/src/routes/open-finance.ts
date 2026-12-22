@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { bodyOf, requireUserId } from '@/http/request';
+import { bodyOf, paramOf, requireUserId } from '@/http/request';
 import { requireAuth } from '@/middlewares/require-auth';
 import {
   disconnectOpenFinance,
@@ -8,6 +8,10 @@ import {
   saveFakePluggyCredentials,
   syncFakePluggy,
 } from '@/services/open-finance';
+import {
+  getPluggyProviderPreview,
+  mapPluggyAccountToCard,
+} from '@/services/open-finance-provider';
 
 const router = Router();
 router.use(requireAuth);
@@ -26,6 +30,21 @@ router.post('/sync', async (req, res) => {
 
 router.delete('/credentials', async (req, res) => {
   res.json(await disconnectOpenFinance(requireUserId(req)));
+});
+
+router.get('/provider/preview', async (req, res) => {
+  res.json(await getPluggyProviderPreview(requireUserId(req)));
+});
+
+router.put('/provider/accounts/:accountId/card', async (req, res) => {
+  const { cardId } = bodyOf(req);
+  res.json(
+    await mapPluggyAccountToCard(
+      requireUserId(req),
+      paramOf(req, 'accountId'),
+      cardId,
+    ),
+  );
 });
 
 export default router;

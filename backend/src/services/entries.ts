@@ -66,6 +66,8 @@ type EntryCreateClient = Pick<
 export function serializeEntry(entry: EntryRow) {
   const serializedEntry = { ...entry };
   Reflect.deleteProperty(serializedEntry, 'statementImportKey');
+  Reflect.deleteProperty(serializedEntry, 'providerImportKey');
+  Reflect.deleteProperty(serializedEntry, 'providerFingerprint');
   return {
     ...serializedEntry,
     amount: Number(entry.amount),
