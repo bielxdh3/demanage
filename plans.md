@@ -77,6 +77,7 @@ Checklist vivo das features. Agents devem **sempre** ler este arquivo e seguir a
 
 ## P1 — Segurança
 
+- [x] **GHSA-f763-mv98-7rv9 — mysql2 transitivo do Prisma** — Atualizar o override mínimo para `mysql2@3.25.0` e validar as auditorias de backend e frontend no CI.
 - [x] **Issue #84 — uso único atômico do código de recuperação (PR draft)** — Evitar corridas entre redefinições simultâneas com atualização condicional pelo hash do código original; rotação e revogação de sessões preservadas, com regressão concorrente e teste PostgreSQL. Implementação para revisão, sem merge ou deploy.
 
 ## P1 — Frontend
@@ -91,6 +92,8 @@ Checklist vivo das features. Agents devem **sempre** ler este arquivo e seguir a
 - [x] **Issue #126 — contrato sintético offline de importação** — Fixture e testes cobrem identidade estável entre páginas/reentregas, sinal do valor pela direção e `billId` nulo quando ausente; sem integração real.
 - [x] **Issue #126 — importação gratuita por arquivo OFX/CSV** — Leitura local de extratos e faturas, revisão por linha, deduplicação sintética e conciliação com despesas/entradas existentes; conciliação confirma sob lock que valor e cartão continuam iguais à revisão, e pede nova revisão se o cartão divergir; sem conexão com provedor.
 - [x] **Issue #126 — BYOK sintético local** — Credenciais `fake_` cifradas por usuário e demonstração local de saldos, transações e faturas; sem chamadas reais ao provedor e sem escrita no ledger.
+- [x] **Issue #126 — adaptador Pluggy server-side e prévia de conciliação (backend)** — REST autenticado e paginado, `itemId` apenas por env, vínculo por usuário/conta/cartão, chave estável + fingerprint, auditoria e prévia sintética sem escrita no ledger; flag `OPEN_FINANCE_ENABLED=false`.
+- [x] **Issue #126 — correção da sugestão de despesas divididas** — Despesas com parcelas por meio de pagamento ficam fora de sugestões automáticas por valor integral; regressão sintética cobre o total de R$ 100 e a parcela PIX de R$ 30.
 - [x] **Issue #126 — revisão de movimentações sintéticas (frontend)** — Integra status da demo e revisão responsiva com sugestões tipadas para rascunhos somente da sessão; sem persistência nem alteração no ledger.
 - [ ] [HUMAN] **Issue #126 — aceitação real do provedor** — **PRECISA DO DONO** confirmar elegibilidade, custo e cobertura antes de qualquer conta, credencial ou conexão real.
 

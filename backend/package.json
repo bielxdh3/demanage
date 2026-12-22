@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
-    "test:unit": "tsx --test \"src/**/*.test.ts\"",
+    "test:unit": "tsx --test \"src/**/*.test.ts\" && node --test scripts/open-finance-migration-drift.test.mjs",
     "test:integration": "tsx --test --test-concurrency=1 \"src/**/*.itest.ts\"",
     "test:go-contract": "tsx scripts/go-contract.ts",
     "test:go-contract:load": "tsx scripts/go-contract.ts --load",
@@ -85,7 +85,7 @@
       "js-yaml": "4.3.2",
       "minimatch@10": "11.0.13",
       "minimatch@11": "11.0.13",
-      "mysql2": "3.23.1",
+      "mysql2": "3.25.0",
       "qs": "6.16.1",
       "semver@7": "7.8.6"
     }

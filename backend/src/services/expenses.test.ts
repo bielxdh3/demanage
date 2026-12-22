@@ -43,6 +43,8 @@ test('serializeExpense returns payment import keys but keeps the expense key int
     id: 'expense-1',
     amount: 12,
     statementImportKey: null,
+    providerImportKey: `pluggy:${'a'.repeat(64)}`,
+    providerFingerprint: 'b'.repeat(64),
     splits: [],
     payments: [{
       month: '2026-09',
@@ -59,6 +61,8 @@ test('serializeExpense returns payment import keys but keeps the expense key int
 
   const serialized = serializeExpense(expense);
   assert.equal('statementImportKey' in serialized, false);
+  assert.equal('providerImportKey' in serialized, false);
+  assert.equal('providerFingerprint' in serialized, false);
   assert.equal(serialized.payments?.[0]?.statementImportKey, paymentImportKey);
   assert.equal('statementImportKey' in (serialized.payments?.[1] ?? {}), false);
 });
