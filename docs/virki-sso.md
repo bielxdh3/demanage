@@ -10,8 +10,11 @@ A integração fica desligada quando as quatro variáveis abaixo estão ausentes
 Uma configuração parcial é recusada. Defina os valores apenas no ambiente do
 backend; nunca envie o segredo ao frontend nem o grave no Git.
 
+`https://virki.example.com` e `https://api.example.test` são fictícios: o
+operador coloca a URL do próprio issuer Virki e da própria API.
+
 ```dotenv
-VIRKI_ISSUER="https://portal.biel.dev.br"
+VIRKI_ISSUER="https://virki.example.com"
 VIRKI_CLIENT_ID=""
 VIRKI_CLIENT_SECRET=""
 VIRKI_REDIRECT_URI="https://api.example.test/auth/virki/callback"

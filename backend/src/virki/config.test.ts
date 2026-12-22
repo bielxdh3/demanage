@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
 
 import { readVirkiOidcConfig } from './config';
@@ -39,4 +41,11 @@ test('loads all four exact server-side OIDC variables', () => {
       redirectUri: 'https://app.test/api/auth/virki/callback',
     },
   );
+});
+
+test('documents a fictitious Virki issuer, never a real deployment', () => {
+  for (const file of ['.env.example', '../docs/virki-sso.md']) {
+    const text = readFileSync(resolve(__dirname, '../..', file), 'utf8');
+    assert.match(text, /VIRKI_ISSUER="https:\/\/virki\.example\.com"/, file);
+  }
 });
