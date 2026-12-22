@@ -29,7 +29,7 @@ async function runReopenScenario({
     'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLFormElement',
     'Element', 'Node', 'Document', 'DocumentFragment', 'NodeFilter', 'getComputedStyle',
     'requestAnimationFrame', 'cancelAnimationFrame',
-    'Event', 'MouseEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver',
+    'Event', 'EventTarget', 'MouseEvent', 'KeyboardEvent', 'FocusEvent', 'MutationObserver',
     'CustomEvent', 'IS_REACT_ACT_ENVIRONMENT',
   ] as const;
   const originals = new Map<string, PropertyDescriptor | undefined>();
