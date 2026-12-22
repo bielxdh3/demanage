@@ -131,6 +131,9 @@ test('reviewed provider movements reach the ledger exactly once', async () => {
     await prisma.expensePayment.deleteMany({
       where: { expense: { userId: owner.id } },
     });
+    await prisma.entryReceipt.deleteMany({
+      where: { entry: { userId: owner.id } },
+    });
     await prisma.user.delete({ where: { id: owner.id } });
     await prisma.$disconnect();
   }
