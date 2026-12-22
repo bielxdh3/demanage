@@ -621,7 +621,7 @@ export async function importPluggyTransaction(
     );
     if (!account) throw conflict('Conta do provedor não encontrada');
     const amount = Math.abs(Number(transaction.amount));
-    const name = transaction.description.trim().slice(0, 100) || 'Banco';
+    const name = transaction.description?.trim().slice(0, 100) || 'Banco';
     const notes = 'Importado do banco';
     if (Number(transaction.amount) < 0) {
       const expense = await createExpense(userId, {
