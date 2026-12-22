@@ -150,6 +150,8 @@ export type ExistingLedgerRecord = {
   frequency: 'unica' | 'mensal' | 'semanal';
   cardId: string | null;
   providerImportKey?: string | null;
+  providerFingerprint?: string | null;
+  splitAmountsCents?: number[];
   isInvoice?: boolean;
   hasPaymentSplits?: boolean;
   archivedAt?: string | null;
@@ -163,6 +165,8 @@ export type ReconciliationStatus =
   | 'review'
   | 'review_invoice_payment'
   | 'review_match'
+  | 'review_changed'
+  | 'review_recurring'
   | 'ambiguous'
   | 'new';
 
@@ -180,6 +184,7 @@ export function reconcileProviderTransaction(
     accountType: 'BANK' | 'CREDIT';
     cardId: string | null;
     existing: ExistingLedgerRecord[];
+    billAmountsCents?: number[];
   },
 ): { status: ReconciliationStatus; candidates: ReconciliationCandidate[] } {
   const identityMatches = context.existing
@@ -188,7 +193,15 @@ export function reconcileProviderTransaction(
     )
     .sort((left, right) => left.id.localeCompare(right.id));
   if (identityMatches.length > 0) {
-    return { status: 'duplicate', candidates: candidatesOf(identityMatches) };
+    const changed = identityMatches.some(
+      (record) =>
+        record.providerFingerprint &&
+        record.providerFingerprint !== transaction.fingerprint,
+    );
+    return {
+      status: changed ? 'review_changed' : 'duplicate',
+      candidates: candidatesOf(identityMatches),
+    };
   }
 
   if (transaction.status?.toUpperCase() === 'PENDING') {
@@ -240,7 +253,8 @@ export function reconcileProviderTransaction(
   if (
     context.accountType === 'BANK' &&
     transaction.direction === 'debit' &&
-    /fatura|cart[aã]o/.test(description)
+    (/fatura|cart[aã]o/.test(description) ||
+      context.billAmountsCents?.includes(amountCents))
   ) {
     return { status: 'review_invoice_payment', candidates: [] };
   }
@@ -256,6 +270,7 @@ export function reconcileProviderTransaction(
         record.date.slice(0, 10) === date &&
         !record.archivedAt &&
         !record.voidedAt &&
+        !record.providerImportKey &&
         (context.accountType === 'CREDIT'
           ? record.kind === 'expense' && record.cardId === context.cardId
           : record.cardId === null),
@@ -266,5 +281,23 @@ export function reconcileProviderTransaction(
     return { status: 'ambiguous', candidates: candidatesOf(candidates) };
   if (candidates.length === 1)
     return { status: 'review_match', candidates: candidatesOf(candidates) };
+
+  // A recurring record or one part of a split payment already counts this value
+  // in the balance; importing it again would duplicate it.
+  const alreadyCounted = context.existing.filter(
+    (record) =>
+      record.kind === expectedKind &&
+      !record.archivedAt &&
+      !record.voidedAt &&
+      ((record.frequency !== 'unica' && record.amountCents === amountCents) ||
+        (record.date.slice(0, 10) === date &&
+          record.splitAmountsCents?.includes(amountCents))),
+  );
+  if (alreadyCounted.length > 0) {
+    return {
+      status: 'review_recurring',
+      candidates: candidatesOf(alreadyCounted),
+    };
+  }
   return { status: 'new', candidates: [] };
 }

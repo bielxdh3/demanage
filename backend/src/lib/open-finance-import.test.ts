@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import * as openFinanceImport from '@/lib/open-finance-import';
-import { normalizeProviderTransaction } from '@/lib/open-finance-import';
+import {
+  type ExistingLedgerRecord,
+  normalizeProviderTransaction,
+  reconcileProviderTransaction,
+} from '@/lib/open-finance-import';
 
 const syntheticProviderPages = [
   [
@@ -601,4 +605,81 @@ test('provider item access is scoped to the server-configured user', () => {
     }),
     true,
   );
+});
+
+function posted(
+  direction: 'credit' | 'debit',
+  amountMagnitude = '100.00',
+  transactionId = 'tx-1',
+) {
+  return normalizeProviderTransaction({
+    provider: 'pluggy',
+    accountId: 'account-1',
+    transactionId,
+    direction,
+    amountMagnitude,
+    date: '2026-12-10',
+    currency: 'BRL',
+    status: 'POSTED',
+  });
+}
+
+function ledger(
+  overrides: Partial<ExistingLedgerRecord> = {},
+): ExistingLedgerRecord {
+  return {
+    id: 'record-1',
+    kind: 'expense',
+    amountCents: 10_000,
+    date: '2026-12-10',
+    frequency: 'unica',
+    cardId: null,
+    ...overrides,
+  };
+}
+
+const bank = { accountType: 'BANK' as const, cardId: null };
+
+test('a record already linked to another provider movement is never suggested again', () => {
+  const result = reconcileProviderTransaction(posted('debit'), {
+    ...bank,
+    existing: [ledger({ providerImportKey: 'pluggy:other' })],
+  });
+  assert.deepEqual(result, { status: 'new', candidates: [] });
+});
+
+test('a movement the bank changed after import goes back to review', () => {
+  const transaction = posted('debit');
+  const result = reconcileProviderTransaction(transaction, {
+    ...bank,
+    existing: [
+      ledger({
+        providerImportKey: transaction.providerImportKey,
+        providerFingerprint: 'f'.repeat(64),
+      }),
+    ],
+  });
+  assert.equal(result.status, 'review_changed');
+});
+
+test('a value that matches a recurring record or a split part is not importable as new', () => {
+  const salary = reconcileProviderTransaction(posted('credit'), {
+    ...bank,
+    existing: [ledger({ kind: 'entry', frequency: 'mensal', date: '' })],
+  });
+  assert.equal(salary.status, 'review_recurring');
+  const pixPart = reconcileProviderTransaction(posted('debit', '30.00'), {
+    ...bank,
+    existing: [ledger({ hasPaymentSplits: true, splitAmountsCents: [3000, 7000] })],
+  });
+  assert.equal(pixPart.status, 'review_recurring');
+});
+
+test('a bank debit equal to a provider bill is treated as the invoice payment', () => {
+  const result = reconcileProviderTransaction(posted('debit'), {
+    ...bank,
+    existing: [],
+    billAmountsCents: [10_000],
+  });
+  assert.equal(result.status, 'review_invoice_payment');
 });

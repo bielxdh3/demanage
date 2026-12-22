@@ -9,6 +9,9 @@ Authenticated endpoints:
 - `GET /open-finance/provider/preview` reads accounts, transactions, and bills, returns reconciliation suggestions, and writes only provider mapping and audit rows. It does not create or modify ledger records.
 - `PUT /open-finance/provider/accounts/:accountId/card` links a provider credit account to a Card owned by the authenticated user. Send `{ "cardId": "..." }` to link or `{ "cardId": null }` to unlink.
 
-Stable provider import keys and content fingerprints are stored separately from file-import keys. Exact posted BRL transactions can be suggested against one-off `Expense` or `Entry` rows for human review. Pending rows, ambiguous matches, card-account credits, unsupported currencies, and bank debits matching a card invoice remain unresolved. No provider result is written to the ledger by the preview endpoint.
+- `GET /open-finance/provider` reports whether the connection is available to the authenticated user.
+- `POST /open-finance/provider/import` records one reviewed movement. Send `{ "providerImportKey": "...", "fingerprint": "..." }`; value, date and account are read from the server-held snapshot, never from the request. A new debit becomes a one-off expense (on the linked card for credit accounts), a new bank credit becomes a received one-off income, and a single exact match only links the existing record without changing it. Replays are no-ops.
+
+Stable provider import keys and content fingerprints are stored separately from file-import keys. Exact posted BRL transactions can be suggested against one-off `Expense` or `Entry` rows for human review. Pending rows, ambiguous matches, card-account credits, unsupported currencies, and bank debits matching a card invoice remain unresolved. No provider result is written to the ledger by the preview endpoint. Rows that match a recurring record, a split part, a provider bill total, or that changed after import are held for manual review.
 
 Unit tests use only synthetic provider responses. No real account, credential, or provider request is part of the default development flow. The real-provider acceptance gate in `plans.md` remains `[HUMAN]`.

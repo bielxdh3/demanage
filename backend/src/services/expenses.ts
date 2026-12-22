@@ -266,6 +266,13 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
   assertUniqueDateNotFuture(uniqueDate);
 
   return withUserWriteLockTransaction(userId, async (tx) => {
+    if (input.provider) {
+      const imported = await tx.expense.findFirst({
+        where: { userId, providerImportKey: input.provider.providerImportKey },
+        include: expenseInclude,
+      });
+      if (imported) return imported;
+    }
     if (input.statementImportKey) {
       const [existingExpense, existingEntry, existingPayment, existingReceipt] = await Promise.all([
         tx.expense.findFirst({
@@ -364,6 +371,7 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
         endsAt: schedule.endsAt ?? null,
         notes: input.notes,
         statementImportKey: input.statementImportKey,
+        ...input.provider,
         customTagId,
       },
     });

@@ -22,6 +22,10 @@ import {
   type PluggySnapshot,
 } from '@/lib/pluggy-adapter';
 import { prisma } from '@/lib/prisma';
+import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
+import { createEntry, parseCreateEntry } from '@/services/entries';
+import { parseCreateExpense } from '@/services/expense-input';
+import { createExpense } from '@/services/expenses';
 
 type PluggyAccountMap = {
   userId: string;
@@ -37,6 +41,14 @@ type EvaluatedProviderTransaction = {
   transaction: ReturnType<typeof normalizePluggyTransaction>;
   decision: ReturnType<typeof reconcileProviderTransaction>;
 };
+
+// The import acts on the snapshot the user reviewed, held server-side, so one
+// confirmation per row does not re-download the whole provider history.
+const REVIEW_TTL_MS = 10 * 60 * 1000;
+const reviewedSnapshots = new Map<
+  string,
+  { snapshot: PluggySnapshot; expiresAt: number }
+>();
 
 let providerClient: ReturnType<typeof pluggyClientFromEnv> | null = null;
 
@@ -207,7 +219,21 @@ export async function getPluggyProviderPreview(userId: string) {
       'Item do provedor Open Finance não corresponde à configuração',
     );
   }
+  reviewedSnapshots.set(userId, {
+    snapshot,
+    expiresAt: Date.now() + REVIEW_TTL_MS,
+  });
   return createPluggyProviderPreview(userId, snapshot);
+}
+
+export function getPluggyProviderStatus(userId: string) {
+  return {
+    available: Boolean(
+      isOpenFinanceProviderEnabled() &&
+        isOpenFinanceProviderOwner(userId) &&
+        process.env.PLUGGY_ITEM_ID?.trim(),
+    ),
+  };
 }
 
 export async function createPluggyProviderPreview(
@@ -221,6 +247,7 @@ export async function createPluggyProviderPreview(
       OR: [
         { providerImportKey: { not: null } },
         { frequency: 'unica', archivedAt: null, voidedAt: null },
+        { frequency: { not: 'unica' }, archivedAt: null, voidedAt: null },
       ],
     },
     select: {
@@ -232,8 +259,9 @@ export async function createPluggyProviderPreview(
       archivedAt: true,
       voidedAt: true,
       providerImportKey: true,
+      providerFingerprint: true,
       isInvoice: true,
-      splits: { select: { id: true } },
+      splits: { select: { id: true, amount: true } },
     },
   });
   const entries = await database.entry.findMany({
@@ -242,6 +270,7 @@ export async function createPluggyProviderPreview(
       OR: [
         { providerImportKey: { not: null } },
         { frequency: 'unica', archivedAt: null },
+        { frequency: { not: 'unica' }, archivedAt: null },
       ],
     },
     select: {
@@ -251,6 +280,7 @@ export async function createPluggyProviderPreview(
       frequency: true,
       archivedAt: true,
       providerImportKey: true,
+      providerFingerprint: true,
     },
   });
   const existing: ExistingLedgerRecord[] = [
@@ -262,6 +292,10 @@ export async function createPluggyProviderPreview(
       frequency: expense.frequency,
       cardId: expense.cardId,
       providerImportKey: expense.providerImportKey,
+      providerFingerprint: expense.providerFingerprint,
+      splitAmountsCents: expense.splits.flatMap(({ amount }) =>
+        amount ? [centsOf(amount)] : [],
+      ),
       isInvoice: expense.isInvoice,
       hasPaymentSplits: expense.splits.length > 0,
       archivedAt: expense.archivedAt?.toISOString() ?? null,
@@ -275,9 +309,16 @@ export async function createPluggyProviderPreview(
       frequency: entry.frequency,
       cardId: null,
       providerImportKey: entry.providerImportKey,
+      providerFingerprint: entry.providerFingerprint,
       archivedAt: entry.archivedAt?.toISOString() ?? null,
     })),
   ];
+
+  const billAmountsCents = snapshot.bills.flatMap(({ records }) =>
+    records.flatMap(({ totalAmount }) =>
+      typeof totalAmount === 'number' ? [Math.round(totalAmount * 100)] : [],
+    ),
+  );
 
   const syncedAt = new Date();
   const accountMappings = new Map<string, PluggyAccountMap>();
@@ -396,6 +437,7 @@ export async function createPluggyProviderPreview(
                   accountType: mapping.accountType,
                   cardId: mapping.cardId,
                   existing,
+                  billAmountsCents,
                 })
               : { status: 'review' as const, candidates: [] };
           return { accountId, record, transaction, decision };
@@ -534,4 +576,119 @@ export async function mapPluggyAccountToCard(
     }),
   ]);
   return { providerAccountId, cardId };
+}
+
+/**
+ * Writes one reviewed movement to the ledger. The client only names the movement;
+ * amount, date and account come from the provider snapshot held by the server.
+ */
+export async function importPluggyTransaction(
+  userId: string,
+  input: Record<string, unknown>,
+) {
+  assertProviderAccess(userId);
+  const { providerImportKey, fingerprint } = input;
+  if (typeof providerImportKey !== 'string' || typeof fingerprint !== 'string') {
+    throw badRequest('Movimentação inválida');
+  }
+  const reviewed = reviewedSnapshots.get(userId);
+  const preview =
+    reviewed && reviewed.expiresAt > Date.now()
+      ? await createPluggyProviderPreview(userId, reviewed.snapshot)
+      : await getPluggyProviderPreview(userId);
+  const transaction = preview.transactions.find(
+    (row) => row.providerImportKey === providerImportKey,
+  );
+  if (!transaction || transaction.fingerprint !== fingerprint) {
+    throw conflict('A movimentação mudou no banco. Revise a importação');
+  }
+  if (transaction.reconciliation === 'duplicate') {
+    return { result: 'already_imported' as const };
+  }
+
+  const provider = { providerImportKey, providerFingerprint: fingerprint };
+  const candidate = transaction.candidates[0];
+  let ledger: { kind: 'expense' | 'entry'; id: string };
+  let result: 'imported' | 'linked';
+
+  if (transaction.reconciliation === 'review_match' && candidate) {
+    await linkLedgerRecord(userId, candidate, provider);
+    ledger = candidate;
+    result = 'linked';
+  } else if (transaction.reconciliation === 'new') {
+    const account = preview.accounts.find(
+      (row) => row.id === transaction.accountId,
+    );
+    if (!account) throw conflict('Conta do provedor não encontrada');
+    const amount = Math.abs(Number(transaction.amount));
+    const name = transaction.description.trim().slice(0, 100) || 'Banco';
+    const notes = 'Importado do banco';
+    if (Number(transaction.amount) < 0) {
+      const expense = await createExpense(userId, {
+        ...parseCreateExpense({
+          name,
+          amount,
+          category: 'outro',
+          frequency: 'unica',
+          notes,
+          date: transaction.date,
+          ...(account.type === 'CREDIT' ? { cardId: account.cardId } : {}),
+        }),
+        provider,
+      });
+      ledger = { kind: 'expense', id: expense.id };
+    } else {
+      const entry = await createEntry(userId, {
+        ...parseCreateEntry({
+          name,
+          amount,
+          type: 'outro',
+          frequency: 'unica',
+          notes,
+          date: transaction.date,
+        }),
+        provider,
+      });
+      ledger = { kind: 'entry', id: entry.id };
+    }
+    result = 'imported';
+  } else {
+    throw conflict('Esta movimentação precisa de revisão manual');
+  }
+
+  await prisma.openFinanceImportAudit.create({
+    data: {
+      userId,
+      providerItemId: preview.providerItemId,
+      providerAccountId: transaction.accountId,
+      providerTransactionId: transaction.id,
+      providerImportKey,
+      providerFingerprint: fingerprint,
+      action: result,
+      ledgerKind: ledger.kind,
+      ledgerId: ledger.id,
+    },
+  });
+  return { result };
+}
+
+/** Marks an existing manual record as this provider movement; values stay untouched. */
+async function linkLedgerRecord(
+  userId: string,
+  candidate: { kind: 'expense' | 'entry'; id: string },
+  provider: { providerImportKey: string; providerFingerprint: string },
+) {
+  await withUserWriteLockTransaction(userId, async (tx) => {
+    const args = {
+      where: { id: candidate.id, userId, providerImportKey: null },
+      data: provider,
+    };
+    const { count } =
+      candidate.kind === 'expense'
+        ? await tx.expense.updateMany(args)
+        : await tx.entry.updateMany(args);
+    if (count !== 1) {
+      throw conflict('O lançamento mudou. Revise a importação');
+    }
+  });
 }
