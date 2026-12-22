@@ -77,6 +77,7 @@ Checklist vivo das features. Agents devem **sempre** ler este arquivo e seguir a
 
 ## P1 — Segurança
 
+- [x] **GHSA-f763-mv98-7rv9 — mysql2 transitivo do Prisma** — Atualizar o override mínimo para `mysql2@3.25.0` e validar as auditorias de backend e frontend no CI.
 - [x] **Issue #84 — uso único atômico do código de recuperação (PR draft)** — Evitar corridas entre redefinições simultâneas com atualização condicional pelo hash do código original; rotação e revogação de sessões preservadas, com regressão concorrente e teste PostgreSQL. Implementação para revisão, sem merge ou deploy.
 
 ## P1 — Frontend
