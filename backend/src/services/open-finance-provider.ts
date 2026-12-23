@@ -81,7 +81,7 @@ export async function recordProviderFailure(
   userId: string,
   providerItemId: string,
   error: unknown,
-  expectedAttemptAt?: Date,
+  expectedAttemptAt: Date | null,
 ): Promise<boolean> {
   const data = {
     lastAttemptAt: new Date(
@@ -90,11 +90,12 @@ export async function recordProviderFailure(
     lastError: providerFailureOf(error),
   };
   try {
-    if (!expectedAttemptAt) {
-      await prisma.openFinanceProviderItem.createMany({
+    if (expectedAttemptAt === null) {
+      const created = await prisma.openFinanceProviderItem.createMany({
         data: { userId, providerItemId, ...data },
         skipDuplicates: true,
       });
+      if (created.count === 1) return true;
     }
     // A read overtaken by a pause or disconnect leaves no trace on the item.
     const updated = await prisma.openFinanceProviderItem.updateMany({
@@ -102,7 +103,7 @@ export async function recordProviderFailure(
         providerItemId,
         userId,
         pausedAt: null,
-        ...(expectedAttemptAt ? { lastAttemptAt: expectedAttemptAt } : {}),
+        lastAttemptAt: expectedAttemptAt,
       },
       data,
     });
@@ -236,7 +237,7 @@ export async function getPluggyProviderPreview(userId: string) {
   const configuredItemId = assertProviderAccess(userId);
   const existingItem = await prisma.openFinanceProviderItem.findUnique({
     where: { providerItemId: configuredItemId },
-    select: { userId: true, pausedAt: true },
+    select: { userId: true, pausedAt: true, lastAttemptAt: true },
   });
   if (existingItem && existingItem.userId !== userId) {
     throw conflict('Este item já está vinculado a outro usuário');
@@ -253,7 +254,12 @@ export async function getPluggyProviderPreview(userId: string) {
   try {
     snapshot = await client.getSnapshot();
   } catch (error) {
-    await recordProviderFailure(userId, configuredItemId, error);
+    await recordProviderFailure(
+      userId,
+      configuredItemId,
+      error,
+      existingItem?.lastAttemptAt ?? null,
+    );
     throw serviceUnavailable(
       'Não foi possível consultar o provedor Open Finance',
     );

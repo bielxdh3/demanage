@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { normalizeProviderTransaction } from '@/lib/open-finance-import';
+import { prisma } from '@/lib/prisma';
 
 type LedgerRow = {
   id: string;
@@ -97,6 +98,22 @@ function snapshot(ids: string[]): Snapshot {
     ],
     bills: [],
   };
+}
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+async function loadLivePreview() {
+  const service = (await import('@/services/open-finance-provider')) as unknown as {
+    getPluggyProviderPreview?: (userId: string) => Promise<unknown>;
+  };
+  assert.equal(typeof service.getPluggyProviderPreview, 'function');
+  return service.getPluggyProviderPreview;
 }
 
 function fakeDatabase(rows: LedgerRow[]) {
@@ -314,4 +331,121 @@ test('provider preview marks conflicting copies of one identity for review deter
     ]),
     [['-10.00', 'review', []]],
   );
+});
+
+test('a late preview failure does not replace a newer successful sync', async () => {
+  const getPreview = await loadLivePreview();
+  if (!getPreview) return;
+
+  type ItemState = {
+    userId: string;
+    providerItemId: string;
+    pausedAt: Date | null;
+    lastAttemptAt: Date | null;
+    lastSyncedAt: Date | null;
+    lastError: string | null;
+  };
+  type ItemDelegate = {
+    findUnique: (args: unknown) => Promise<unknown>;
+    createMany: (args: unknown) => Promise<{ count: number }>;
+    updateMany: (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) => Promise<{ count: number }>;
+  };
+
+  const itemId = 'synthetic-item';
+  const observedAttemptAt = new Date(0);
+  let item: ItemState = {
+    userId: 'synthetic-user',
+    providerItemId: itemId,
+    pausedAt: null,
+    lastAttemptAt: observedAttemptAt,
+    lastSyncedAt: null,
+    lastError: null,
+  };
+  const delegate = prisma.openFinanceProviderItem as unknown as ItemDelegate;
+  const originalFindUnique = delegate.findUnique;
+  const originalCreateMany = delegate.createMany;
+  const originalUpdateMany = delegate.updateMany;
+  const originalFetch = globalThis.fetch;
+  const envNames = [
+    'OPEN_FINANCE_ENABLED',
+    'OPEN_FINANCE_USER_ID',
+    'PLUGGY_ITEM_ID',
+    'PLUGGY_CLIENT_ID',
+    'PLUGGY_CLIENT_SECRET',
+  ];
+  const previousEnv = envNames.map((name) => process.env[name]);
+  process.env.OPEN_FINANCE_ENABLED = 'true';
+  process.env.OPEN_FINANCE_USER_ID = item.userId;
+  process.env.PLUGGY_ITEM_ID = itemId;
+  process.env.PLUGGY_CLIENT_ID = 'synthetic-client';
+  process.env.PLUGGY_CLIENT_SECRET = 'synthetic-secret';
+
+  const previewStarted = deferred();
+  const releasePreview = deferred();
+  delegate.findUnique = async () => item;
+  delegate.createMany = async () => ({ count: 0 });
+  delegate.updateMany = async ({ where, data }) => {
+    const expectedAttemptAt = where.lastAttemptAt as Date | undefined;
+    if (
+      where.providerItemId !== itemId ||
+      where.userId !== item.userId ||
+      where.pausedAt !== null ||
+      (expectedAttemptAt &&
+        item.lastAttemptAt?.getTime() !== expectedAttemptAt.getTime())
+    ) {
+      return { count: 0 };
+    }
+    item = { ...item, ...data } as ItemState;
+    return { count: 1 };
+  };
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === '/auth') {
+      return Response.json({ apiKey: 'synthetic-api-key' });
+    }
+    if (url.pathname === `/items/${itemId}`) {
+      return Response.json({ status: 'UPDATED' });
+    }
+    if (url.pathname === '/accounts') {
+      previewStarted.resolve();
+      await releasePreview.promise;
+      return new Response('{}', { status: 403 });
+    }
+    throw new Error(`Unexpected provider request: ${url.pathname}`);
+  };
+
+  let preview: Promise<unknown> | undefined;
+  try {
+    preview = getPreview(item.userId);
+    await previewStarted.promise;
+
+    const successfulAttemptAt = new Date(Date.now());
+    const successfulSyncAt = new Date(Date.now());
+    item = {
+      ...item,
+      lastAttemptAt: successfulAttemptAt,
+      lastSyncedAt: successfulSyncAt,
+      lastError: null,
+    };
+
+    releasePreview.resolve();
+    await assert.rejects(preview, /Não foi possível consultar o provedor/);
+    assert.equal(item.lastError, null);
+    assert.equal(item.lastAttemptAt, successfulAttemptAt);
+    assert.equal(item.lastSyncedAt, successfulSyncAt);
+  } finally {
+    releasePreview.resolve();
+    if (preview) await Promise.allSettled([preview]);
+    delegate.findUnique = originalFindUnique;
+    delegate.createMany = originalCreateMany;
+    delegate.updateMany = originalUpdateMany;
+    globalThis.fetch = originalFetch;
+    envNames.forEach((name, index) => {
+      if (previousEnv[index] === undefined) delete process.env[name];
+      else process.env[name] = previousEnv[index];
+    });
+  }
 });
