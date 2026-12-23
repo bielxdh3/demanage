@@ -126,3 +126,21 @@ test('body parser failures are 4xx and missing or non-string fields are 400', as
     assert.equal(register.status, 400);
   });
 });
+
+test('an exhausted Virki budget leaves the password login budget intact', async () => {
+  await withServer(async (request) => {
+    let status = 0;
+    for (let i = 0; i < 101 && status !== 429; i++) {
+      status = (await request('/auth/virki/start', json('{}'))).status;
+    }
+    assert.equal(status, 429);
+
+    for (const path of ['/auth/virki/link/start', '/auth/virki/callback']) {
+      const init = path.endsWith('start') ? json('{}') : undefined;
+      assert.equal((await request(path, init)).status, 429, path);
+    }
+
+    // 400 (campos ausentes), não 429: o login local não foi consumido.
+    assert.equal((await request('/auth/login', json('{}'))).status, 400);
+  });
+});

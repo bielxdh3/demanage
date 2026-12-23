@@ -25,7 +25,7 @@ export type CreateAppOptions = {
 };
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
-const AUTH_WRITE_PATHS = new Set([
+const LOCAL_AUTH_PATHS = [
   '/auth/login',
   '/auth/register',
   '/auth/recovery-code',
@@ -34,10 +34,13 @@ const AUTH_WRITE_PATHS = new Set([
   '/auth/trusted-device/challenge',
   '/auth/trusted-device/login',
   '/auth/trusted-device/revoke',
+];
+const VIRKI_AUTH_PATHS = [
   '/auth/virki/start',
   '/auth/virki/link/start',
   '/auth/virki/callback',
-]);
+];
+const AUTH_WRITE_PATHS = new Set([...LOCAL_AUTH_PATHS, ...VIRKI_AUTH_PATHS]);
 
 /** Browsing and reloading never consumes the mutation budget. The login/
  * recovery endpoints have their own stricter limiter below. */
@@ -166,15 +169,18 @@ export function createApp({ logRequests = true }: CreateAppOptions = {}) {
     startOAuthArtifactCleanup();
   }
 
-  const authLimiter = rateLimit({
-    windowMs: FIFTEEN_MINUTES_MS,
-    max: isProduction ? 20 : 100,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { error: 'Muitas tentativas. Tente novamente em alguns minutos.' },
-  });
-  for (const path of AUTH_WRITE_PATHS) {
-    app.use(path, authLimiter);
+  // Um orçamento por grupo: tráfego Virki não pode bloquear o login por senha.
+  for (const paths of [LOCAL_AUTH_PATHS, VIRKI_AUTH_PATHS]) {
+    const limiter = rateLimit({
+      windowMs: FIFTEEN_MINUTES_MS,
+      max: isProduction ? 20 : 100,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: {
+        error: 'Muitas tentativas. Tente novamente em alguns minutos.',
+      },
+    });
+    for (const path of paths) app.use(path, limiter);
   }
   app.post('/auth/login', createLoginFailureLimiter());
 
