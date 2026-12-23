@@ -10,7 +10,7 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
   const browser = new Window({ url: 'http://localhost:5180/' });
   const dom = browser.document as unknown as Document;
   let confirmed = false;
-  browser.confirm = () => confirmed;
+  Object.assign(browser, { confirm: () => confirmed });
   const globals = {
     window: browser,
     document: dom,
