@@ -85,13 +85,20 @@ function manualRow(preview: Preview) {
 async function waitForBlockedUserWrite(blockerPid: number, expected = 1) {
   for (let attempt = 0; attempt < 500; attempt += 1) {
     const [{ blocked }] = await prisma.$queryRaw<Array<{ blocked: number }>>`
+      WITH RECURSIVE blocked_pids(pid) AS (
+        SELECT activity.pid
+        FROM pg_stat_activity AS activity
+        WHERE activity.pid <> pg_backend_pid()
+          AND ${blockerPid} = ANY(pg_blocking_pids(activity.pid))
+        UNION
+        SELECT activity.pid
+        FROM pg_stat_activity AS activity
+        JOIN blocked_pids AS blocked
+          ON blocked.pid = ANY(pg_blocking_pids(activity.pid))
+        WHERE activity.pid <> pg_backend_pid()
+      )
       SELECT COUNT(*)::int AS blocked
-      FROM (
-        SELECT pid
-        FROM pg_stat_activity
-        WHERE pid <> pg_backend_pid()
-          AND ${blockerPid} = ANY(pg_blocking_pids(pid))
-      ) AS waiters
+      FROM blocked_pids
     `;
     if (blocked >= expected) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
