@@ -23,12 +23,14 @@ test('a confirmed write is reported even when the preview refresh fails', async 
 
   const originalAdapter = api.defaults.adapter;
   let previewFails = false;
+  let importFails = false;
   let writes = 0;
   let sent: unknown;
   api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
     const reply = (data: unknown) => ({ config, data, status: 200, statusText: 'OK', headers: {} });
     if (config.url === '/open-finance/provider') return reply({ available: true });
     if (config.url === '/open-finance/provider/import') {
+      if (importFails) throw new Error('rejected');
       writes += 1;
       sent = JSON.parse(String(config.data));
       return reply({});
@@ -93,6 +95,16 @@ test('a confirmed write is reported even when the preview refresh fails', async 
       'the record to be linked is on screen before confirming',
     );
     assert.match(link.getAttribute('aria-label') ?? '', /Farmacia ficticia/);
+    importFails = true;
+    await click('Importar');
+    const failed = dom.querySelector('[role="alert"]');
+    assert.ok(failed);
+    assert.ok(
+      failed.closest('li') === button('Importar')?.closest('li'),
+      'a row failure is shown on the row, not at the top of a long list',
+    );
+    importFails = false;
+
     previewFails = true;
     await click('Importar');
 

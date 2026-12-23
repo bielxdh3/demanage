@@ -42,7 +42,10 @@ export function OpenFinanceProviderSection() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [cards, setCards] = useState<Array<{ id: string; name: string }>>([]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // `key` is the action that failed, so a row failure is shown on that row.
+  const [error, setError] = useState<{ key: string; message: string } | null>(
+    null,
+  );
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -82,16 +85,19 @@ export function OpenFinanceProviderSection() {
       if (written) {
         // The write is committed; only the refresh failed. Drop the stale rows.
         setPreview(null);
-        setError(
-          'A prévia não pôde ser atualizada. Use “Revisar importação” para atualizá-la.',
-        );
+        setError({
+          key,
+          message:
+            'A prévia não pôde ser atualizada. Use “Revisar importação” para atualizá-la.',
+        });
       } else {
-        setError(
-          getApiErrorMessage(
+        setError({
+          key,
+          message: getApiErrorMessage(
             cause,
             'Não foi possível concluir. Tente novamente.',
           ),
-        );
+        });
       }
     } finally {
       setBusy(null);
@@ -101,6 +107,9 @@ export function OpenFinanceProviderSection() {
   if (!available) return null;
 
   const summary = preview ? summarizeProviderRows(preview.transactions) : null;
+  const failedRow = preview?.transactions.find(
+    (row) => row.providerImportKey === error?.key,
+  )?.providerImportKey;
 
   return (
     <section
@@ -130,9 +139,9 @@ export function OpenFinanceProviderSection() {
         Revisar importação
       </Button>
 
-      {error ? (
+      {error && !failedRow ? (
         <p role='alert' className='text-sm text-destructive'>
-          {error}
+          {error.message}
         </p>
       ) : null}
       <p role='status' className='text-sm text-emerald-400'>
@@ -233,6 +242,11 @@ export function OpenFinanceProviderSection() {
                       {targetText ? (
                         <p className='break-words text-xs text-foreground'>
                           Será vinculado à {targetText}
+                        </p>
+                      ) : null}
+                      {failedRow === row.providerImportKey ? (
+                        <p role='alert' className='text-sm text-destructive'>
+                          {error?.message}
                         </p>
                       ) : null}
                     </div>
