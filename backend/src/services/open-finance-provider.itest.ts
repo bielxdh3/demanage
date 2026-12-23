@@ -82,6 +82,22 @@ function manualRow(preview: Preview) {
   return row;
 }
 
+async function waitForBlockedUserWrite(blockerPid: number) {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    const [{ blocked }] = await prisma.$queryRaw<Array<{ blocked: boolean }>>`
+      SELECT EXISTS (
+        SELECT 1
+        FROM pg_stat_activity
+        WHERE pid <> pg_backend_pid()
+          AND ${blockerPid} = ANY(pg_blocking_pids(pid))
+      ) AS blocked
+    `;
+    if (blocked) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail('Confirmation did not wait on the user write lock');
+}
+
 async function withSyntheticOwner(
   run: (owner: { id: string }) => Promise<void>,
 ) {
@@ -354,6 +370,9 @@ test('the shown action is rechecked under the user write lock', async () => {
     let pending: Promise<unknown> = Promise.resolve();
     // Another write holds the lock while the confirmation passes its first read.
     await withUserWriteLockTransaction(owner.id, async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`
+        SELECT pg_backend_pid() AS pid
+      `;
       pending = assert.rejects(
         importPluggyTransaction(
           owner.id,
@@ -361,7 +380,7 @@ test('the shown action is rechecked under the user write lock', async () => {
         ),
         /Revise a importação/,
       );
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await waitForBlockedUserWrite(pid);
       await tx.expense.create({ data: manualExpense(owner.id) });
     });
     await pending;
@@ -372,6 +391,41 @@ test('the shown action is rechecked under the user write lock', async () => {
       1,
     );
   });
+});
+
+test('a confirmation refuses a bank snapshot replaced while waiting for the user lock', async () => {
+  const originalDebit = records[0];
+  try {
+    await withSyntheticOwner(async (owner) => {
+      const preview = await getPluggyProviderPreview(owner.id);
+      const debit = preview.transactions.find(({ id }) => id === 'debit');
+      assert.ok(debit);
+      let pending: Promise<unknown> = Promise.resolve();
+
+      await withUserWriteLockTransaction(owner.id, async (tx) => {
+        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`
+          SELECT pg_backend_pid() AS pid
+        `;
+        pending = assert.rejects(
+          importPluggyTransaction(owner.id, confirmation(preview, debit)),
+          /A movimentação mudou no banco/,
+        );
+        await waitForBlockedUserWrite(pid);
+
+        records[0] = movement('debit', 'DEBIT', 15.99);
+        await getPluggyProviderPreview(owner.id, true);
+      });
+
+      await pending;
+      assert.equal(await prisma.expense.count({ where: { userId: owner.id } }), 0);
+      assert.equal(
+        await prisma.openFinanceImportAudit.count({ where: { userId: owner.id } }),
+        0,
+      );
+    });
+  } finally {
+    records[0] = originalDebit;
+  }
 });
 
 test('a possible invoice payment is imported only as the action shown', async () => {

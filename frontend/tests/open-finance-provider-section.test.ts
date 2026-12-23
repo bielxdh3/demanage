@@ -33,6 +33,7 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
   queryClient.setQueryData(queryKeys.entries, []);
   let previewFails = false;
   let importFails = false;
+  let previewCurrencyCode: string | null = 'USD';
   let writes = 0;
   let sent: unknown;
   const previewRefreshes: boolean[] = [];
@@ -64,13 +65,23 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
       if (previewFails) throw new Error('bank offline');
       return reply({
         syncedAt: '2026-12-20T12:00:00.000Z',
-        accounts: [],
+        accounts: [
+          {
+            id: 'account-1',
+            type: 'BANK',
+            name: 'Conta fictícia',
+            balance: 123.45,
+            currencyCode: previewCurrencyCode,
+            cardId: null,
+          },
+        ],
         transactions: [
           {
             accountId: 'account-1',
             date: '2026-12-19',
             description: 'Mercado ficticio',
             amount: '-10.00',
+            currencyCode: previewCurrencyCode,
             providerImportKey: 'key-1',
             fingerprint: 'print-1',
             reconciliation: importedKeys.has('key-1') ? 'duplicate' : 'new',
@@ -81,6 +92,7 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
             date: '2026-12-18',
             description: 'PIX ficticio',
             amount: '-25.00',
+            currencyCode: previewCurrencyCode,
             providerImportKey: 'key-2',
             fingerprint: 'print-2',
             reconciliation: importedKeys.has('key-2')
@@ -100,6 +112,7 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
             date: '2026-12-17',
             description: 'Reembolso ficticio',
             amount: '25.00',
+            currencyCode: previewCurrencyCode,
             providerImportKey: 'key-3',
             fingerprint: 'print-3',
             reconciliation: importedKeys.has('key-3') ? 'duplicate' : 'new',
@@ -160,6 +173,20 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
     await settle();
     await click('Revisar importação');
     assert.deepEqual(previewRefreshes, [true]);
+    const accounts = dom.querySelector(
+      'ul[aria-label="Contas conectadas"]',
+    )?.textContent;
+    const firstRow = [
+      ...dom.querySelectorAll('ul[aria-label="Movimentações do banco"] li'),
+    ].find((item) =>
+      item.textContent?.includes('Mercado ficticio'),
+    )?.textContent;
+    assert.match(accounts ?? '', /US\$/);
+    assert.match(accounts ?? '', /123,45/);
+    assert.doesNotMatch(accounts ?? '', /R\$/);
+    assert.match(firstRow ?? '', /US\$/);
+    assert.match(firstRow ?? '', /10,00/);
+    assert.doesNotMatch(firstRow ?? '', /R\$/);
     const link = button('Vincular ao lançamento existente');
     assert.ok(link);
     assert.match(
@@ -247,10 +274,23 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
     );
 
     previewFails = false;
+    previewCurrencyCode = null;
     await click('Revisar importação');
     assert.deepEqual(previewRefreshes, [true, false, false, false, true]);
     assert.equal(dom.querySelector('[role="alert"]'), null);
     assert.equal(button('Importar'), undefined);
+    assert.match(
+      dom.querySelector('ul[aria-label="Contas conectadas"]')?.textContent ??
+        '',
+      /moeda não informada/i,
+    );
+    assert.match(
+      [
+        ...dom.querySelectorAll('ul[aria-label="Movimentações do banco"] li'),
+      ].find((item) => item.textContent?.includes('Mercado ficticio'))
+        ?.textContent ?? '',
+      /moeda não informada/i,
+    );
   } finally {
     await act(async () => {
       root.unmount();

@@ -3,6 +3,9 @@ const currencyFormatter = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
   currency: 'BRL',
 });
+const currencyFormatters = new Map<string, Intl.NumberFormat>([
+  ['BRL', currencyFormatter],
+]);
 
 const percentFormatter = new Intl.NumberFormat('pt-BR', {
   style: 'percent',
@@ -14,9 +17,18 @@ const monthFormatter = new Intl.DateTimeFormat('pt-BR', {
   year: '2-digit',
 });
 
-export function formatCurrency(value: number) {
-  if (!Number.isFinite(value)) return currencyFormatter.format(0);
-  return currencyFormatter.format(value);
+export function formatCurrency(value: number, currencyCode = 'BRL') {
+  const currency = currencyCode.toUpperCase();
+  let formatter = currencyFormatters.get(currency);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('pt-BR', {
+      style: 'currency',
+      currency,
+    });
+    currencyFormatters.set(currency, formatter);
+  }
+  if (!Number.isFinite(value)) return formatter.format(0);
+  return formatter.format(value);
 }
 
 /** Valores grandes em cards/KPIs (evita quebrar layout). */

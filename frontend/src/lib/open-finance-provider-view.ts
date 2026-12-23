@@ -1,3 +1,5 @@
+import { formatCurrency } from '@/lib/format';
+
 const ROW_VIEWS: Record<string, { label: string; action: string | null }> = {
   new: { label: 'Nova movimentação', action: 'Importar' },
   review_match: {
@@ -8,8 +10,7 @@ const ROW_VIEWS: Record<string, { label: string; action: string | null }> = {
   pending: { label: 'Pendente no banco', action: null },
   needs_card: { label: 'Escolha o cartão desta conta acima', action: null },
   review_possible_bill: {
-    label:
-      'Pode ser pagamento de fatura: importe só se for outra despesa',
+    label: 'Pode ser pagamento de fatura: importe só se for outra despesa',
     action: 'Importar como outra despesa',
   },
   review_invoice_payment: {
@@ -31,14 +32,23 @@ const ROW_VIEWS: Record<string, { label: string; action: string | null }> = {
 };
 
 export function getProviderRowView(reconciliation: string) {
-  return (
-    ROW_VIEWS[reconciliation] ?? { label: 'Revisão manual', action: null }
-  );
+  return ROW_VIEWS[reconciliation] ?? { label: 'Revisão manual', action: null };
 }
 
-export function summarizeProviderRows(
-  rows: Array<{ reconciliation: string }>,
+export function formatProviderCurrency(
+  value: number,
+  currencyCode?: string | null,
 ) {
+  const currency = currencyCode?.trim();
+  if (!currency) return 'Moeda não informada';
+  try {
+    return formatCurrency(value, currency);
+  } catch {
+    return 'Moeda indisponível';
+  }
+}
+
+export function summarizeProviderRows(rows: Array<{ reconciliation: string }>) {
   const summary = { actionable: 0, imported: 0, held: 0 };
   for (const { reconciliation } of rows) {
     if (getProviderRowView(reconciliation).action) summary.actionable += 1;

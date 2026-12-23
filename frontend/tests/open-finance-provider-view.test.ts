@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-  getProviderRowView,
-  summarizeProviderRows,
-} from '@/lib/open-finance-provider-view';
+import * as providerView from '@/lib/open-finance-provider-view';
+
+const { getProviderRowView, summarizeProviderRows } = providerView;
 
 test('only new and single-match movements offer a write action', () => {
   assert.equal(getProviderRowView('new').action, 'Importar');
@@ -43,4 +42,20 @@ test('the summary counts importable, imported and held movements', () => {
     ),
     { actionable: 2, imported: 1, held: 1 },
   );
+});
+
+test('a bank amount uses the currency returned by the provider', () => {
+  const format = Reflect.get(providerView, 'formatProviderCurrency');
+  const formatted =
+    typeof format === 'function' ? format(100, 'USD') : undefined;
+
+  assert.match(formatted ?? '', /^US\$\s+100,00$/);
+});
+
+test('a bank amount reports when its currency was not returned', () => {
+  const format = Reflect.get(providerView, 'formatProviderCurrency');
+  const formatted =
+    typeof format === 'function' ? format(100, null) : undefined;
+
+  assert.equal(formatted, 'Moeda não informada');
 });

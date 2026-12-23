@@ -626,7 +626,7 @@ export async function importPluggyTransaction(
   userId: string,
   input: Record<string, unknown>,
 ) {
-  assertProviderAccess(userId);
+  const configuredItemId = assertProviderAccess(userId);
   const {
     providerImportKey,
     fingerprint,
@@ -645,16 +645,29 @@ export async function importPluggyTransaction(
   ) {
     throw badRequest('Movimentação inválida');
   }
-  const reviewed = reviewedSnapshots.get(userId);
-  const preview =
-    reviewed && reviewed.expiresAt > Date.now()
-      ? await createPluggyProviderPreview(
-          userId,
-          reviewed.snapshot,
-          prisma,
-          reviewed.syncedAt,
-        )
-      : await getPluggyProviderPreview(userId);
+  let reviewed = reviewedSnapshots.get(userId);
+  if (
+    !reviewed ||
+    reviewed.expiresAt <= Date.now() ||
+    reviewed.snapshot.itemId !== configuredItemId
+  ) {
+    await getPluggyProviderPreview(userId);
+    reviewed = reviewedSnapshots.get(userId);
+  }
+  if (
+    !reviewed ||
+    reviewed.expiresAt <= Date.now() ||
+    reviewed.snapshot.itemId !== configuredItemId
+  ) {
+    throw conflict('A movimentação mudou no banco. Revise a importação');
+  }
+  const reviewedForConfirmation = reviewed;
+  const preview = await createPluggyProviderPreview(
+    userId,
+    reviewedForConfirmation.snapshot,
+    prisma,
+    reviewedForConfirmation.syncedAt,
+  );
   const transaction = preview.transactions.find(
     (row) => row.providerImportKey === providerImportKey,
   );
@@ -668,6 +681,12 @@ export async function importPluggyTransaction(
   const provider = { providerImportKey, providerFingerprint: fingerprint };
   // The ledger write and its audit event commit together or not at all.
   const result = await withUserWriteLockTransaction(userId, async (tx) => {
+    if (
+      reviewedSnapshots.get(userId) !== reviewedForConfirmation ||
+      reviewedForConfirmation.expiresAt <= Date.now()
+    ) {
+      throw conflict('A movimentação mudou no banco. Revise a importação');
+    }
     // Checked under the lock: a concurrent confirmation may have just won.
     const imported = {
       where: { userId, providerImportKey },

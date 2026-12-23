@@ -6,8 +6,8 @@ import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
 import { listCards } from '@/lib/cards-api';
-import { formatCurrency } from '@/lib/format';
 import {
+  formatProviderCurrency,
   getProviderRowView,
   summarizeProviderRows,
 } from '@/lib/open-finance-provider-view';
@@ -20,6 +20,7 @@ type Preview = {
     type: string;
     name: string | null;
     balance: number | null;
+    currencyCode?: string | null;
     cardId: string | null;
   }>;
   transactions: Array<{
@@ -27,6 +28,7 @@ type Preview = {
     date: string;
     description: string;
     amount: string;
+    currencyCode?: string | null;
     providerImportKey: string;
     fingerprint: string;
     reconciliation: string;
@@ -177,14 +179,17 @@ export function OpenFinanceProviderSection() {
                   <p className='break-words text-sm font-medium'>
                     {account.name ?? 'Conta'}
                   </p>
-                  <p className='text-xs text-muted-foreground'>
+                  <p className='text-base text-muted-foreground sm:text-sm'>
                     {account.type === 'CREDIT'
                       ? 'Saldo do cartão informado pelo banco'
                       : 'Saldo informado pelo banco'}
                     :{' '}
                     {account.balance === null
                       ? '—'
-                      : formatCurrency(account.balance)}
+                      : formatProviderCurrency(
+                          account.balance,
+                          account.currencyCode,
+                        )}
                   </p>
                 </div>
                 {account.type === 'CREDIT' ? (
@@ -241,10 +246,13 @@ export function OpenFinanceProviderSection() {
                       <p className='break-words text-sm font-medium'>
                         {row.description}
                       </p>
-                      <p className='text-xs text-muted-foreground'>
+                      <p className='text-base text-muted-foreground sm:text-sm'>
                         {day}/{month}/{year} ·{' '}
                         {Number(row.amount) < 0 ? 'Saída' : 'Entrada'} ·{' '}
-                        {formatCurrency(Math.abs(Number(row.amount)))}
+                        {formatProviderCurrency(
+                          Math.abs(Number(row.amount)),
+                          row.currencyCode,
+                        )}
                       </p>
                       <p className='text-xs text-muted-foreground'>
                         {view.label}
