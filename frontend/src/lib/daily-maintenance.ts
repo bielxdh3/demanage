@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 
 import type { DayKey } from '@/lib/dates';
 
-type DailyJob = 'cards' | 'piggyBanks';
+type DailyJob = 'cards' | 'piggyBanks' | 'openFinance';
 type RetryScheduler = (delayMs: number, callback: () => void) => () => void;
 
 type JobState = {

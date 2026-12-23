@@ -6,6 +6,7 @@ import { AppTopbar } from '@/components/layout/app-topbar';
 import { useCards } from '@/hooks/use-cards';
 import { useEntries } from '@/hooks/use-entries';
 import { useExpenses } from '@/hooks/use-expenses';
+import { useOpenFinanceSync } from '@/hooks/use-open-finance-sync';
 import { usePiggyBanks } from '@/hooks/use-piggy-banks';
 
 export function AppLayout() {
@@ -14,6 +15,7 @@ export function AppLayout() {
   // Keep card billing maintenance at session entry: it affects invoices and
   // financial balances even when the user first opens another section.
   useCards();
+  useOpenFinanceSync();
 
   // Avoid fetching entries, expenses and piggy transactions for unrelated tabs.
   useEntries(pathname === '/' || pathname === '/patrimonio');

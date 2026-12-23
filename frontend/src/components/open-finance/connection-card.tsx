@@ -1,0 +1,118 @@
+import { useEffect, useState } from 'react';
+
+import { Button } from '@/components/ui/button';
+import { api } from '@/lib/api';
+import { getApiErrorMessage } from '@/lib/api-error';
+import {
+  getConnectionNotices,
+  type ProviderConnection,
+} from '@/lib/open-finance-connection';
+
+const CONNECTION_URL = '/open-finance/provider/connection';
+
+export function OpenFinanceConnectionCard() {
+  const [connection, setConnection] = useState<ProviderConnection | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .get<ProviderConnection | { available: false }>(CONNECTION_URL)
+      .then(({ data }) => {
+        if (active && data.available) setConnection(data);
+      })
+      .catch(() => {
+        // The card stays hidden; the rest of the page does not depend on it.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function run(request: () => Promise<{ data: ProviderConnection }>) {
+    setBusy(true);
+    setError(null);
+    try {
+      setConnection((await request()).data);
+    } catch (cause) {
+      setError(
+        getApiErrorMessage(cause, 'Não foi possível concluir. Tente novamente.'),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!connection) return null;
+
+  return (
+    <section
+      aria-labelledby='open-finance-connection-title'
+      className='space-y-3 rounded-2xl border border-border bg-card/30 p-4 sm:p-6'
+    >
+      <h2 id='open-finance-connection-title' className='text-lg font-medium'>
+        Sincronização do banco
+      </h2>
+      <p role='status' className='text-sm text-muted-foreground'>
+        {connection.paused
+          ? 'Pausada. Nada é consultado no banco.'
+          : 'Ativa, uma consulta por dia ao abrir o app.'}{' '}
+        Última consulta com sucesso:{' '}
+        {connection.lastSyncedAt
+          ? new Date(connection.lastSyncedAt).toLocaleString('pt-BR')
+          : 'nenhuma'}
+        .
+        {connection.pendingCount > 0
+          ? ` Movimentações para revisar na última sincronização: ${connection.pendingCount}.`
+          : ''}
+      </p>
+      {connection.consentExpiresAt && !connection.consentExpired ? (
+        <p className='text-sm text-muted-foreground'>
+          Autorização válida até{' '}
+          {new Date(connection.consentExpiresAt).toLocaleDateString('pt-BR')}.
+        </p>
+      ) : null}
+      {getConnectionNotices(connection).map((notice) => (
+        <p key={notice} className='text-sm text-amber-400'>
+          {notice}
+        </p>
+      ))}
+      {error ? (
+        <p role='alert' className='text-sm text-destructive'>
+          {error}
+        </p>
+      ) : null}
+      <div className='flex flex-col gap-2 sm:flex-row'>
+        <Button
+          type='button'
+          variant='outline'
+          className='min-h-11 w-full sm:w-auto'
+          disabled={busy}
+          onClick={() =>
+            void run(() => api.put(CONNECTION_URL, { paused: !connection.paused }))
+          }
+        >
+          {connection.paused ? 'Retomar sincronização' : 'Pausar sincronização'}
+        </Button>
+        <Button
+          type='button'
+          variant='ghost'
+          className='min-h-11 w-full sm:w-auto'
+          disabled={busy}
+          onClick={() => {
+            if (
+              window.confirm(
+                'Desconectar o banco? Os lançamentos já importados continuam.',
+              )
+            ) {
+              void run(() => api.delete(CONNECTION_URL));
+            }
+          }}
+        >
+          Desconectar banco
+        </Button>
+      </div>
+    </section>
+  );
+}

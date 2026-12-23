@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { OpenFinanceSection } from '@/components/integrations/open-finance-section';
 import { PageHeader } from '@/components/layout/page-header';
+import { OpenFinanceConnectionCard } from '@/components/open-finance/connection-card';
 import { api } from '@/lib/api';
 
 type Connection = {
@@ -94,6 +95,7 @@ export function IntegrationsPage() {
           ))}
         </ul>
       )}
+      <OpenFinanceConnectionCard />
     </div>
   );
 }
