@@ -576,28 +576,37 @@ test('a refresh waits for an in-flight confirmation before replacing its reviewe
 
       // SHARE permits the preflight reads, then holds the new ledger row insert
       // after the confirmation has passed its snapshot identity check.
-      await prisma.$transaction(async (tx) => {
-        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`
-          SELECT pg_backend_pid() AS pid
-        `;
-        await tx.$executeRawUnsafe('LOCK TABLE "Expense" IN SHARE MODE');
+      try {
+        await prisma.$transaction(async (tx) => {
+          const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`
+            SELECT pg_backend_pid() AS pid
+          `;
+          await tx.$executeRawUnsafe('LOCK TABLE "Expense" IN SHARE MODE');
 
-        confirmationRequest = importPluggyTransaction(
-          owner.id,
-          confirmation(preview, debit),
+          confirmationRequest = importPluggyTransaction(
+            owner.id,
+            confirmation(preview, debit),
+          );
+          void confirmationRequest.catch(() => undefined);
+          await waitForBlockedUserWrite(pid);
+
+          records[0] = movement('debit', 'DEBIT', 15.99);
+          refreshRequest = getPluggyProviderPreview(owner.id, true);
+          void refreshRequest.catch(() => undefined);
+          await waitForBlockedUserWrite(pid, 2);
+
+          previewDuringRefresh = getPluggyProviderPreview(owner.id);
+          void previewDuringRefresh.catch(() => undefined);
+          await waitForBlockedUserWrite(pid, 3);
+        });
+      } finally {
+        await Promise.allSettled(
+          [confirmationRequest, refreshRequest, previewDuringRefresh].filter(
+            (request): request is NonNullable<typeof request> =>
+              Boolean(request),
+          ),
         );
-        void confirmationRequest.catch(() => undefined);
-        await waitForBlockedUserWrite(pid);
-
-        records[0] = movement('debit', 'DEBIT', 15.99);
-        refreshRequest = getPluggyProviderPreview(owner.id, true);
-        void refreshRequest.catch(() => undefined);
-        await waitForBlockedUserWrite(pid, 2);
-
-        previewDuringRefresh = getPluggyProviderPreview(owner.id);
-        void previewDuringRefresh.catch(() => undefined);
-        await waitForBlockedUserWrite(pid, 3);
-      });
+      }
 
       assert.ok(confirmationRequest);
       assert.ok(refreshRequest);
