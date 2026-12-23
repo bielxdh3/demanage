@@ -50,8 +50,11 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
     if (config.url === '/open-finance/provider/import') {
       if (importFails) throw new Error('rejected');
       writes += 1;
-      sent = JSON.parse(String(config.data)) as { providerImportKey: string };
-      importedKeys.add(sent.providerImportKey);
+      const payload = JSON.parse(String(config.data)) as {
+        providerImportKey: string;
+      };
+      sent = payload;
+      importedKeys.add(payload.providerImportKey);
       return reply({});
     }
     if (config.url === '/open-finance/provider/preview') {
