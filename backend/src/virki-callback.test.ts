@@ -129,3 +129,43 @@ test('Virki callback results reach the screen that handles them', () => {
     /\/login\?virki=nao-vinculada&sugestao=conta-existente$/,
   );
 });
+
+// O nginx do frontend publica a API em /api e remove o prefixo antes do backend.
+test('Virki callback accepts a redirect URI published under the /api proxy prefix', async () => {
+  const proxied = {
+    ...env,
+    VIRKI_REDIRECT_URI: 'https://demanage.test/api/auth/virki/callback',
+  };
+  const previous = Object.keys(proxied).map((key) => [key, process.env[key]]);
+  Object.assign(process.env, proxied);
+  const originalQueryRaw = prisma.$queryRaw;
+  const consume = mock.fn(async (..._args: unknown[]) => []);
+  prisma.$queryRaw = consume as never;
+  const server = createApp({ logRequests: false }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  try {
+    const req = request({
+      port: (server.address() as AddressInfo).port,
+      host: '127.0.0.1',
+      path: '/auth/virki/callback?state=s&code=c',
+      headers: {
+        Host: 'demanage.test',
+        'X-Forwarded-Proto': 'https',
+        Cookie: '__Host-demanage-virki-preauth=binding',
+      },
+    });
+    req.end();
+    const [response] = (await once(req, 'response')) as [IncomingMessage];
+    response.resume();
+
+    assert.equal(consume.mock.callCount(), 1);
+  } finally {
+    prisma.$queryRaw = originalQueryRaw;
+    server.close();
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key!];
+      else process.env[key!] = value;
+    }
+  }
+});

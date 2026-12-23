@@ -85,7 +85,8 @@ function redirectToLogin(res: Response, params: Record<string, string> = {}) {
 /** Para onde o navegador volta depois de um callback aceito. */
 export function virkiResultUrl(
   result:
-    | { kind: 'login' | 'linked' }
+    | { kind: 'login' }
+    | { kind: 'linked' }
     | { kind: 'unlinked'; emailMatch: boolean },
 ) {
   if (result.kind === 'linked') {
@@ -115,10 +116,11 @@ function oneCookie(req: Request, name: string) {
 function callbackMatchesRequest(req: Request, config: VirkiOidcConfig) {
   const expected = new URL(config.redirectUri);
   const host = req.get('host');
+  // O nginx do frontend publica a API em /api e remove o prefixo.
   return (
     req.secure &&
     host?.toLowerCase() === expected.host.toLowerCase() &&
-    req.path === expected.pathname
+    [req.path, `/api${req.path}`].includes(expected.pathname)
   );
 }
 
@@ -206,9 +208,11 @@ virkiRoutes.get('/auth/virki/callback', async (req, res) => {
   const binding = oneCookie(req, PREAUTH_COOKIE);
 
   try {
-    const callbackUrl = new URL(req.originalUrl, config.redirectUri).href;
+    // Caminho da URI cadastrada (com o prefixo do proxy), query do retorno.
+    const callbackUrl = new URL(config.redirectUri);
+    callbackUrl.search = new URL(req.originalUrl, callbackUrl).search;
     const result = await serviceFor(config).completeCallback(
-      callbackUrl,
+      callbackUrl.href,
       binding,
     );
     clearPreauthCookie(res);

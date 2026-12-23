@@ -25,6 +25,10 @@ origem HTTPS canônica da API e a URI exata de callback. Habilite a conexão e
 conceda acesso ao usuário no Virki. O deManage usa Authorization Code com PKCE
 S256, `client_secret_basic` e os escopos `openid profile email`.
 
+Atrás do nginx do frontend (`docker-compose.prod.yml`), a API é publicada em
+`/api`; nesse caso a URI de callback é
+`https://app.example.test/api/auth/virki/callback`.
+
 O callback precisa ser HTTPS e corresponder byte a byte à URI cadastrada. O
 issuer e todos os endpoints descobertos são fixados ao issuer configurado. O
 backend rejeita endpoints em outra origem, métodos de autenticação diferentes,
