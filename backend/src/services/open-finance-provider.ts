@@ -269,14 +269,28 @@ export async function getPluggyProviderPreview(userId: string) {
       'Item do provedor Open Finance não corresponde à configuração',
     );
   }
-  return createPluggyProviderPreview(userId, snapshot);
+  try {
+    return await createPluggyProviderPreview(
+      userId,
+      snapshot,
+      prisma,
+      existingItem ? { lastAttemptAt: existingItem.lastAttemptAt } : null,
+    );
+  } catch (error) {
+    if (error instanceof ProviderSyncAttemptLostError) {
+      throw conflict(
+        'A conexão foi atualizada durante a prévia. Atualize e tente novamente.',
+      );
+    }
+    throw error;
+  }
 }
 
 export async function createPluggyProviderPreview(
   userId: string,
   snapshot: PluggySnapshot,
   database: typeof prisma = prisma,
-  expectedAttemptAt?: Date,
+  expectedVersion?: { lastAttemptAt: Date | null } | null,
 ) {
   const expenses = await database.expense.findMany({
     where: {
@@ -343,6 +357,7 @@ export async function createPluggyProviderPreview(
   ];
 
   const syncedAt = new Date();
+  const expectedAttemptAt = expectedVersion?.lastAttemptAt;
   const lastAttemptAt = expectedAttemptAt
     ? new Date(Math.max(syncedAt.getTime(), expectedAttemptAt.getTime() + 1))
     : syncedAt;
@@ -366,17 +381,29 @@ export async function createPluggyProviderPreview(
       };
       // Writing first locks the row, so a pause or disconnect either already
       // shows in the result or waits for this commit and then overwrites it.
-      if (expectedAttemptAt) {
-        const item = await tx.openFinanceProviderItem.updateMany({
-          where: {
-            providerItemId: snapshot.itemId,
-            userId,
-            pausedAt: null,
-            lastAttemptAt: expectedAttemptAt,
-          },
-          data: state,
-        });
-        if (item.count !== 1) throw new ProviderSyncAttemptLostError();
+      if (expectedVersion !== undefined) {
+        if (expectedVersion === null) {
+          const item = await tx.openFinanceProviderItem.createMany({
+            data: {
+              userId,
+              providerItemId: snapshot.itemId,
+              ...state,
+            },
+            skipDuplicates: true,
+          });
+          if (item.count !== 1) throw new ProviderSyncAttemptLostError();
+        } else {
+          const item = await tx.openFinanceProviderItem.updateMany({
+            where: {
+              providerItemId: snapshot.itemId,
+              userId,
+              pausedAt: null,
+              lastAttemptAt: expectedVersion.lastAttemptAt,
+            },
+            data: state,
+          });
+          if (item.count !== 1) throw new ProviderSyncAttemptLostError();
+        }
       } else {
         const item = await tx.openFinanceProviderItem.upsert({
           where: { providerItemId: snapshot.itemId },

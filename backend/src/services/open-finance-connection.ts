@@ -205,7 +205,7 @@ export async function syncProviderConnection(
       userId,
       snapshot,
       prisma,
-      reservation.attemptAt,
+      { lastAttemptAt: reservation.attemptAt },
     );
     const pendingCount = preview.transactions.filter(({ reconciliation }) =>
       ['new', 'review_match', 'needs_card'].includes(reconciliation),

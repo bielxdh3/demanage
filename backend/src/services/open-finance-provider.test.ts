@@ -109,9 +109,10 @@ function deferred() {
 }
 
 async function loadLivePreview() {
-  const service = (await import('@/services/open-finance-provider')) as unknown as {
-    getPluggyProviderPreview?: (userId: string) => Promise<unknown>;
-  };
+  const service =
+    (await import('@/services/open-finance-provider')) as unknown as {
+      getPluggyProviderPreview?: (userId: string) => Promise<unknown>;
+    };
   assert.equal(typeof service.getPluggyProviderPreview, 'function');
   return service.getPluggyProviderPreview;
 }
@@ -333,7 +334,7 @@ test('provider preview marks conflicting copies of one identity for review deter
   );
 });
 
-test('a late preview failure does not replace a newer successful sync', async () => {
+test('late previews do not replace a newer successful sync, even when the item starts absent', async () => {
   const getPreview = await loadLivePreview();
   if (!getPreview) return;
 
@@ -344,30 +345,60 @@ test('a late preview failure does not replace a newer successful sync', async ()
     lastAttemptAt: Date | null;
     lastSyncedAt: Date | null;
     lastError: string | null;
+    itemStatus: string | null;
+    consentExpiresAt: Date | null;
+    billsUnavailable: boolean;
+    pendingCount: number;
   };
   type ItemDelegate = {
     findUnique: (args: unknown) => Promise<unknown>;
-    createMany: (args: unknown) => Promise<{ count: number }>;
+    createMany: (args: {
+      data: Record<string, unknown>;
+    }) => Promise<{ count: number }>;
     updateMany: (args: {
       where: Record<string, unknown>;
       data: Record<string, unknown>;
     }) => Promise<{ count: number }>;
   };
+  type TransactionItemDelegate = Pick<
+    ItemDelegate,
+    'createMany' | 'updateMany'
+  > & {
+    upsert: (args: {
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    }) => Promise<{ userId: string; pausedAt: Date | null }>;
+    update: (args: { data: Record<string, unknown> }) => Promise<unknown>;
+  };
+  type TestDatabase = {
+    expense: { findMany: (...args: unknown[]) => Promise<unknown[]> };
+    entry: { findMany: (...args: unknown[]) => Promise<unknown[]> };
+    $transaction: (run: (tx: unknown) => Promise<unknown>) => Promise<unknown>;
+  };
 
   const itemId = 'synthetic-item';
   const observedAttemptAt = new Date(0);
-  let item: ItemState = {
+  const initialItem: ItemState = {
     userId: 'synthetic-user',
     providerItemId: itemId,
     pausedAt: null,
     lastAttemptAt: observedAttemptAt,
     lastSyncedAt: null,
     lastError: null,
+    itemStatus: null,
+    consentExpiresAt: null,
+    billsUnavailable: false,
+    pendingCount: 0,
   };
+  let item: ItemState | null = initialItem;
   const delegate = prisma.openFinanceProviderItem as unknown as ItemDelegate;
+  const database = prisma as unknown as TestDatabase;
   const originalFindUnique = delegate.findUnique;
   const originalCreateMany = delegate.createMany;
   const originalUpdateMany = delegate.updateMany;
+  const originalExpenseFindMany = database.expense.findMany;
+  const originalEntryFindMany = database.entry.findMany;
+  const originalTransaction = database.$transaction;
   const originalFetch = globalThis.fetch;
   const envNames = [
     'OPEN_FINANCE_ENABLED',
@@ -383,65 +414,153 @@ test('a late preview failure does not replace a newer successful sync', async ()
   process.env.PLUGGY_CLIENT_ID = 'synthetic-client';
   process.env.PLUGGY_CLIENT_SECRET = 'synthetic-secret';
 
-  const previewStarted = deferred();
-  const releasePreview = deferred();
+  const makeGate = () => ({ started: deferred(), release: deferred() });
+  let gate = makeGate();
+  let accountStatus = 403;
   delegate.findUnique = async () => item;
-  delegate.createMany = async () => ({ count: 0 });
+  delegate.createMany = async ({ data }) => {
+    if (item) return { count: 0 };
+    item = data as unknown as ItemState;
+    return { count: 1 };
+  };
   delegate.updateMany = async ({ where, data }) => {
-    const expectedAttemptAt = where.lastAttemptAt as Date | undefined;
     if (
+      !item ||
       where.providerItemId !== itemId ||
       where.userId !== item.userId ||
       where.pausedAt !== null ||
-      (expectedAttemptAt &&
-        item.lastAttemptAt?.getTime() !== expectedAttemptAt.getTime())
+      (where.lastAttemptAt === null && item.lastAttemptAt !== null) ||
+      (where.lastAttemptAt instanceof Date &&
+        item.lastAttemptAt?.getTime() !== where.lastAttemptAt.getTime())
     ) {
       return { count: 0 };
     }
     item = { ...item, ...data } as ItemState;
     return { count: 1 };
   };
+  database.expense.findMany = async () => [];
+  database.entry.findMany = async () => [];
+  const transactionItem = {
+    createMany: delegate.createMany,
+    updateMany: delegate.updateMany,
+    upsert: async ({
+      create,
+      update,
+    }: {
+      create: Record<string, unknown>;
+      update: Record<string, unknown>;
+    }) => {
+      item = { ...(item ?? create), ...update } as ItemState;
+      return { userId: item.userId, pausedAt: item.pausedAt };
+    },
+    update: async ({ data }: { data: Record<string, unknown> }) => {
+      if (!item) throw new Error('Missing synthetic provider item');
+      item = { ...item, ...data } as ItemState;
+      return item;
+    },
+  } satisfies TransactionItemDelegate;
+  database.$transaction = async (run) =>
+    run({ openFinanceProviderItem: transactionItem });
   globalThis.fetch = async (input) => {
     const url = new URL(String(input));
     if (url.pathname === '/auth') {
       return Response.json({ apiKey: 'synthetic-api-key' });
     }
     if (url.pathname === `/items/${itemId}`) {
-      return Response.json({ status: 'UPDATED' });
+      return Response.json({
+        status: 'UPDATED',
+        consentExpiresAt: '2027-01-01T00:00:00.000Z',
+      });
     }
     if (url.pathname === '/accounts') {
-      previewStarted.resolve();
-      await releasePreview.promise;
-      return new Response('{}', { status: 403 });
+      const currentGate = gate;
+      const currentStatus = accountStatus;
+      currentGate.started.resolve();
+      await currentGate.release.promise;
+      return currentStatus === 200
+        ? Response.json({ totalPages: 1, results: [] })
+        : new Response('{}', { status: currentStatus });
     }
     throw new Error(`Unexpected provider request: ${url.pathname}`);
   };
 
-  let preview: Promise<unknown> | undefined;
+  const previews: Promise<unknown>[] = [];
   try {
-    preview = getPreview(item.userId);
-    await previewStarted.promise;
+    const failedPreview = getPreview(initialItem.userId);
+    previews.push(failedPreview);
+    await gate.started.promise;
 
-    const successfulAttemptAt = new Date(Date.now());
-    const successfulSyncAt = new Date(Date.now());
-    item = {
-      ...item,
-      lastAttemptAt: successfulAttemptAt,
-      lastSyncedAt: successfulSyncAt,
+    const newerFailureState: ItemState = {
+      ...initialItem,
+      lastAttemptAt: new Date(Date.now() + 10_000),
+      lastSyncedAt: new Date(Date.now() + 10_000),
       lastError: null,
     };
+    item = newerFailureState;
 
-    releasePreview.resolve();
-    await assert.rejects(preview, /Não foi possível consultar o provedor/);
-    assert.equal(item.lastError, null);
-    assert.equal(item.lastAttemptAt, successfulAttemptAt);
-    assert.equal(item.lastSyncedAt, successfulSyncAt);
+    gate.release.resolve();
+    await assert.rejects(
+      failedPreview,
+      /Não foi possível consultar o provedor/,
+    );
+    assert.deepEqual(item, newerFailureState);
+
+    accountStatus = 200;
+    gate = makeGate();
+    item = { ...initialItem, lastAttemptAt: new Date(0) };
+    const lateSuccess = getPreview(initialItem.userId);
+    previews.push(lateSuccess);
+    await gate.started.promise;
+
+    const newerSuccessState: ItemState = {
+      ...initialItem,
+      lastAttemptAt: new Date(Date.now() + 10_000),
+      lastSyncedAt: new Date(Date.now() + 10_000),
+      itemStatus: 'UPDATED',
+      consentExpiresAt: new Date('2040-01-01T00:00:00.000Z'),
+      billsUnavailable: true,
+      pendingCount: 9,
+    };
+    item = newerSuccessState;
+    gate.release.resolve();
+    const lateSuccessOutcome = await lateSuccess.then(
+      () => 'fulfilled' as const,
+      () => 'rejected' as const,
+    );
+    const itemAfterLateSuccess = item;
+
+    gate = makeGate();
+    item = null;
+    const lateFirstSuccess = getPreview(initialItem.userId);
+    previews.push(lateFirstSuccess);
+    await gate.started.promise;
+
+    const newerFirstSyncState: ItemState = {
+      ...newerSuccessState,
+      lastAttemptAt: new Date(Date.now() + 20_000),
+      lastSyncedAt: new Date(Date.now() + 20_000),
+    };
+    item = newerFirstSyncState;
+    gate.release.resolve();
+    const lateFirstSuccessOutcome = await lateFirstSuccess.then(
+      () => 'fulfilled' as const,
+      () => 'rejected' as const,
+    );
+    const itemAfterLateFirstSuccess = item;
+
+    assert.equal(lateSuccessOutcome, 'rejected');
+    assert.deepEqual(itemAfterLateSuccess, newerSuccessState);
+    assert.equal(lateFirstSuccessOutcome, 'rejected');
+    assert.deepEqual(itemAfterLateFirstSuccess, newerFirstSyncState);
   } finally {
-    releasePreview.resolve();
-    if (preview) await Promise.allSettled([preview]);
+    gate.release.resolve();
+    await Promise.allSettled(previews);
     delegate.findUnique = originalFindUnique;
     delegate.createMany = originalCreateMany;
     delegate.updateMany = originalUpdateMany;
+    database.expense.findMany = originalExpenseFindMany;
+    database.entry.findMany = originalEntryFindMany;
+    database.$transaction = originalTransaction;
     globalThis.fetch = originalFetch;
     envNames.forEach((name, index) => {
       if (previousEnv[index] === undefined) delete process.env[name];
