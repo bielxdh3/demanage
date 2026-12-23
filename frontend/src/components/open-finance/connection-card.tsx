@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { Button } from '@/components/ui/button';
+import { restartOpenFinanceSync } from '@/hooks/use-open-finance-sync';
 import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
 import {
@@ -9,12 +10,14 @@ import {
   type ProviderConnection,
 } from '@/lib/open-finance-connection';
 import { queryKeys } from '@/lib/query-keys';
+import { useCalendarStore } from '@/stores/calendar-store';
 
 const CONNECTION_URL = '/open-finance/provider/connection';
 
 export function OpenFinanceConnectionCard() {
   const queryClient = useQueryClient();
   const queryKey = queryKeys.openFinanceConnection;
+  const dayKey = useCalendarStore((state) => state.dayKey);
   // Without data the card stays hidden; the page does not depend on it.
   const { data } = useQuery({
     queryKey,
@@ -35,6 +38,9 @@ export function OpenFinanceConnectionCard() {
       // An older read still in flight must not overwrite this answer.
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, next);
+      if (connection.paused && !next.paused) {
+        restartOpenFinanceSync(queryClient, dayKey);
+      }
     } catch (cause) {
       setError(
         getApiErrorMessage(cause, 'Não foi possível concluir. Tente novamente.'),

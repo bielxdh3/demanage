@@ -112,6 +112,109 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
   }
 });
 
+test('resuming after the app recorded a paused daily sync retries it in the same session', async () => {
+  const { browser, dom } = installDom();
+  let paused = true;
+  let pendingCount = 0;
+  let syncCalls = 0;
+  api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+    const method = config.method!.toUpperCase();
+    const reply = (data: unknown) => ({
+      config,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      data,
+    });
+    if (method === 'GET') {
+      return reply({
+        available: true,
+        paused,
+        lastSyncedAt: null,
+        lastError: null,
+        itemStatus: null,
+        consentExpiresAt: null,
+        consentExpired: false,
+        billsUnavailable: false,
+        pendingCount,
+      });
+    }
+    if (method === 'PUT') {
+      paused = JSON.parse(String(config.data)).paused;
+      return reply({
+        available: true,
+        paused,
+        lastSyncedAt: null,
+        lastError: null,
+        itemStatus: null,
+        consentExpiresAt: null,
+        consentExpired: false,
+        billsUnavailable: false,
+        pendingCount,
+      });
+    }
+    if (method === 'POST') {
+      syncCalls += 1;
+      if (syncCalls === 1) return reply({ status: 'paused' });
+      pendingCount = 4;
+      return reply({ status: 'synced', pendingCount });
+    }
+    throw new Error(`unexpected request ${method} ${config.url}`);
+  };
+
+  const { createRoot } = await import('react-dom/client');
+  const { OpenFinanceConnectionCard } = await import(
+    '@/components/open-finance/connection-card'
+  );
+  const { useOpenFinanceSync } = await import('@/hooks/use-open-finance-sync');
+  function Layout() {
+    useOpenFinanceSync();
+    return createElement(OpenFinanceConnectionCard);
+  }
+  const host = dom.createElement('div');
+  dom.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient();
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+  const click = async (label: string) => {
+    const button = [...host.querySelectorAll('button')].find(
+      (element) => element.textContent === label,
+    );
+    assert.ok(button, `button ${label}`);
+    await act(async () => button.click());
+    await settle();
+  };
+
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client },
+          createElement(Layout),
+        ),
+      ),
+    );
+    await settle();
+    assert.equal(syncCalls, 1, 'opening the app attempts maintenance once');
+    assert.match(host.textContent!, /Pausada/);
+
+    await click('Retomar sincronização');
+
+    assert.equal(
+      syncCalls,
+      2,
+      'resuming must restart the daily job that returned paused',
+    );
+    assert.match(host.textContent!, /revisar na última sincronização: 4/);
+  } finally {
+    cancelDailyMaintenance(client);
+    await act(async () => root.unmount());
+    client.clear();
+    await browser.happyDOM.close();
+  }
+});
+
 // AppLayout starts the sync while the card is already reading the connection.
 for (const [name, holdFirstRead, syncFails] of [
   ['after the first read answered', false, false],

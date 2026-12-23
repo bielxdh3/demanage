@@ -90,6 +90,16 @@ export function runDailyMaintenance<T>(
   void attempt();
 }
 
+/** Re-arm one job after a user action makes another same-day attempt useful. */
+export function resetDailyMaintenance(client: QueryClient, kind: DailyJob) {
+  const byKind = jobs.get(client);
+  const job = byKind?.get(kind);
+  if (!job) return;
+  job.retired = true;
+  job.cancelRetry?.();
+  byKind?.delete(kind);
+}
+
 /** Stop retries belonging to a previous authentication session. */
 export function cancelDailyMaintenance(client: QueryClient) {
   const byKind = jobs.get(client);
