@@ -11,14 +11,20 @@ import { createApp } from '@/app';
 const trustedOrigin = 'http://localhost:3000';
 const hostileOrigin = 'https://attacker.example';
 
-async function withHttpServer(run: (request: (path: string, init?: RequestInit) => Promise<Response>) => Promise<void>) {
+async function withHttpServer(
+  run: (
+    request: (path: string, init?: RequestInit) => Promise<Response>,
+  ) => Promise<void>,
+) {
   const server = createApp({ logRequests: false }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
     await run((path, init) => fetch(`${base}${path}`, init));
   } finally {
-    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
   }
 }
 
@@ -38,42 +44,103 @@ test('session-establishing routes reject hostile browser origins and cross-site 
       { 'Sec-Fetch-Site': 'cross-site' },
       { 'Sec-Fetch-Site': 'same-site' },
     ];
-    for (const path of ['/auth/login', '/auth/register', '/auth/recover-password']) {
+    for (const path of [
+      '/auth/login',
+      '/auth/register',
+      '/auth/recover-password',
+    ]) {
       for (const headers of attacks) {
         const response = await request(path, json(headers));
-        assert.equal(response.status, 403, `${path} must reject ${JSON.stringify(headers)}`);
-        assert.deepEqual(await response.json(), { error: 'Origem da requisição inválida' });
+        assert.equal(
+          response.status,
+          403,
+          `${path} must reject ${JSON.stringify(headers)}`,
+        );
+        assert.deepEqual(await response.json(), {
+          error: 'Origem da requisição inválida',
+        });
       }
       const trusted = await request(path, json({ Origin: trustedOrigin }));
-      assert.equal(trusted.status, 400, `${path} must accept a trusted browser origin and then validate body`);
-      const trustedReferer = await request(path, json({ Referer: `${trustedOrigin}/login` }));
-      assert.equal(trustedReferer.status, 400, `${path} must accept a trusted Referer fallback`);
+      assert.equal(
+        trusted.status,
+        400,
+        `${path} must accept a trusted browser origin and then validate body`,
+      );
+      const trustedReferer = await request(
+        path,
+        json({ Referer: `${trustedOrigin}/login` }),
+      );
+      assert.equal(
+        trustedReferer.status,
+        400,
+        `${path} must accept a trusted Referer fallback`,
+      );
       const nativeApi = await request(path, json());
-      assert.equal(nativeApi.status, 400, `${path} must preserve native API clients with no browser headers`);
-      const sameOriginFetch = await request(path, json({ 'Sec-Fetch-Site': 'same-origin' }));
-      assert.equal(sameOriginFetch.status, 400, `${path} must permit same-origin browsers without Origin`);
+      assert.equal(
+        nativeApi.status,
+        400,
+        `${path} must preserve native API clients with no browser headers`,
+      );
+      const sameOriginFetch = await request(
+        path,
+        json({ 'Sec-Fetch-Site': 'same-origin' }),
+      );
+      assert.equal(
+        sameOriginFetch.status,
+        400,
+        `${path} must permit same-origin browsers without Origin`,
+      );
     }
+  });
+});
+
+test('Virki sign-in initiation rejects cross-site requests before creating flow state', async () => {
+  await withHttpServer(async (request) => {
+    const response = await request(
+      '/auth/virki/start',
+      json({ Origin: hostileOrigin }),
+    );
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), {
+      error: 'Origem da requisição inválida',
+    });
   });
 });
 
 test('cookie-authenticated writes and pre-auth trusted-device ceremonies reject hostile origins; unauthenticated reads remain unaffected', async () => {
   await withHttpServer(async (request) => {
     for (const path of ['/entries', '/auth/logout']) {
-      const crossSite = await request(path, json({ Cookie: 'demanage-token=not-a-jwt', Origin: hostileOrigin }));
+      const crossSite = await request(
+        path,
+        json({ Cookie: 'demanage-token=not-a-jwt', Origin: hostileOrigin }),
+      );
       assert.equal(crossSite.status, 403, path);
-      const missing = await request(path, json({ Cookie: 'demanage-token=not-a-jwt' }));
+      const missing = await request(
+        path,
+        json({ Cookie: 'demanage-token=not-a-jwt' }),
+      );
       assert.equal(missing.status, 403, path);
     }
 
-    for (const path of ['/auth/trusted-device/challenge', '/auth/trusted-device/login']) {
+    for (const path of [
+      '/auth/trusted-device/challenge',
+      '/auth/trusted-device/login',
+    ]) {
       const attacks: Record<string, string>[] = [{ Origin: hostileOrigin }, {}];
       for (const headers of attacks) {
         const response = await request(path, json(headers));
-        assert.equal(response.status, 403, `${path} ${JSON.stringify(headers)}`);
+        assert.equal(
+          response.status,
+          403,
+          `${path} ${JSON.stringify(headers)}`,
+        );
       }
     }
 
-    const unauthenticated = await request('/entries', json({ Origin: hostileOrigin }));
+    const unauthenticated = await request(
+      '/entries',
+      json({ Origin: hostileOrigin }),
+    );
     assert.equal(unauthenticated.status, 401);
     const safeRead = await request('/auth/me', {
       headers: { Cookie: 'demanage-token=not-a-jwt', Origin: hostileOrigin },

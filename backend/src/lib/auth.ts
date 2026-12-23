@@ -144,6 +144,7 @@ export function toPublicUser(
     name: user.name,
     email: user.email,
     hasRecoveryCode: Boolean(user.recoveryCodeHash),
+    virkiLinked: Boolean(user.virkiIssuer && user.virkiSubject),
     salary: Number(user.salary),
     salaryReceiveDay,
     notes: user.notes,

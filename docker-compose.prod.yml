@@ -49,6 +49,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      # Login com Virki: desligado enquanto as quatro estiverem vazias (docs/virki-sso.md).
+      VIRKI_ISSUER: ${VIRKI_ISSUER:-}
+      VIRKI_CLIENT_ID: ${VIRKI_CLIENT_ID:-}
+      VIRKI_CLIENT_SECRET: ${VIRKI_CLIENT_SECRET:-}
+      VIRKI_REDIRECT_URI: ${VIRKI_REDIRECT_URI:-}
     depends_on:
       db:
         condition: service_healthy

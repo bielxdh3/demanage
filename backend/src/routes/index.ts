@@ -14,6 +14,7 @@ import openFinanceRoutes from './open-finance';
 import openFinanceConnectionRoutes from './open-finance-connection';
 import patrimonyRoutes from './patrimony';
 import piggyBanksRoutes from './piggy-banks';
+import virkiRoutes from './virki';
 
 const api = Router();
 
@@ -29,6 +30,7 @@ api.use('/piggy-banks', piggyBanksRoutes);
 api.use('/market', marketRoutes);
 api.use('/open-finance', openFinanceRoutes);
 api.use('/open-finance/provider', openFinanceConnectionRoutes);
+api.use(virkiRoutes);
 api.use('/assets', assetsRoutes);
 api.use('/patrimony', patrimonyRoutes);
 
