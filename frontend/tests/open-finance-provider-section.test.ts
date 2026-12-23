@@ -1,0 +1,97 @@
+import { act, createElement } from 'react';
+import type { InternalAxiosRequestConfig } from 'axios';
+import { Window } from 'happy-dom';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { api } from '@/lib/api';
+
+test('a confirmed write is reported even when the preview refresh fails', async () => {
+  const browser = new Window({ url: 'http://localhost:5180/' });
+  const dom = browser.document as unknown as Document;
+  const globals = {
+    window: browser,
+    document: browser.document,
+    navigator: browser.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of Object.entries(globals)) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+
+  const originalAdapter = api.defaults.adapter;
+  let previewFails = false;
+  let writes = 0;
+  api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+    const reply = (data: unknown) => ({ config, data, status: 200, statusText: 'OK', headers: {} });
+    if (config.url === '/open-finance/provider') return reply({ available: true });
+    if (config.url === '/open-finance/provider/import') {
+      writes += 1;
+      return reply({});
+    }
+    if (config.url === '/open-finance/provider/preview') {
+      if (previewFails) throw new Error('bank offline');
+      return reply({
+        syncedAt: '2026-12-20T12:00:00.000Z',
+        accounts: [],
+        transactions: [{
+          accountId: 'account-1',
+          date: '2026-12-19',
+          description: 'Mercado ficticio',
+          amount: '-10.00',
+          providerImportKey: 'key-1',
+          fingerprint: 'print-1',
+          reconciliation: 'new',
+        }],
+      });
+    }
+    return reply([]);
+  };
+
+  const { createRoot } = await import('react-dom/client');
+  const { OpenFinanceProviderSection } = await import(
+    '@/components/integrations/open-finance-provider-section'
+  );
+  const host = dom.createElement('div');
+  dom.body.appendChild(host);
+  const root = createRoot(host);
+  const settle = () => act(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  });
+  const button = (label: string) =>
+    [...dom.querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
+  const click = async (label: string) => {
+    const target = button(label);
+    assert.ok(target, `button "${label}" not found`);
+    await act(async () => { target.click(); });
+    await settle();
+  };
+
+  try {
+    await act(async () => { root.render(createElement(OpenFinanceProviderSection)); });
+    await settle();
+    await click('Revisar importação');
+    previewFails = true;
+    await click('Importar');
+
+    assert.equal(writes, 1);
+    assert.equal(dom.querySelector('[role="status"]')?.textContent, 'Movimentação registrada.');
+    assert.match(dom.querySelector('[role="alert"]')?.textContent ?? '', /prévia não pôde ser atualizada/);
+    assert.equal(button('Importar'), undefined, 'stale row must not stay actionable');
+
+    previewFails = false;
+    await click('Revisar importação');
+    assert.equal(dom.querySelector('[role="alert"]'), null);
+    assert.ok(button('Importar'));
+  } finally {
+    await act(async () => { root.unmount(); });
+    api.defaults.adapter = originalAdapter;
+    await browser.happyDOM.close();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+  }
+});

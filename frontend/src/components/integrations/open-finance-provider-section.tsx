@@ -67,14 +67,26 @@ export function OpenFinanceProviderSection() {
     setBusy(key);
     setError(null);
     setNotice(null);
+    let written: string | null = null;
     try {
-      const message = await action();
+      written = await action();
+      setNotice(written);
       await loadPreview();
-      setNotice(message);
     } catch (cause) {
-      setError(
-        getApiErrorMessage(cause, 'Não foi possível concluir. Tente novamente.'),
-      );
+      if (written) {
+        // The write is committed; only the refresh failed. Drop the stale rows.
+        setPreview(null);
+        setError(
+          'A prévia não pôde ser atualizada. Use “Revisar importação” para atualizá-la.',
+        );
+      } else {
+        setError(
+          getApiErrorMessage(
+            cause,
+            'Não foi possível concluir. Tente novamente.',
+          ),
+        );
+      }
     } finally {
       setBusy(null);
     }
