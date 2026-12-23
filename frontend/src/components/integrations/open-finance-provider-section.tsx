@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -7,11 +7,11 @@ import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
 import { listCards } from '@/lib/cards-api';
 import { formatCurrency } from '@/lib/format';
-import { invalidateDomain } from '@/lib/query-keys';
 import {
   getProviderRowView,
   summarizeProviderRows,
 } from '@/lib/open-finance-provider-view';
+import { invalidateDomain } from '@/lib/query-keys';
 
 type Preview = {
   syncedAt: string;
