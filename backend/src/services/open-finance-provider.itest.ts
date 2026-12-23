@@ -560,6 +560,75 @@ test('a confirmation refuses a bank snapshot replaced while waiting for the user
   }
 });
 
+test('a refresh waits for an in-flight confirmation before replacing its reviewed snapshot', async () => {
+  const originalDebit = records[0];
+  try {
+    await withSyntheticOwner(async (owner) => {
+      const preview = await getPluggyProviderPreview(owner.id);
+      const debit = preview.transactions.find(({ id }) => id === 'debit');
+      assert.ok(debit);
+      let confirmationRequest:
+        ReturnType<typeof importPluggyTransaction> | undefined;
+      let refreshRequest:
+        ReturnType<typeof getPluggyProviderPreview> | undefined;
+      let previewDuringRefresh:
+        ReturnType<typeof getPluggyProviderPreview> | undefined;
+
+      // SHARE permits the preflight reads, then holds the new ledger row insert
+      // after the confirmation has passed its snapshot identity check.
+      await prisma.$transaction(async (tx) => {
+        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`
+          SELECT pg_backend_pid() AS pid
+        `;
+        await tx.$executeRawUnsafe('LOCK TABLE "Expense" IN SHARE MODE');
+
+        confirmationRequest = importPluggyTransaction(
+          owner.id,
+          confirmation(preview, debit),
+        );
+        void confirmationRequest.catch(() => undefined);
+        await waitForBlockedUserWrite(pid);
+
+        records[0] = movement('debit', 'DEBIT', 15.99);
+        refreshRequest = getPluggyProviderPreview(owner.id, true);
+        void refreshRequest.catch(() => undefined);
+        await waitForBlockedUserWrite(pid, 2);
+
+        previewDuringRefresh = getPluggyProviderPreview(owner.id);
+        void previewDuringRefresh.catch(() => undefined);
+        await waitForBlockedUserWrite(pid, 3);
+      });
+
+      assert.ok(confirmationRequest);
+      assert.ok(refreshRequest);
+      assert.ok(previewDuringRefresh);
+      const [confirmed, refreshed, duringRefresh] = await Promise.all([
+        confirmationRequest,
+        refreshRequest,
+        previewDuringRefresh,
+      ]);
+      assert.equal(confirmed.result, 'imported');
+      assert.equal(
+        duringRefresh.transactions.find(({ id }) => id === 'debit')?.amount,
+        '-12.34',
+        'a preview started while refresh waits sees the still-active snapshot',
+      );
+      assert.equal(
+        refreshed.transactions.find(({ id }) => id === 'debit')?.amount,
+        '-15.99',
+      );
+
+      const imported = await prisma.expense.findFirstOrThrow({
+        where: { userId: owner.id, providerImportKey: debit.providerImportKey },
+      });
+      assert.equal(Number(imported.amount), 12.34);
+      assert.equal(imported.providerFingerprint, debit.fingerprint);
+    });
+  } finally {
+    records[0] = originalDebit;
+  }
+});
+
 test('a possible invoice payment is imported only as the action shown', async () => {
   records.push({
     ...movement('hint', 'DEBIT', 33),

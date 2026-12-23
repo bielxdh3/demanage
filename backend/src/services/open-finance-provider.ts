@@ -193,9 +193,10 @@ function transactionPreviewKey(
 export async function getPluggyProviderPreview(
   userId: string,
   refresh = false,
+  database: typeof prisma = prisma,
 ) {
   const configuredItemId = assertProviderAccess(userId);
-  const existingItem = await prisma.openFinanceProviderItem.findUnique({
+  const existingItem = await database.openFinanceProviderItem.findUnique({
     where: { providerItemId: configuredItemId },
     select: { userId: true },
   });
@@ -239,13 +240,20 @@ export async function getPluggyProviderPreview(
     );
   }
   if (!validReviewed) {
-    reviewedSnapshots.set(userId, {
-      snapshot,
-      syncedAt,
-      expiresAt: syncedAt.getTime() + REVIEW_TTL_MS,
-    });
+    await withUserWriteLockTransaction(
+      userId,
+      async () => {
+        reviewedSnapshots.set(userId, {
+          snapshot,
+          syncedAt,
+          expiresAt: syncedAt.getTime() + REVIEW_TTL_MS,
+        });
+      },
+      {},
+      database,
+    );
   }
-  return createPluggyProviderPreview(userId, snapshot, prisma, syncedAt);
+  return createPluggyProviderPreview(userId, snapshot, database, syncedAt);
 }
 
 export function getPluggyProviderStatus(userId: string) {

@@ -192,6 +192,7 @@ function fakeDatabase(rows: LedgerRow[]) {
     database: {
       expense: { findMany: (args: unknown) => selected(args, 'expense') },
       entry: { findMany: (args: unknown) => selected(args, 'entry') },
+      openFinanceProviderItem: { findUnique: async () => null },
       $transaction: (run: (client: typeof tx) => Promise<unknown>) => run(tx),
     } as never,
   };
@@ -372,4 +373,131 @@ test('rebuilding a preview from a held snapshot keeps its bank query time', asyn
   );
 
   assert.equal(result.syncedAt, fetchedAt.toISOString());
+});
+
+test('a provider refresh is not visible until it acquires the user write lock', async () => {
+  const service =
+    (await import('@/services/open-finance-provider')) as unknown as {
+      getPluggyProviderPreview?: (
+        userId: string,
+        refresh?: boolean,
+        database?: unknown,
+      ) => Promise<{
+        transactions: Array<{ id: string; amount: string }>;
+      }>;
+    };
+  assert.ok(service.getPluggyProviderPreview);
+  const getPreview = service.getPluggyProviderPreview;
+  const previousEnv = { ...process.env };
+  const previousFetch = globalThis.fetch;
+  const userId = 'synthetic-user';
+  const itemId = 'synthetic-item';
+  let amount = 12.34;
+  let holdTransactions = false;
+  let blockedTransactions = 0;
+  let releaseTransactions = () => {};
+  let firstBlocked = () => {};
+  let secondBlocked = () => {};
+  const transactionGate = new Promise<void>((resolve) => {
+    releaseTransactions = resolve;
+  });
+  const firstBlockedTransaction = new Promise<void>((resolve) => {
+    firstBlocked = resolve;
+  });
+  const secondBlockedTransaction = new Promise<void>((resolve) => {
+    secondBlocked = resolve;
+  });
+  const fake = fakeDatabase([]);
+  const baseDatabase = fake.database as unknown as {
+    $transaction: (
+      run: (client: unknown) => Promise<unknown>,
+    ) => Promise<unknown>;
+  };
+  const database = {
+    ...(fake.database as object),
+    $transaction: async (run: (client: unknown) => Promise<unknown>) => {
+      if (holdTransactions) {
+        blockedTransactions += 1;
+        if (blockedTransactions === 1) firstBlocked();
+        if (blockedTransactions === 2) secondBlocked();
+        await transactionGate;
+      }
+      return baseDatabase.$transaction(run);
+    },
+  };
+  let refreshRequest:
+    | Promise<{ transactions: Array<{ id: string; amount: string }> }>
+    | undefined;
+  let previewDuringRefresh:
+    | Promise<{ transactions: Array<{ id: string; amount: string }> }>
+    | undefined;
+
+  try {
+    Object.assign(process.env, {
+      OPEN_FINANCE_ENABLED: 'true',
+      OPEN_FINANCE_USER_ID: userId,
+      PLUGGY_CLIENT_ID: 'synthetic-client',
+      PLUGGY_CLIENT_SECRET: 'synthetic-secret',
+      PLUGGY_ITEM_ID: itemId,
+    });
+    globalThis.fetch = async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === '/auth')
+        return Response.json({ apiKey: 'synthetic-key' });
+      if (pathname === '/accounts') {
+        return Response.json({
+          results: [{ id: 'synthetic-account', type: 'BANK' }],
+          totalPages: 1,
+        });
+      }
+      return Response.json({
+        results: [
+          {
+            id: 'debit',
+            type: 'DEBIT',
+            amount,
+            date: '2026-12-10',
+            currencyCode: 'BRL',
+            status: 'POSTED',
+            description: 'Movimento sintético',
+          },
+        ],
+        next: null,
+      });
+    };
+
+    const initial = await getPreview(userId, false, database);
+    assert.equal(initial.transactions[0]?.amount, '-12.34');
+
+    amount = 15.99;
+    holdTransactions = true;
+    refreshRequest = getPreview(userId, true, database);
+    await firstBlockedTransaction;
+
+    previewDuringRefresh = getPreview(userId, false, database);
+    await secondBlockedTransaction;
+
+    holdTransactions = false;
+    releaseTransactions();
+    const [refreshed, duringRefresh] = await Promise.all([
+      refreshRequest,
+      previewDuringRefresh,
+    ]);
+    assert.equal(
+      duringRefresh.transactions[0]?.amount,
+      '-12.34',
+      'a provider response waiting for the user lock is not yet the reviewed snapshot',
+    );
+    assert.equal(refreshed.transactions[0]?.amount, '-15.99');
+  } finally {
+    holdTransactions = false;
+    releaseTransactions();
+    await Promise.allSettled(
+      [refreshRequest, previewDuringRefresh].filter(
+        (request): request is NonNullable<typeof request> => Boolean(request),
+      ),
+    );
+    globalThis.fetch = previousFetch;
+    process.env = previousEnv;
+  }
 });
