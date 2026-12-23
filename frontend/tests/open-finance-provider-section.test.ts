@@ -47,6 +47,15 @@ test('a confirmed write is reported even when the preview refresh fails', async 
           fingerprint: 'print-1',
           reconciliation: 'new',
           candidates: [],
+        }, {
+          accountId: 'account-1',
+          date: '2026-12-18',
+          description: 'PIX ficticio',
+          amount: '-25.00',
+          providerImportKey: 'key-2',
+          fingerprint: 'print-2',
+          reconciliation: 'review_match',
+          candidates: [{ id: 'expense-1', kind: 'expense', name: 'Farmacia ficticia', date: '2026-12-18' }],
         }],
       });
     }
@@ -76,6 +85,14 @@ test('a confirmed write is reported even when the preview refresh fails', async 
     await act(async () => { root.render(createElement(OpenFinanceProviderSection)); });
     await settle();
     await click('Revisar importação');
+    const link = button('Vincular ao lançamento existente');
+    assert.ok(link);
+    assert.match(
+      link.closest('li')?.textContent ?? '',
+      /despesa “Farmacia ficticia”, de 18\/12\/2026/,
+      'the record to be linked is on screen before confirming',
+    );
+    assert.match(link.getAttribute('aria-label') ?? '', /Farmacia ficticia/);
     previewFails = true;
     await click('Importar');
 

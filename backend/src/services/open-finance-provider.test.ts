@@ -30,7 +30,9 @@ type Preview = (
   userId: string,
   snapshot: Snapshot,
   database?: unknown,
+  syncedAt?: Date,
 ) => Promise<{
+  syncedAt: string;
   transactions: Array<{
     id: string;
     amount: string;
@@ -314,4 +316,19 @@ test('provider preview marks conflicting copies of one identity for review deter
     ]),
     [['-10.00', 'review', []]],
   );
+});
+
+test('rebuilding a preview from a held snapshot keeps its bank query time', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const fetchedAt = new Date('2026-12-20T12:00:00.000Z');
+  const result = await createPreview(
+    'synthetic-user',
+    snapshot(['transaction-1']),
+    fakeDatabase([]).database,
+    fetchedAt,
+  );
+
+  assert.equal(result.syncedAt, fetchedAt.toISOString());
 });

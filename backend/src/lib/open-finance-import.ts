@@ -145,6 +145,7 @@ export function normalizePluggyTransaction(
 export type ExistingLedgerRecord = {
   id: string;
   kind: 'expense' | 'entry';
+  name?: string;
   amountCents: number;
   date: string;
   frequency: 'unica' | 'mensal' | 'semanal';
@@ -170,12 +171,18 @@ export type ReconciliationStatus =
   | 'ambiguous'
   | 'new';
 
-type ReconciliationCandidate = Pick<ExistingLedgerRecord, 'id' | 'kind'>;
+type ReconciliationCandidate = Pick<ExistingLedgerRecord, 'id' | 'kind'> &
+  Partial<Pick<ExistingLedgerRecord, 'name' | 'date'>>;
 
 function candidatesOf(
   records: ExistingLedgerRecord[],
 ): ReconciliationCandidate[] {
-  return records.map(({ id, kind }) => ({ id, kind }));
+  // Name and date let the user recognise the record before linking it.
+  return records.map(({ id, kind, name, date }) => ({
+    id,
+    kind,
+    ...(name === undefined ? {} : { name, date }),
+  }));
 }
 
 export function reconcileProviderTransaction(

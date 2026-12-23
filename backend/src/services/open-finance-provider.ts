@@ -48,7 +48,7 @@ type EvaluatedProviderTransaction = {
 const REVIEW_TTL_MS = 10 * 60 * 1000;
 const reviewedSnapshots = new Map<
   string,
-  { snapshot: PluggySnapshot; expiresAt: number }
+  { snapshot: PluggySnapshot; syncedAt: Date; expiresAt: number }
 >();
 
 let providerClient: ReturnType<typeof pluggyClientFromEnv> | null = null;
@@ -220,11 +220,13 @@ export async function getPluggyProviderPreview(userId: string) {
       'Item do provedor Open Finance não corresponde à configuração',
     );
   }
+  const syncedAt = new Date();
   reviewedSnapshots.set(userId, {
     snapshot,
-    expiresAt: Date.now() + REVIEW_TTL_MS,
+    syncedAt,
+    expiresAt: syncedAt.getTime() + REVIEW_TTL_MS,
   });
-  return createPluggyProviderPreview(userId, snapshot);
+  return createPluggyProviderPreview(userId, snapshot, prisma, syncedAt);
 }
 
 export function getPluggyProviderStatus(userId: string) {
@@ -253,6 +255,7 @@ async function loadLedger(
     },
     select: {
       id: true,
+      name: true,
       amount: true,
       occurredAt: true,
       cardId: true,
@@ -276,6 +279,7 @@ async function loadLedger(
     },
     select: {
       id: true,
+      name: true,
       amount: true,
       date: true,
       frequency: true,
@@ -288,6 +292,7 @@ async function loadLedger(
     ...expenses.map((expense) => ({
       id: expense.id,
       kind: 'expense' as const,
+      name: expense.name,
       amountCents: centsOf(expense.amount),
       date: expense.occurredAt ? dayKeyOfDate(expense.occurredAt) : '',
       frequency: expense.frequency,
@@ -305,6 +310,7 @@ async function loadLedger(
     ...entries.map((entry) => ({
       id: entry.id,
       kind: 'entry' as const,
+      name: entry.name,
       amountCents: centsOf(entry.amount),
       date: entry.date ? dayKeyOfDate(entry.date) : '',
       frequency: entry.frequency,
@@ -326,13 +332,14 @@ export async function createPluggyProviderPreview(
   userId: string,
   snapshot: PluggySnapshot,
   database: typeof prisma = prisma,
+  /** When the bank was queried; a held snapshot keeps its original time. */
+  syncedAt = new Date(),
 ) {
   const existing = await loadLedger(database, userId);
   const billAmountsCents = billAmountsOf(
     snapshot.bills.flatMap(({ records }) => records),
   );
 
-  const syncedAt = new Date();
   const accountMappings = new Map<string, PluggyAccountMap>();
   let evaluatedTransactions: EvaluatedProviderTransaction[] = [];
   try {
@@ -620,7 +627,12 @@ export async function importPluggyTransaction(
   const reviewed = reviewedSnapshots.get(userId);
   const preview =
     reviewed && reviewed.expiresAt > Date.now()
-      ? await createPluggyProviderPreview(userId, reviewed.snapshot)
+      ? await createPluggyProviderPreview(
+          userId,
+          reviewed.snapshot,
+          prisma,
+          reviewed.syncedAt,
+        )
       : await getPluggyProviderPreview(userId);
   const transaction = preview.transactions.find(
     (row) => row.providerImportKey === providerImportKey,

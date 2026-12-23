@@ -28,7 +28,12 @@ type Preview = {
     providerImportKey: string;
     fingerprint: string;
     reconciliation: string;
-    candidates: Array<{ id: string }>;
+    candidates: Array<{
+      id: string;
+      kind: 'expense' | 'entry';
+      name?: string;
+      date?: string;
+    }>;
   }>;
 };
 
@@ -203,6 +208,11 @@ export function OpenFinanceProviderSection() {
               {preview.transactions.map((row) => {
                 const view = getProviderRowView(row.reconciliation);
                 const [year, month, day] = row.date.split('-');
+                const linking = row.reconciliation === 'review_match';
+                const target = linking ? row.candidates[0] : undefined;
+                const targetText = target?.name
+                  ? `${target.kind === 'expense' ? 'despesa' : 'entrada'} “${target.name}”, de ${target.date?.split('-').reverse().join('/')}`
+                  : null;
                 return (
                   <li
                     key={row.providerImportKey}
@@ -220,14 +230,19 @@ export function OpenFinanceProviderSection() {
                       <p className='text-xs text-muted-foreground'>
                         {view.label}
                       </p>
+                      {targetText ? (
+                        <p className='break-words text-xs text-foreground'>
+                          Será vinculado à {targetText}
+                        </p>
+                      ) : null}
                     </div>
-                    {view.action ? (
+                    {view.action && (!linking || targetText) ? (
                       <Button
                         type='button'
                         variant='outline'
                         className='min-h-11 w-full sm:w-auto'
                         disabled={busy !== null}
-                        aria-label={`${view.action}: ${row.description}, ${day}/${month}`}
+                        aria-label={`${view.action}: ${row.description}, ${day}/${month}${targetText ? `, ${targetText}` : ''}`}
                         onClick={() =>
                           void run(row.providerImportKey, async () => {
                             await api.post('/open-finance/provider/import', {

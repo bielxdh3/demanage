@@ -6,7 +6,7 @@ The adapter stays disabled unless `OPEN_FINANCE_ENABLED=true`. For an authorized
 
 Authenticated endpoints:
 
-- `GET /open-finance/provider/preview` reads accounts, transactions, and bills, returns reconciliation suggestions, and writes only provider mapping and audit rows. It does not create or modify ledger records.
+- `GET /open-finance/provider/preview` reads accounts, transactions, and bills, returns reconciliation suggestions (each candidate carries the ledger record name and date, shown before a link is confirmed), and writes only provider mapping and audit rows. It does not create or modify ledger records.
 - `PUT /open-finance/provider/accounts/:accountId/card` links a provider credit account to a Card owned by the authenticated user. Send `{ "cardId": "..." }` to link or `{ "cardId": null }` to unlink.
 
 - `GET /open-finance/provider` reports whether the connection is available to the authenticated user.

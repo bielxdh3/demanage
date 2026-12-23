@@ -683,3 +683,43 @@ test('a bank debit equal to a provider bill is treated as the invoice payment', 
   });
   assert.equal(result.status, 'review_invoice_payment');
 });
+
+test('a match candidate identifies the ledger record shown to the user', async () => {
+  const { normalizeProviderTransaction, reconcileProviderTransaction } =
+    await import('@/lib/open-finance-import');
+  const debit = normalizeProviderTransaction({
+    provider: 'pluggy',
+    accountId: 'synthetic-account',
+    transactionId: 'synthetic-debit',
+    direction: 'debit',
+    amountMagnitude: '10.00',
+    date: '2026-12-10',
+    currency: 'BRL',
+    status: 'POSTED',
+  });
+
+  const { candidates } = reconcileProviderTransaction(debit, {
+    accountType: 'BANK',
+    cardId: null,
+    existing: [
+      {
+        id: 'synthetic-expense',
+        kind: 'expense',
+        name: 'Farmácia sintética',
+        amountCents: 1000,
+        date: '2026-12-10',
+        frequency: 'unica',
+        cardId: null,
+      },
+    ],
+  });
+
+  assert.deepEqual(candidates, [
+    {
+      id: 'synthetic-expense',
+      kind: 'expense',
+      name: 'Farmácia sintética',
+      date: '2026-12-10',
+    },
+  ]);
+});

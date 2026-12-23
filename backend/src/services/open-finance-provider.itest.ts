@@ -133,6 +133,14 @@ test('reviewed provider movements reach the ledger exactly once', async () => {
       preview.transactions.map((row) => row.reconciliation).sort(),
       ['new', 'new', 'review_match'],
     );
+    assert.deepEqual(manualRow(preview).candidates, [
+      {
+        id: manual.id,
+        kind: 'expense',
+        name: 'Lançamento manual',
+        date: '2026-12-10',
+      },
+    ]);
     const importAll = () =>
       Promise.all(
         preview.transactions.map((row) =>
