@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -6,6 +7,7 @@ import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
 import { listCards } from '@/lib/cards-api';
 import { formatCurrency } from '@/lib/format';
+import { invalidateDomain } from '@/lib/query-keys';
 import {
   getProviderRowView,
   summarizeProviderRows,
@@ -38,6 +40,7 @@ type Preview = {
 };
 
 export function OpenFinanceProviderSection() {
+  const queryClient = useQueryClient();
   const [available, setAvailable] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [cards, setCards] = useState<Array<{ id: string; name: string }>>([]);
@@ -270,6 +273,15 @@ export function OpenFinanceProviderSection() {
                                   ({ id }) => id === row.accountId,
                                 )?.cardId ?? null,
                             });
+                            const ledgerKind =
+                              row.candidates[0]?.kind ??
+                              (Number(row.amount) < 0 ? 'expense' : 'entry');
+                            void invalidateDomain(
+                              queryClient,
+                              ledgerKind === 'expense'
+                                ? 'expenses'
+                                : 'entries',
+                            );
                             return 'Movimentação registrada.';
                           })
                         }

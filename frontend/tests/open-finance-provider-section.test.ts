@@ -1,12 +1,14 @@
 import { act, createElement } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { InternalAxiosRequestConfig } from 'axios';
 import { Window } from 'happy-dom';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { api } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
 
-test('a confirmed write is reported even when the preview refresh fails', async () => {
+test('a confirmed ledger write invalidates its domain even if preview refresh fails', async () => {
   const browser = new Window({ url: 'http://localhost:5180/' });
   const dom = browser.document as unknown as Document;
   const globals = {
@@ -22,6 +24,9 @@ test('a confirmed write is reported even when the preview refresh fails', async 
   }
 
   const originalAdapter = api.defaults.adapter;
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(queryKeys.expenses, []);
+  queryClient.setQueryData(queryKeys.entries, []);
   let previewFails = false;
   let importFails = false;
   let writes = 0;
@@ -58,6 +63,15 @@ test('a confirmed write is reported even when the preview refresh fails', async 
           fingerprint: 'print-2',
           reconciliation: 'review_match',
           candidates: [{ id: 'expense-1', kind: 'expense', name: 'Farmacia ficticia', date: '2026-12-18' }],
+        }, {
+          accountId: 'account-1',
+          date: '2026-12-17',
+          description: 'Reembolso ficticio',
+          amount: '25.00',
+          providerImportKey: 'key-3',
+          fingerprint: 'print-3',
+          reconciliation: 'new',
+          candidates: [],
         }],
       });
     }
@@ -82,9 +96,28 @@ test('a confirmed write is reported even when the preview refresh fails', async 
     await act(async () => { target.click(); });
     await settle();
   };
+  const clickInRow = async (description: string, label: string) => {
+    const row = [...dom.querySelectorAll('li')].find((item) =>
+      item.textContent?.includes(description),
+    );
+    const target = [...(row?.querySelectorAll('button') ?? [])].find(
+      (item) => item.textContent?.trim() === label,
+    );
+    assert.ok(target, `button "${label}" not found for "${description}"`);
+    await act(async () => { target.click(); });
+    await settle();
+  };
 
   try {
-    await act(async () => { root.render(createElement(OpenFinanceProviderSection)); });
+    await act(async () => {
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(OpenFinanceProviderSection),
+        ),
+      );
+    });
     await settle();
     await click('Revisar importação');
     const link = button('Vincular ao lançamento existente');
@@ -103,6 +136,14 @@ test('a confirmed write is reported even when the preview refresh fails', async 
       failed.closest('li') === button('Importar')?.closest('li'),
       'a row failure is shown on the row, not at the top of a long list',
     );
+    assert.equal(
+      queryClient.getQueryState(queryKeys.expenses)?.isInvalidated,
+      false,
+    );
+    assert.equal(
+      queryClient.getQueryState(queryKeys.entries)?.isInvalidated,
+      false,
+    );
     importFails = false;
 
     previewFails = true;
@@ -119,13 +160,36 @@ test('a confirmed write is reported even when the preview refresh fails', async 
     assert.equal(dom.querySelector('[role="status"]')?.textContent, 'Movimentação registrada.');
     assert.match(dom.querySelector('[role="alert"]')?.textContent ?? '', /prévia não pôde ser atualizada/);
     assert.equal(button('Importar'), undefined, 'stale row must not stay actionable');
+    assert.equal(
+      queryClient.getQueryState(queryKeys.expenses)?.isInvalidated,
+      true,
+    );
+    assert.equal(
+      queryClient.getQueryState(queryKeys.entries)?.isInvalidated,
+      false,
+    );
 
     previewFails = false;
     await click('Revisar importação');
     assert.equal(dom.querySelector('[role="alert"]'), null);
     assert.ok(button('Importar'));
+
+    queryClient.setQueryData(queryKeys.expenses, []);
+    queryClient.setQueryData(queryKeys.entries, []);
+    previewFails = true;
+    await clickInRow('Reembolso ficticio', 'Importar');
+    assert.equal(writes, 2);
+    assert.equal(
+      queryClient.getQueryState(queryKeys.expenses)?.isInvalidated,
+      false,
+    );
+    assert.equal(
+      queryClient.getQueryState(queryKeys.entries)?.isInvalidated,
+      true,
+    );
   } finally {
     await act(async () => { root.unmount(); });
+    queryClient.clear();
     api.defaults.adapter = originalAdapter;
     await browser.happyDOM.close();
     for (const [key, descriptor] of originals) {
