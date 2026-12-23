@@ -9,6 +9,7 @@ import {
 import { prisma } from '@/lib/prisma';
 import {
   createPluggyProviderPreview,
+  ProviderSyncAttemptLostError,
   providerFailureOf,
   recordProviderFailure,
 } from '@/services/open-finance-provider';
@@ -125,6 +126,45 @@ export function removeProviderConnection(userId: string) {
   return writeConnection(userId, 'disconnected');
 }
 
+async function reserveProviderSync(
+  userId: string,
+  providerItemId: string,
+  observedLastAttemptAt: Date | null | undefined,
+  createItem: boolean,
+) {
+  if (createItem) {
+    await prisma.openFinanceProviderItem.createMany({
+      data: { userId, providerItemId },
+      skipDuplicates: true,
+    });
+  }
+
+  const attemptAt = new Date(
+    Math.max(Date.now(), (observedLastAttemptAt?.getTime() ?? -1) + 1),
+  );
+  const reserved = await prisma.openFinanceProviderItem.updateMany({
+    where: {
+      providerItemId,
+      userId,
+      pausedAt: null,
+      lastAttemptAt: observedLastAttemptAt ?? null,
+    },
+    data: { lastAttemptAt: attemptAt, lastError: null },
+  });
+  if (reserved.count === 1) return { status: 'reserved' as const, attemptAt };
+
+  const current = await prisma.openFinanceProviderItem.findUnique({
+    where: { providerItemId },
+    select: { userId: true, pausedAt: true },
+  });
+  if (!current || current.userId !== userId) {
+    return { status: 'unavailable' as const };
+  }
+  return {
+    status: current.pausedAt ? ('paused' as const) : ('fresh' as const),
+  };
+}
+
 /**
  * Daily read of the provider: records status and suggestions, never writes the
  * ledger. Importing stays a reviewed, row by row action.
@@ -139,14 +179,18 @@ export async function syncProviderConnection(
   const { providerItemId, item } = own;
   if (item?.pausedAt) return { status: 'paused' as const };
   if (
-    shouldSkipProviderSync(
-      item?.lastAttemptAt,
-      item?.lastError,
-      new Date(),
-    )
+    shouldSkipProviderSync(item?.lastAttemptAt, item?.lastError, new Date())
   ) {
     return { status: 'fresh' as const };
   }
+
+  const reservation = await reserveProviderSync(
+    userId,
+    providerItemId,
+    item?.lastAttemptAt,
+    !item,
+  );
+  if (reservation.status !== 'reserved') return reservation;
 
   try {
     const snapshot = await fetchSnapshot(
@@ -157,13 +201,27 @@ export async function syncProviderConnection(
     if (snapshot.itemId !== providerItemId) {
       throw new Error('Unexpected provider item');
     }
-    const preview = await createPluggyProviderPreview(userId, snapshot);
+    const preview = await createPluggyProviderPreview(
+      userId,
+      snapshot,
+      prisma,
+      reservation.attemptAt,
+    );
     const pendingCount = preview.transactions.filter(({ reconciliation }) =>
       ['new', 'review_match', 'needs_card'].includes(reconciliation),
     ).length;
     return { status: 'synced' as const, pendingCount };
   } catch (error) {
-    await recordProviderFailure(userId, providerItemId, error);
+    if (error instanceof ProviderSyncAttemptLostError) {
+      return { status: 'fresh' as const };
+    }
+    const recorded = await recordProviderFailure(
+      userId,
+      providerItemId,
+      error,
+      reservation.attemptAt,
+    );
+    if (!recorded) return { status: 'fresh' as const };
     return { status: 'failed' as const, reason: providerFailureOf(error) };
   }
 }

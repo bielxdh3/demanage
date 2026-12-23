@@ -149,6 +149,97 @@ test('a provider failure is recorded without erasing the last good sync', async 
   });
 });
 
+test('simultaneous syncs cannot let a late failure replace a successful read', async () => {
+  await withOwner(async (userId, itemId) => {
+    await prisma.openFinanceProviderItem.create({
+      data: { userId, providerItemId: itemId, lastAttemptAt: new Date(0) },
+    });
+
+    let releaseInitialReads!: () => void;
+    const initialReads = new Promise<void>((resolve) => {
+      releaseInitialReads = resolve;
+    });
+    let initialReadCount = 0;
+    const findUnique = prisma.openFinanceProviderItem.findUnique.bind(
+      prisma.openFinanceProviderItem,
+    );
+    prisma.openFinanceProviderItem.findUnique = (async (
+      ...args: Parameters<typeof findUnique>
+    ) => {
+      const item = await findUnique(...args);
+      initialReadCount += 1;
+      if (initialReadCount === 2) releaseInitialReads();
+      await initialReads;
+      return item;
+    }) as typeof prisma.openFinanceProviderItem.findUnique;
+
+    let providerCalls = 0;
+    let releaseLateFailure!: (error: unknown) => void;
+    let releaseSecondProviderCall!: () => void;
+    const secondProviderCall = new Promise<void>((resolve) => {
+      releaseSecondProviderCall = resolve;
+    });
+    const fetchSnapshot = async () => {
+      providerCalls += 1;
+      if (providerCalls === 1) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (providerCalls > 1) {
+          return new Promise<PluggySnapshot>((_resolve, reject) => {
+            releaseLateFailure = reject;
+          });
+        }
+        return snapshot(itemId);
+      }
+      releaseSecondProviderCall();
+      return snapshot(itemId);
+    };
+
+    const first = syncProviderConnection(userId, fetchSnapshot);
+    const second = syncProviderConnection(userId, fetchSnapshot);
+    try {
+      await initialReads;
+
+      const never = new Promise<never>(() => {});
+      const freshResult = Promise.race([
+        first.then((result) =>
+          result.status === 'fresh' ? ('fresh' as const) : never,
+        ),
+        second.then((result) =>
+          result.status === 'fresh' ? ('fresh' as const) : never,
+        ),
+      ]);
+      const outcome = await Promise.race([
+        secondProviderCall.then(() => 'two-provider-calls' as const),
+        freshResult,
+      ]);
+
+      if (outcome === 'two-provider-calls') {
+        await Promise.race([
+          first.then((result) => (result.status === 'synced' ? result : never)),
+          second.then((result) =>
+            result.status === 'synced' ? result : never,
+          ),
+        ]);
+        releaseLateFailure(new PluggyApiError('Pluggy request failed', 429));
+      }
+
+      await Promise.all([first, second]);
+      const state = await getProviderConnection(userId);
+      assert.ok(state.available);
+      assert.equal(providerCalls, 1);
+      assert.equal(state.lastError, null);
+      assert.notEqual(state.lastSyncedAt, null);
+    } finally {
+      prisma.openFinanceProviderItem.findUnique =
+        findUnique as typeof prisma.openFinanceProviderItem.findUnique;
+      if (releaseLateFailure) {
+        releaseLateFailure(new Error('release pending provider read'));
+      }
+      await Promise.allSettled([first, second]);
+    }
+  });
+});
+
 test('pausing blocks every read of the provider, removal keeps the ledger', async () => {
   await withOwner(async (userId, itemId) => {
     await syncProviderConnection(userId, async () => snapshot(itemId));
@@ -195,9 +286,7 @@ test('a disconnect that lands right after the sync commits keeps the count clear
   await withOwner(async (userId, itemId) => {
     const transaction = prisma.$transaction.bind(prisma);
     let disconnected = false;
-    prisma.$transaction = (async (
-      ...args: Parameters<typeof transaction>
-    ) => {
+    prisma.$transaction = (async (...args: Parameters<typeof transaction>) => {
       const result = await transaction(...args);
       if (!disconnected) {
         disconnected = true;

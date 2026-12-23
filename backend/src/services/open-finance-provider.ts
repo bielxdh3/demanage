@@ -62,6 +62,12 @@ function assertProviderAccess(userId: string) {
 
 const PAUSED_MESSAGE = 'A sincronização deste banco está pausada';
 
+export class ProviderSyncAttemptLostError extends Error {
+  constructor() {
+    super('A tentativa de sincronização foi substituída');
+  }
+}
+
 /** Short reason code for a failed read; never carries provider payloads. */
 export function providerFailureOf(error: unknown) {
   const status = error instanceof PluggyApiError ? error.status : null;
@@ -75,23 +81,35 @@ export async function recordProviderFailure(
   userId: string,
   providerItemId: string,
   error: unknown,
-) {
+  expectedAttemptAt?: Date,
+): Promise<boolean> {
   const data = {
-    lastAttemptAt: new Date(),
+    lastAttemptAt: new Date(
+      Math.max(Date.now(), (expectedAttemptAt?.getTime() ?? -1) + 1),
+    ),
     lastError: providerFailureOf(error),
   };
   try {
-    await prisma.openFinanceProviderItem.createMany({
-      data: { userId, providerItemId, ...data },
-      skipDuplicates: true,
-    });
+    if (!expectedAttemptAt) {
+      await prisma.openFinanceProviderItem.createMany({
+        data: { userId, providerItemId, ...data },
+        skipDuplicates: true,
+      });
+    }
     // A read overtaken by a pause or disconnect leaves no trace on the item.
-    await prisma.openFinanceProviderItem.updateMany({
-      where: { providerItemId, userId, pausedAt: null },
+    const updated = await prisma.openFinanceProviderItem.updateMany({
+      where: {
+        providerItemId,
+        userId,
+        pausedAt: null,
+        ...(expectedAttemptAt ? { lastAttemptAt: expectedAttemptAt } : {}),
+      },
       data,
     });
+    return updated.count === 1;
   } catch {
     // The status is informative; the original failure is what gets reported.
+    return false;
   }
 }
 
@@ -252,6 +270,7 @@ export async function createPluggyProviderPreview(
   userId: string,
   snapshot: PluggySnapshot,
   database: typeof prisma = prisma,
+  expectedAttemptAt?: Date,
 ) {
   const expenses = await database.expense.findMany({
     where: {
@@ -318,13 +337,16 @@ export async function createPluggyProviderPreview(
   ];
 
   const syncedAt = new Date();
+  const lastAttemptAt = expectedAttemptAt
+    ? new Date(Math.max(syncedAt.getTime(), expectedAttemptAt.getTime() + 1))
+    : syncedAt;
   const accountMappings = new Map<string, PluggyAccountMap>();
   let evaluatedTransactions: EvaluatedProviderTransaction[] = [];
   try {
     await database.$transaction(async (tx) => {
       const state = {
         lastSyncedAt: syncedAt,
-        lastAttemptAt: syncedAt,
+        lastAttemptAt,
         lastError: null,
         ...(snapshot.item
           ? {
@@ -338,21 +360,34 @@ export async function createPluggyProviderPreview(
       };
       // Writing first locks the row, so a pause or disconnect either already
       // shows in the result or waits for this commit and then overwrites it.
-      const item = await tx.openFinanceProviderItem.upsert({
-        where: { providerItemId: snapshot.itemId },
-        create: {
-          userId,
-          providerItemId: snapshot.itemId,
-          ...state,
-        },
-        update: state,
-        select: { userId: true, pausedAt: true },
-      });
-      // Throwing rolls the write back.
-      if (item.userId !== userId) {
-        throw conflict('Este item já está vinculado a outro usuário');
+      if (expectedAttemptAt) {
+        const item = await tx.openFinanceProviderItem.updateMany({
+          where: {
+            providerItemId: snapshot.itemId,
+            userId,
+            pausedAt: null,
+            lastAttemptAt: expectedAttemptAt,
+          },
+          data: state,
+        });
+        if (item.count !== 1) throw new ProviderSyncAttemptLostError();
+      } else {
+        const item = await tx.openFinanceProviderItem.upsert({
+          where: { providerItemId: snapshot.itemId },
+          create: {
+            userId,
+            providerItemId: snapshot.itemId,
+            ...state,
+          },
+          update: state,
+          select: { userId: true, pausedAt: true },
+        });
+        // Throwing rolls the write back.
+        if (item.userId !== userId) {
+          throw conflict('Este item já está vinculado a outro usuário');
+        }
+        if (item.pausedAt) throw conflict(PAUSED_MESSAGE);
       }
-      if (item.pausedAt) throw conflict(PAUSED_MESSAGE);
       for (const account of snapshot.accounts) {
         const mapping = await tx.openFinanceProviderAccount.upsert({
           where: {
@@ -500,7 +535,12 @@ export async function createPluggyProviderPreview(
       });
     });
   } catch (error) {
-    if (error instanceof AppError) throw error;
+    if (
+      error instanceof AppError ||
+      error instanceof ProviderSyncAttemptLostError
+    ) {
+      throw error;
+    }
     throw serviceUnavailable(
       'Não foi possível registrar a prévia Open Finance',
     );
