@@ -323,3 +323,33 @@ test('the shown action is rechecked under the user write lock', async () => {
     );
   });
 });
+
+test('a possible invoice payment is imported only as the action shown', async () => {
+  records.push({
+    ...movement('hint', 'DEBIT', 33),
+    description: 'Compra cartão débito sintética',
+  });
+  try {
+    await withSyntheticOwner(async (owner) => {
+      const preview = await getPluggyProviderPreview(owner.id);
+      const row = preview.transactions.find(({ id }) => id === 'hint');
+      assert.ok(row);
+      assert.equal(row.reconciliation, 'review_possible_bill');
+
+      await assert.rejects(
+        importPluggyTransaction(owner.id, {
+          ...confirmation(preview, row),
+          reconciliation: 'new',
+        }),
+        /Revise a importação/,
+      );
+      const { result } = await importPluggyTransaction(
+        owner.id,
+        confirmation(preview, row),
+      );
+      assert.equal(result, 'imported');
+    });
+  } finally {
+    records.pop();
+  }
+});

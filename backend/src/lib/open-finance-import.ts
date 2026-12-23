@@ -165,6 +165,7 @@ export type ReconciliationStatus =
   | 'needs_card'
   | 'review'
   | 'review_invoice_payment'
+  | 'review_possible_bill'
   | 'review_match'
   | 'review_changed'
   | 'review_recurring'
@@ -267,12 +268,13 @@ export function reconcileProviderTransaction(
       };
     }
   }
-  if (
-    context.accountType === 'BANK' &&
-    transaction.direction === 'debit' &&
-    (/fatura|cart[aã]o/.test(description) ||
-      context.billAmountsCents?.includes(amountCents))
-  ) {
+  // Only wording that names the payment blocks it. A lone word or a bill total
+  // proves nothing, so the user decides (see the end of this function).
+  const bankDebit =
+    context.accountType === 'BANK' && transaction.direction === 'debit';
+  const namesInvoice = /fatura/.test(description);
+  const namesCard = /cart[aã]o/.test(description);
+  if (bankDebit && namesInvoice && namesCard) {
     return { status: 'review_invoice_payment', candidates: [] };
   }
   const expectedKind = transaction.direction === 'debit' ? 'expense' : 'entry';
@@ -316,5 +318,13 @@ export function reconcileProviderTransaction(
       candidates: candidatesOf(alreadyCounted),
     };
   }
-  return { status: 'new', candidates: [] };
+  const possibleBill =
+    bankDebit &&
+    (namesInvoice ||
+      namesCard ||
+      context.billAmountsCents?.includes(amountCents));
+  return {
+    status: possibleBill ? 'review_possible_bill' : 'new',
+    candidates: [],
+  };
 }

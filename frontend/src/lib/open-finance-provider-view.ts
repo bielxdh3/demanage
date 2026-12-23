@@ -7,6 +7,11 @@ const ROW_VIEWS: Record<string, { label: string; action: string | null }> = {
   duplicate: { label: 'Já importada', action: null },
   pending: { label: 'Pendente no banco', action: null },
   needs_card: { label: 'Escolha o cartão desta conta acima', action: null },
+  review_possible_bill: {
+    label:
+      'Pode ser pagamento de fatura: importe só se for outra despesa',
+    action: 'Importar como outra despesa',
+  },
   review_invoice_payment: {
     label: 'Pagamento de fatura: não vira nova despesa',
     action: null,

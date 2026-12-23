@@ -618,7 +618,9 @@ export async function importPluggyTransaction(
   if (
     typeof providerImportKey !== 'string' ||
     typeof fingerprint !== 'string' ||
-    (reconciliation !== 'new' && reconciliation !== 'review_match') ||
+    (reconciliation !== 'new' &&
+      reconciliation !== 'review_possible_bill' &&
+      reconciliation !== 'review_match') ||
     (candidateId !== null && typeof candidateId !== 'string') ||
     (cardId !== null && typeof cardId !== 'string')
   ) {

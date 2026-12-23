@@ -27,6 +27,13 @@ test('only new and single-match movements offer a write action', () => {
   }
 });
 
+test('a possible invoice payment can be imported as another expense', () => {
+  assert.equal(
+    getProviderRowView('review_possible_bill').action,
+    'Importar como outra despesa',
+  );
+});
+
 test('the summary counts importable, imported and held movements', () => {
   assert.deepEqual(
     summarizeProviderRows(

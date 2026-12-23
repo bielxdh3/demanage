@@ -675,13 +675,13 @@ test('a value that matches a recurring record or a split part is not importable 
   assert.equal(pixPart.status, 'review_recurring');
 });
 
-test('a bank debit equal to a provider bill is treated as the invoice payment', () => {
+test('a bank debit equal to a provider bill is held for confirmation', () => {
   const result = reconcileProviderTransaction(posted('debit'), {
     ...bank,
     existing: [],
     billAmountsCents: [10_000],
   });
-  assert.equal(result.status, 'review_invoice_payment');
+  assert.equal(result.status, 'review_possible_bill');
 });
 
 test('a match candidate identifies the ledger record shown to the user', async () => {
@@ -722,4 +722,30 @@ test('a match candidate identifies the ledger record shown to the user', async (
       date: '2026-12-10',
     },
   ]);
+});
+
+test('a lone invoice hint stays importable after review, a named invoice payment does not', async () => {
+  const { normalizeProviderTransaction, reconcileProviderTransaction } =
+    await import('@/lib/open-finance-import');
+  const status = (description: string, billAmountsCents: number[] = []) =>
+    reconcileProviderTransaction(
+      normalizeProviderTransaction({
+        provider: 'pluggy',
+        accountId: 'synthetic-account',
+        transactionId: 'synthetic-debit',
+        direction: 'debit',
+        amountMagnitude: '100.00',
+        date: '2026-12-10',
+        currency: 'BRL',
+        status: 'POSTED',
+        description,
+      }),
+      { accountType: 'BANK', cardId: null, existing: [], billAmountsCents },
+    ).status;
+
+  assert.equal(status('Supermercado', [10_000]), 'review_possible_bill');
+  assert.equal(status('Compra cartão débito'), 'review_possible_bill');
+  assert.equal(status('Fatura de energia'), 'review_possible_bill');
+  assert.equal(status('Pagamento de fatura do cartão'), 'review_invoice_payment');
+  assert.equal(status('Supermercado'), 'new');
 });
