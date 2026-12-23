@@ -24,11 +24,13 @@ test('a confirmed write is reported even when the preview refresh fails', async 
   const originalAdapter = api.defaults.adapter;
   let previewFails = false;
   let writes = 0;
+  let sent: unknown;
   api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
     const reply = (data: unknown) => ({ config, data, status: 200, statusText: 'OK', headers: {} });
     if (config.url === '/open-finance/provider') return reply({ available: true });
     if (config.url === '/open-finance/provider/import') {
       writes += 1;
+      sent = JSON.parse(String(config.data));
       return reply({});
     }
     if (config.url === '/open-finance/provider/preview') {
@@ -44,6 +46,7 @@ test('a confirmed write is reported even when the preview refresh fails', async 
           providerImportKey: 'key-1',
           fingerprint: 'print-1',
           reconciliation: 'new',
+          candidates: [],
         }],
       });
     }
@@ -77,6 +80,13 @@ test('a confirmed write is reported even when the preview refresh fails', async 
     await click('Importar');
 
     assert.equal(writes, 1);
+    assert.deepEqual(sent, {
+      providerImportKey: 'key-1',
+      fingerprint: 'print-1',
+      reconciliation: 'new',
+      candidateId: null,
+      cardId: null,
+    }, 'the confirmation names the action that was on screen');
     assert.equal(dom.querySelector('[role="status"]')?.textContent, 'Movimentação registrada.');
     assert.match(dom.querySelector('[role="alert"]')?.textContent ?? '', /prévia não pôde ser atualizada/);
     assert.equal(button('Importar'), undefined, 'stale row must not stay actionable');

@@ -231,17 +231,17 @@ export function getPluggyProviderStatus(userId: string) {
   return {
     available: Boolean(
       isOpenFinanceProviderEnabled() &&
-        isOpenFinanceProviderOwner(userId) &&
-        process.env.PLUGGY_ITEM_ID?.trim(),
+      isOpenFinanceProviderOwner(userId) &&
+      process.env.PLUGGY_ITEM_ID?.trim(),
     ),
   };
 }
 
-export async function createPluggyProviderPreview(
+/** Ledger rows a provider movement can be matched against. */
+async function loadLedger(
+  database: Prisma.TransactionClient,
   userId: string,
-  snapshot: PluggySnapshot,
-  database: typeof prisma = prisma,
-) {
+): Promise<ExistingLedgerRecord[]> {
   const expenses = await database.expense.findMany({
     where: {
       userId,
@@ -284,7 +284,7 @@ export async function createPluggyProviderPreview(
       providerFingerprint: true,
     },
   });
-  const existing: ExistingLedgerRecord[] = [
+  return [
     ...expenses.map((expense) => ({
       id: expense.id,
       kind: 'expense' as const,
@@ -314,11 +314,22 @@ export async function createPluggyProviderPreview(
       archivedAt: entry.archivedAt?.toISOString() ?? null,
     })),
   ];
+}
 
-  const billAmountsCents = snapshot.bills.flatMap(({ records }) =>
-    records.flatMap(({ totalAmount }) =>
-      typeof totalAmount === 'number' ? [Math.round(totalAmount * 100)] : [],
-    ),
+function billAmountsOf(bills: PluggyRecord[]) {
+  return bills.flatMap(({ totalAmount }) =>
+    typeof totalAmount === 'number' ? [Math.round(totalAmount * 100)] : [],
+  );
+}
+
+export async function createPluggyProviderPreview(
+  userId: string,
+  snapshot: PluggySnapshot,
+  database: typeof prisma = prisma,
+) {
+  const existing = await loadLedger(database, userId);
+  const billAmountsCents = billAmountsOf(
+    snapshot.bills.flatMap(({ records }) => records),
   );
 
   const syncedAt = new Date();
@@ -561,12 +572,13 @@ export async function mapPluggyAccountToCard(
     if (!card) throw badRequest('Cartão não encontrado');
   }
 
-  await prisma.$transaction([
-    prisma.openFinanceProviderAccount.update({
+  // Same lock as the import, so a confirmation never races a card change.
+  await withUserWriteLockTransaction(userId, async (tx) => {
+    await tx.openFinanceProviderAccount.update({
       where: { id: mapping.id },
       data: { cardId },
-    }),
-    prisma.openFinanceImportAudit.create({
+    });
+    await tx.openFinanceImportAudit.create({
       data: {
         userId,
         providerItemId,
@@ -574,22 +586,35 @@ export async function mapPluggyAccountToCard(
         providerImportKey: `account:${providerAccountId}`,
         action: cardId === null ? 'card_unmapped' : 'card_mapped',
       },
-    }),
-  ]);
+    });
+  });
   return { providerAccountId, cardId };
 }
 
 /**
- * Writes one reviewed movement to the ledger. The client only names the movement;
- * amount, date and account come from the provider snapshot held by the server.
+ * Writes one reviewed movement to the ledger. The client names the movement and
+ * the action it was shown; amount, date and account come from the provider
+ * snapshot held by the server.
  */
 export async function importPluggyTransaction(
   userId: string,
   input: Record<string, unknown>,
 ) {
   assertProviderAccess(userId);
-  const { providerImportKey, fingerprint } = input;
-  if (typeof providerImportKey !== 'string' || typeof fingerprint !== 'string') {
+  const {
+    providerImportKey,
+    fingerprint,
+    reconciliation,
+    candidateId,
+    cardId,
+  } = input;
+  if (
+    typeof providerImportKey !== 'string' ||
+    typeof fingerprint !== 'string' ||
+    (reconciliation !== 'new' && reconciliation !== 'review_match') ||
+    (candidateId !== null && typeof candidateId !== 'string') ||
+    (cardId !== null && typeof cardId !== 'string')
+  ) {
     throw badRequest('Movimentação inválida');
   }
   const reviewed = reviewedSnapshots.get(userId);
@@ -611,7 +636,10 @@ export async function importPluggyTransaction(
   // The ledger write and its audit event commit together or not at all.
   const result = await withUserWriteLockTransaction(userId, async (tx) => {
     // Checked under the lock: a concurrent confirmation may have just won.
-    const imported = { where: { userId, providerImportKey }, select: { id: true } };
+    const imported = {
+      where: { userId, providerImportKey },
+      select: { id: true },
+    };
     if (
       (await tx.expense.findFirst(imported)) ||
       (await tx.entry.findFirst(imported))
@@ -619,19 +647,56 @@ export async function importPluggyTransaction(
       return 'already_imported' as const;
     }
 
-    const candidate = transaction.candidates[0];
+    // The preview was read before the lock: decide again on what is true now.
+    const mapping = await tx.openFinanceProviderAccount.findUnique({
+      where: {
+        providerItemId_providerAccountId: {
+          providerItemId: preview.providerItemId,
+          providerAccountId: transaction.accountId,
+        },
+      },
+    });
+    if (
+      !mapping ||
+      (mapping.accountType !== 'BANK' && mapping.accountType !== 'CREDIT')
+    ) {
+      throw conflict('Conta do provedor não encontrada');
+    }
+    const current = reconcileProviderTransaction(
+      {
+        ...transaction,
+        currency: transaction.currencyCode,
+        direction: transaction.amount.startsWith('-') ? 'debit' : 'credit',
+        signedAmount: transaction.amount,
+      },
+      {
+        accountType: mapping.accountType,
+        cardId: mapping.cardId,
+        existing: await loadLedger(tx, userId),
+        billAmountsCents: billAmountsOf(
+          preview.bills.flatMap(({ records }) => records),
+        ),
+      },
+    );
+    const candidate = current.candidates[0];
+    // "review" from the preview also covers conflicting provider data.
+    if (
+      transaction.reconciliation !== reconciliation ||
+      current.status !== reconciliation ||
+      (candidate?.id ?? null) !== candidateId ||
+      mapping.cardId !== cardId
+    ) {
+      throw conflict('A conciliação mudou. Revise a importação');
+    }
+
     let ledger: { kind: 'expense' | 'entry'; id: string };
     let action: 'imported' | 'linked';
 
-    if (transaction.reconciliation === 'review_match' && candidate) {
+    if (candidate) {
       await linkLedgerRecord(tx, userId, candidate, provider);
       ledger = candidate;
       action = 'linked';
-    } else if (transaction.reconciliation === 'new') {
-      const account = preview.accounts.find(
-        (row) => row.id === transaction.accountId,
-      );
-      if (!account) throw conflict('Conta do provedor não encontrada');
+    } else {
       const amount = Math.abs(Number(transaction.amount));
       const name = transaction.description?.trim().slice(0, 100) || 'Banco';
       const notes = 'Importado do banco';
@@ -646,7 +711,9 @@ export async function importPluggyTransaction(
               frequency: 'unica',
               notes,
               date: transaction.date,
-              ...(account.type === 'CREDIT' ? { cardId: account.cardId } : {}),
+              ...(mapping.accountType === 'CREDIT'
+                ? { cardId: mapping.cardId }
+                : {}),
             }),
             provider,
           },
@@ -672,8 +739,6 @@ export async function importPluggyTransaction(
         ledger = { kind: 'entry', id: entry.id };
       }
       action = 'imported';
-    } else {
-      throw conflict('Esta movimentação precisa de revisão manual');
     }
 
     await tx.openFinanceImportAudit.create({

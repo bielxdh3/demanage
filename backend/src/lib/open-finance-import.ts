@@ -179,7 +179,17 @@ function candidatesOf(
 }
 
 export function reconcileProviderTransaction(
-  transaction: ReturnType<typeof normalizeProviderTransaction>,
+  transaction: Pick<
+    ReturnType<typeof normalizeProviderTransaction>,
+    | 'providerImportKey'
+    | 'fingerprint'
+    | 'status'
+    | 'date'
+    | 'currency'
+    | 'direction'
+    | 'signedAmount'
+    | 'description'
+  >,
   context: {
     accountType: 'BANK' | 'CREDIT';
     cardId: string | null;

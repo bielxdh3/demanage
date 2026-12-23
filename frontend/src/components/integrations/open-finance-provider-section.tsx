@@ -28,6 +28,7 @@ type Preview = {
     providerImportKey: string;
     fingerprint: string;
     reconciliation: string;
+    candidates: Array<{ id: string }>;
   }>;
 };
 
@@ -232,6 +233,13 @@ export function OpenFinanceProviderSection() {
                             await api.post('/open-finance/provider/import', {
                               providerImportKey: row.providerImportKey,
                               fingerprint: row.fingerprint,
+                              // What this button offered; the server refuses if it changed.
+                              reconciliation: row.reconciliation,
+                              candidateId: row.candidates[0]?.id ?? null,
+                              cardId:
+                                preview.accounts.find(
+                                  ({ id }) => id === row.accountId,
+                                )?.cardId ?? null,
                             });
                             return 'Movimentação registrada.';
                           })

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 
 import { prisma } from '@/lib/prisma';
+import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
 import {
   getPluggyProviderPreview,
   importPluggyTransaction,
@@ -46,6 +47,37 @@ function syntheticProvider(itemId: string): typeof fetch {
 const itemId = `synthetic-item-${randomUUID()}`;
 
 test.after(() => prisma.$disconnect());
+
+type Preview = Awaited<ReturnType<typeof getPluggyProviderPreview>>;
+
+/** What the screen sends: the movement plus the action it offered for it. */
+function confirmation(preview: Preview, row: Preview['transactions'][number]) {
+  return {
+    providerImportKey: row.providerImportKey,
+    fingerprint: row.fingerprint,
+    reconciliation: row.reconciliation,
+    candidateId: row.candidates[0]?.id ?? null,
+    cardId:
+      preview.accounts.find(({ id }) => id === row.accountId)?.cardId ?? null,
+  };
+}
+
+function manualExpense(userId: string) {
+  return {
+    userId,
+    name: 'Lançamento manual',
+    amount: 90,
+    category: 'outro' as const,
+    frequency: 'unica' as const,
+    occurredAt: new Date('2026-12-10T12:00:00.000Z'),
+  };
+}
+
+function manualRow(preview: Preview) {
+  const row = preview.transactions.find(({ id }) => id === 'manual');
+  assert.ok(row);
+  return row;
+}
 
 async function withSyntheticOwner(
   run: (owner: { id: string }) => Promise<void>,
@@ -104,10 +136,7 @@ test('reviewed provider movements reach the ledger exactly once', async () => {
     const importAll = () =>
       Promise.all(
         preview.transactions.map((row) =>
-          importPluggyTransaction(owner.id, {
-            providerImportKey: row.providerImportKey,
-            fingerprint: row.fingerprint,
-          }),
+          importPluggyTransaction(owner.id, confirmation(preview, row)),
         ),
       );
     // Concurrent confirmations of the same rows, then nine more replays.
@@ -146,7 +175,7 @@ test('reviewed provider movements reach the ledger exactly once', async () => {
 
     await assert.rejects(
       importPluggyTransaction(owner.id, {
-        providerImportKey: preview.transactions[0].providerImportKey,
+        ...confirmation(preview, preview.transactions[0]),
         fingerprint: '0'.repeat(64),
       }),
       /mudou no banco/,
@@ -169,10 +198,7 @@ test('a failed audit write leaves the ledger untouched', async () => {
     const preview = await getPluggyProviderPreview(owner.id);
     const importRows = () =>
       preview.transactions.map((row) =>
-        importPluggyTransaction(owner.id, {
-          providerImportKey: row.providerImportKey,
-          fingerprint: row.fingerprint,
-        }),
+        importPluggyTransaction(owner.id, confirmation(preview, row)),
       );
     const ledger = async () => ({
       expenses: await prisma.expense.count({ where: { userId: owner.id } }),
@@ -201,10 +227,92 @@ test('a failed audit write leaves the ledger untouched', async () => {
     }
 
     const retried = await Promise.all(importRows());
-    assert.deepEqual(
-      retried.map(({ result }) => result).sort(),
-      ['imported', 'imported', 'linked'],
-    );
+    assert.deepEqual(retried.map(({ result }) => result).sort(), [
+      'imported',
+      'imported',
+      'linked',
+    ]);
     assert.deepEqual(await ledger(), { expenses: 2, linked: 2, entries: 1 });
+  });
+});
+
+test('a confirmation is refused when the shown action no longer applies', async () => {
+  await withSyntheticOwner(async (owner) => {
+    const expenses = () =>
+      prisma.expense.findMany({
+        where: { userId: owner.id },
+        select: { providerImportKey: true },
+      });
+    const refused = (preview: Preview) =>
+      assert.rejects(
+        importPluggyTransaction(
+          owner.id,
+          confirmation(preview, manualRow(preview)),
+        ),
+        /Revise a importação/,
+      );
+
+    // Shown as "Importar"; a matching manual record appears afterwards.
+    const offeredNew = await getPluggyProviderPreview(owner.id);
+    const manual = await prisma.expense.create({
+      data: manualExpense(owner.id),
+    });
+    await refused(offeredNew);
+    assert.deepEqual(await expenses(), [{ providerImportKey: null }]);
+
+    // Shown as "Vincular"; the candidate is replaced, then removed.
+    const offeredLink = await getPluggyProviderPreview(owner.id);
+    await prisma.expense.delete({ where: { id: manual.id } });
+    const other = await prisma.expense.create({
+      data: manualExpense(owner.id),
+    });
+    await refused(offeredLink);
+    assert.deepEqual(await expenses(), [{ providerImportKey: null }]);
+    await prisma.expense.delete({ where: { id: other.id } });
+    await refused(offeredLink);
+    assert.deepEqual(await expenses(), []);
+
+    // The account card changed after the preview.
+    const shown = await getPluggyProviderPreview(owner.id);
+    const card = await prisma.card.create({
+      data: {
+        userId: owner.id,
+        name: 'Cartão sintético',
+        closingDay: 1,
+        dueDay: 10,
+      },
+    });
+    await prisma.openFinanceProviderAccount.updateMany({
+      where: { userId: owner.id },
+      data: { cardId: card.id },
+    });
+    await refused(shown);
+    assert.deepEqual(await expenses(), []);
+  });
+});
+
+test('the shown action is rechecked under the user write lock', async () => {
+  await withSyntheticOwner(async (owner) => {
+    const preview = await getPluggyProviderPreview(owner.id);
+    let pending: Promise<unknown> = Promise.resolve();
+    // Another write holds the lock while the confirmation passes its first read.
+    await withUserWriteLockTransaction(owner.id, async (tx) => {
+      pending = assert.rejects(
+        importPluggyTransaction(
+          owner.id,
+          confirmation(preview, manualRow(preview)),
+        ),
+        /Revise a importação/,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await tx.expense.create({ data: manualExpense(owner.id) });
+    });
+    await pending;
+    assert.equal(
+      await prisma.expense.count({
+        where: { userId: owner.id, providerImportKey: null },
+      }),
+      1,
+    );
   });
 });
