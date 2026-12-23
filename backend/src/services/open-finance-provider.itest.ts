@@ -36,11 +36,9 @@ const records = [
 ];
 
 let providerSnapshotQueries = 0;
+let activeProviderRecords = records;
 
-function syntheticProvider(
-  itemId: string,
-  providerRecords = records,
-): typeof fetch {
+function syntheticProvider(itemId: string): typeof fetch {
   return async (input) => {
     const { pathname } = new URL(String(input));
     if (pathname === '/auth') return Response.json({ apiKey: 'synthetic-key' });
@@ -51,11 +49,11 @@ function syntheticProvider(
         totalPages: 1,
       });
     }
-    return Response.json({ results: providerRecords, next: null });
+    return Response.json({ results: activeProviderRecords, next: null });
   };
 }
 
-// The service caches its provider client, so the whole file uses one item.
+// The service caches its provider client, so the shared fetcher reads the active test fixture.
 const itemId = `synthetic-item-${randomUUID()}`;
 
 test.after(() => prisma.$disconnect());
@@ -146,7 +144,8 @@ async function withSyntheticOwner(
     PLUGGY_CLIENT_SECRET: 'fake_secret',
     PLUGGY_ITEM_ID: itemId,
   });
-  globalThis.fetch = syntheticProvider(itemId, providerRecords);
+  activeProviderRecords = providerRecords;
+  globalThis.fetch = syntheticProvider(itemId);
 
   try {
     await run(owner);
