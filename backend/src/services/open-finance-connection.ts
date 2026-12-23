@@ -17,6 +17,20 @@ const MIN_SYNC_INTERVAL_MS = 60 * 60 * 1000;
 // Re-reads a week so movements posted late or changed by the bank show up.
 const OVERLAP_MS = 7 * 24 * 60 * 60 * 1000;
 
+export function shouldSkipProviderSync(
+  lastAttemptAt: Date | null | undefined,
+  lastError: string | null | undefined,
+  now: Date,
+) {
+  return (
+    !lastError &&
+    lastAttemptAt !== null &&
+    lastAttemptAt !== undefined &&
+    dayKeyInSaoPaulo(lastAttemptAt) === dayKeyInSaoPaulo(now) &&
+    now.getTime() - lastAttemptAt.getTime() < MIN_SYNC_INTERVAL_MS
+  );
+}
+
 function configuredItemId(userId: string) {
   if (!isOpenFinanceProviderEnabled() || !isOpenFinanceProviderOwner(userId)) {
     return null;
@@ -125,9 +139,11 @@ export async function syncProviderConnection(
   const { providerItemId, item } = own;
   if (item?.pausedAt) return { status: 'paused' as const };
   if (
-    !item?.lastError &&
-    item?.lastAttemptAt &&
-    Date.now() - item.lastAttemptAt.getTime() < MIN_SYNC_INTERVAL_MS
+    shouldSkipProviderSync(
+      item?.lastAttemptAt,
+      item?.lastError,
+      new Date(),
+    )
   ) {
     return { status: 'fresh' as const };
   }
