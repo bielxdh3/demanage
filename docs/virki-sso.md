@@ -53,8 +53,10 @@ verificador são cifrados com AES-256-GCM; a chave é derivada com HKDF-SHA256 d
 `JWT_SECRET`, com contexto próprio. Apenas hashes de `state` e do cookie do
 navegador ficam fora do envelope cifrado.
 
-O `openid-client` valida a assinatura ES256, issuer, audience, expiração, nonce,
-PKCE e resposta do token. O deManage também confere issuer, audience, expiração,
+O `openid-client` valida a resposta do token, issuer, audience, expiração e
+nonce. O deManage habilita `enableNonRepudiationChecks`, para que a assinatura
+ES256 do ID token também seja conferida com as chaves do `jwks_uri`, além da
+autenticação do servidor por TLS. O PKCE é verificado pelo Virki. O deManage também confere issuer, audience, expiração,
 nonce e subject antes de consultar o vínculo local. Tokens de acesso são
 descartados e não são expostos ao navegador ou registrados em log. O deManage
 mantém somente sua própria sessão JWT; não recebe nem encaminha cookies centrais

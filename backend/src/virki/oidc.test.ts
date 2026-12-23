@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import {
+  createHash,
+  generateKeyPairSync,
+  type KeyObject,
+  sign,
+} from 'node:crypto';
 import test from 'node:test';
 
 import {
@@ -53,6 +58,8 @@ class SimulatedVirkiIssuer {
   >();
   private readonly usedCodes = new Set<string>();
   tokenRequests = 0;
+  // Chave fora do JWKS publicado, para forjar a assinatura com o mesmo kid.
+  forgedKey?: KeyObject;
 
   issueCode(authorizationUrl: string, code: string, claims: TokenClaims = {}) {
     const url = new URL(authorizationUrl);
@@ -137,7 +144,7 @@ class SimulatedVirkiIssuer {
       };
       const inputToken = `${base64url(JSON.stringify({ alg: 'ES256', kid: 'virki-test-key' }))}.${base64url(JSON.stringify(claims))}`;
       const signature = sign('sha256', Buffer.from(inputToken), {
-        key: this.privateKey,
+        key: this.forgedKey ?? this.privateKey,
         dsaEncoding: 'ieee-p1363',
       });
       return this.json({
@@ -313,6 +320,25 @@ test('rejects ID tokens with an untrusted issuer, audience, expiry, or subject',
       );
     });
   }
+});
+
+test('rejects an ID token whose signature does not match the published keys', async () => {
+  const { issuer, service } = setup([
+    account({ virkiIssuer: config.issuer, virkiSubject: 'virki-subject-1' }),
+  ]);
+  issuer.forgedKey = generateKeyPairSync('ec', {
+    namedCurve: 'P-256',
+  }).privateKey;
+  const flow = await startLogin(service);
+  issuer.issueCode(flow.authorizationUrl, 'forged-signature-code');
+
+  await assert.rejects(
+    service.completeCallback(
+      callbackFor(flow.state, 'forged-signature-code'),
+      flow.binding,
+    ),
+    /Invalid Virki sign-in response/,
+  );
 });
 
 test('rejects a reused authorization code even when a new state is valid', async () => {

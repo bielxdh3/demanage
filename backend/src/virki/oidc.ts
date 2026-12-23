@@ -193,6 +193,8 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
         )
         .then((configuration) => {
           ensureTrustedMetadata(configuration, issuer);
+          // Sem isto o openid-client confia no TLS e não confere a assinatura.
+          oidc.enableNonRepudiationChecks(configuration);
           return configuration;
         });
       configPromise.catch(() => {
