@@ -8,3 +8,5 @@ Applies to the server-configured Pluggy connection described in `open-finance-pl
 - `POST /open-finance/provider/sync`: the daily maintenance call, made when the app is opened. It re-reads a seven day window before the last successful sync, records status and the number of movements to review, and never writes ledger records. There is no server-side scheduler.
 
 The adapter retries 429 and 5xx answers up to three times, honouring `Retry-After` up to ten seconds, and renews a revoked API key once. A connector that rejects the bills endpoint still returns accounts and transactions.
+
+A pause or disconnect wins over a sync already running: nothing from that read is stored on the item.

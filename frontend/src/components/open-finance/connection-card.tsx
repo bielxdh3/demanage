@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
@@ -7,34 +8,33 @@ import {
   getConnectionNotices,
   type ProviderConnection,
 } from '@/lib/open-finance-connection';
+import { queryKeys } from '@/lib/query-keys';
 
 const CONNECTION_URL = '/open-finance/provider/connection';
 
 export function OpenFinanceConnectionCard() {
-  const [connection, setConnection] = useState<ProviderConnection | null>(null);
+  const queryClient = useQueryClient();
+  const queryKey = queryKeys.openFinanceConnection;
+  // Without data the card stays hidden; the page does not depend on it.
+  const { data } = useQuery({
+    queryKey,
+    queryFn: async () =>
+      (
+        await api.get<ProviderConnection | { available: false }>(CONNECTION_URL)
+      ).data,
+  });
+  const connection = data?.available ? data : null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void api
-      .get<ProviderConnection | { available: false }>(CONNECTION_URL)
-      .then(({ data }) => {
-        if (active && data.available) setConnection(data);
-      })
-      .catch(() => {
-        // The card stays hidden; the rest of the page does not depend on it.
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   async function run(request: () => Promise<{ data: ProviderConnection }>) {
     setBusy(true);
     setError(null);
     try {
-      setConnection((await request()).data);
+      const { data: next } = await request();
+      // An older read still in flight must not overwrite this answer.
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, next);
     } catch (cause) {
       setError(
         getApiErrorMessage(cause, 'Não foi possível concluir. Tente novamente.'),

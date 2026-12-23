@@ -244,7 +244,10 @@ export function createPluggyClient(config: PluggyClientConfig) {
     return {
       status: text(item.status),
       lastUpdatedAt: text(item.lastUpdatedAt),
-      consentExpiresAt: text(item.consentExpiresAt),
+      // An unparsable date would make the whole sync fail on write.
+      consentExpiresAt: Number.isNaN(Date.parse(String(item.consentExpiresAt)))
+        ? null
+        : text(item.consentExpiresAt),
     };
   }
 

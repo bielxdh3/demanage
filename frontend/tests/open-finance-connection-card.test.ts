@@ -1,16 +1,24 @@
 import { act, createElement } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { InternalAxiosRequestConfig } from 'axios';
 import { Window } from 'happy-dom';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { api } from '@/lib/api';
+import { cancelDailyMaintenance } from '@/lib/daily-maintenance';
 
-test('the card pauses, resumes and only disconnects after confirmation', async () => {
+function deferred() {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function installDom() {
   const browser = new Window({ url: 'http://localhost:5180/' });
   const dom = browser.document as unknown as Document;
-  let confirmed = false;
-  Object.assign(browser, { confirm: () => confirmed });
   const globals = {
     window: browser,
     document: dom,
@@ -23,6 +31,13 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
   for (const [key, value] of Object.entries(globals)) {
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
   }
+  return { browser, dom };
+}
+
+test('the card pauses, resumes and only disconnects after confirmation', async () => {
+  const { browser, dom } = installDom();
+  let confirmed = false;
+  Object.assign(browser, { confirm: () => confirmed });
 
   const requests: string[] = [];
   let paused = false;
@@ -68,7 +83,9 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
   };
 
   try {
-    await act(async () => root.render(createElement(OpenFinanceConnectionCard)));
+    await act(async () => root.render(
+      createElement(QueryClientProvider, { client: new QueryClient() }, createElement(OpenFinanceConnectionCard)),
+    ));
     await settle();
 
     await click('Pausar sincronização');
@@ -94,3 +111,73 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
     await browser.happyDOM.close();
   }
 });
+
+// AppLayout starts the sync while the card is already reading the connection.
+for (const [name, holdFirstRead, syncFails] of [
+  ['after the first read answered', false, false],
+  ['while the first read is still in flight', true, false],
+  ['with a network failure the server recorded', false, true],
+] as const) {
+  test(`the card refreshes when the automatic sync ends ${name}`, async () => {
+    const { browser, dom } = installDom();
+    let synced = false;
+    let reads = 0;
+    const finishSync = deferred();
+    const firstRead = deferred();
+    api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      const ok = (data: unknown) => ({ config, status: 200, statusText: 'OK', headers: {}, data });
+      if (config.method === 'post') {
+        await finishSync.promise;
+        synced = true;
+        if (syncFails) throw new Error('connection lost');
+        return ok({ status: 'synced', pendingCount: 3 });
+      }
+      const pendingCount = synced ? 3 : 0;
+      if (++reads === 1 && holdFirstRead) await firstRead.promise;
+      return ok({
+        available: true,
+        paused: false,
+        lastSyncedAt: null,
+        lastError: null,
+        itemStatus: null,
+        consentExpiresAt: null,
+        consentExpired: false,
+        billsUnavailable: false,
+        pendingCount,
+      });
+    };
+
+    const { createRoot } = await import('react-dom/client');
+    const { OpenFinanceConnectionCard } = await import('@/components/open-finance/connection-card');
+    const { useOpenFinanceSync } = await import('@/hooks/use-open-finance-sync');
+    function Layout() {
+      useOpenFinanceSync();
+      return createElement(OpenFinanceConnectionCard);
+    }
+    const host = dom.createElement('div');
+    dom.body.append(host);
+    const root = createRoot(host);
+    const client = new QueryClient();
+    const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+
+    try {
+      await act(async () =>
+        root.render(createElement(QueryClientProvider, { client }, createElement(Layout))),
+      );
+      await settle();
+      assert.equal(reads, 1);
+
+      finishSync.resolve();
+      await settle();
+      firstRead.resolve();
+      await settle();
+
+      assert.match(host.textContent!, /revisar na última sincronização: 3/);
+    } finally {
+      cancelDailyMaintenance(client);
+      await act(async () => root.unmount());
+      client.clear();
+      await browser.happyDOM.close();
+    }
+  });
+}

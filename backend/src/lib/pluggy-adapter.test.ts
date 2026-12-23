@@ -136,3 +136,12 @@ test('a bill outage fails the snapshot instead of hiding invoices', async () => 
   });
   await assert.rejects(provider.client.getSnapshot(), PluggyApiError);
 });
+
+test('an unreadable consent date is dropped instead of failing the sync', async () => {
+  const { client } = fakeProvider({
+    '/items/item': [{ body: { status: 'UPDATED', consentExpiresAt: 'soon' } }],
+    '/accounts': [{ body: { totalPages: 0, results: [] } }],
+  });
+  const snapshot = await client.getSnapshot();
+  assert.equal(snapshot.item?.consentExpiresAt, null);
+});
