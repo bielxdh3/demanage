@@ -8,7 +8,7 @@ import test from 'node:test';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 
-test('a confirmed ledger write invalidates its domain even if preview refresh fails', async () => {
+test('row confirmations reuse the reviewed snapshot and invalidate changed ledger domains', async () => {
   const browser = new Window({ url: 'http://localhost:5180/' });
   const dom = browser.document as unknown as Document;
   const globals = {
@@ -20,7 +20,11 @@ test('a confirmed ledger write invalidates its domain even if preview refresh fa
   const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries(globals)) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+    Object.defineProperty(globalThis, key, {
+      value,
+      configurable: true,
+      writable: true,
+    });
   }
 
   const originalAdapter = api.defaults.adapter;
@@ -31,69 +35,99 @@ test('a confirmed ledger write invalidates its domain even if preview refresh fa
   let importFails = false;
   let writes = 0;
   let sent: unknown;
+  const previewRefreshes: boolean[] = [];
+  const importedKeys = new Set<string>();
   api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
-    const reply = (data: unknown) => ({ config, data, status: 200, statusText: 'OK', headers: {} });
-    if (config.url === '/open-finance/provider') return reply({ available: true });
+    const reply = (data: unknown) => ({
+      config,
+      data,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+    });
+    if (config.url === '/open-finance/provider')
+      return reply({ available: true });
     if (config.url === '/open-finance/provider/import') {
       if (importFails) throw new Error('rejected');
       writes += 1;
-      sent = JSON.parse(String(config.data));
+      sent = JSON.parse(String(config.data)) as { providerImportKey: string };
+      importedKeys.add(sent.providerImportKey);
       return reply({});
     }
     if (config.url === '/open-finance/provider/preview') {
+      previewRefreshes.push(
+        (config.params as { refresh?: unknown } | undefined)?.refresh === true,
+      );
       if (previewFails) throw new Error('bank offline');
       return reply({
         syncedAt: '2026-12-20T12:00:00.000Z',
         accounts: [],
-        transactions: [{
-          accountId: 'account-1',
-          date: '2026-12-19',
-          description: 'Mercado ficticio',
-          amount: '-10.00',
-          providerImportKey: 'key-1',
-          fingerprint: 'print-1',
-          reconciliation: 'new',
-          candidates: [],
-        }, {
-          accountId: 'account-1',
-          date: '2026-12-18',
-          description: 'PIX ficticio',
-          amount: '-25.00',
-          providerImportKey: 'key-2',
-          fingerprint: 'print-2',
-          reconciliation: 'review_match',
-          candidates: [{ id: 'expense-1', kind: 'expense', name: 'Farmacia ficticia', date: '2026-12-18' }],
-        }, {
-          accountId: 'account-1',
-          date: '2026-12-17',
-          description: 'Reembolso ficticio',
-          amount: '25.00',
-          providerImportKey: 'key-3',
-          fingerprint: 'print-3',
-          reconciliation: 'new',
-          candidates: [],
-        }],
+        transactions: [
+          {
+            accountId: 'account-1',
+            date: '2026-12-19',
+            description: 'Mercado ficticio',
+            amount: '-10.00',
+            providerImportKey: 'key-1',
+            fingerprint: 'print-1',
+            reconciliation: importedKeys.has('key-1') ? 'duplicate' : 'new',
+            candidates: [],
+          },
+          {
+            accountId: 'account-1',
+            date: '2026-12-18',
+            description: 'PIX ficticio',
+            amount: '-25.00',
+            providerImportKey: 'key-2',
+            fingerprint: 'print-2',
+            reconciliation: importedKeys.has('key-2')
+              ? 'duplicate'
+              : 'review_match',
+            candidates: [
+              {
+                id: 'expense-1',
+                kind: 'expense',
+                name: 'Farmacia ficticia',
+                date: '2026-12-18',
+              },
+            ],
+          },
+          {
+            accountId: 'account-1',
+            date: '2026-12-17',
+            description: 'Reembolso ficticio',
+            amount: '25.00',
+            providerImportKey: 'key-3',
+            fingerprint: 'print-3',
+            reconciliation: importedKeys.has('key-3') ? 'duplicate' : 'new',
+            candidates: [],
+          },
+        ],
       });
     }
     return reply([]);
   };
 
   const { createRoot } = await import('react-dom/client');
-  const { OpenFinanceProviderSection } = await import(
-    '@/components/integrations/open-finance-provider-section'
-  );
+  const { OpenFinanceProviderSection } =
+    await import('@/components/integrations/open-finance-provider-section');
   const host = dom.createElement('div');
   dom.body.appendChild(host);
   const root = createRoot(host);
-  const settle = () => act(async () => {
-    await new Promise<void>((resolve) => setTimeout(resolve, 20));
-  });
+  const settle = () =>
+    act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    });
   const button = (label: string) =>
-    [...dom.querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
+    [...dom.querySelectorAll('button')].find(
+      (item) => item.textContent?.trim() === label,
+    );
   const click = async (label: string) => {
     const target = button(label);
     assert.ok(target, `button "${label}" not found`);
-    await act(async () => { target.click(); });
+    await act(async () => {
+      target.click();
+    });
     await settle();
   };
   const clickInRow = async (description: string, label: string) => {
@@ -104,7 +138,9 @@ test('a confirmed ledger write invalidates its domain even if preview refresh fa
       (item) => item.textContent?.trim() === label,
     );
     assert.ok(target, `button "${label}" not found for "${description}"`);
-    await act(async () => { target.click(); });
+    await act(async () => {
+      target.click();
+    });
     await settle();
   };
 
@@ -120,6 +156,7 @@ test('a confirmed ledger write invalidates its domain even if preview refresh fa
     });
     await settle();
     await click('Revisar importação');
+    assert.deepEqual(previewRefreshes, [true]);
     const link = button('Vincular ao lançamento existente');
     assert.ok(link);
     assert.match(
@@ -146,49 +183,75 @@ test('a confirmed ledger write invalidates its domain even if preview refresh fa
     );
     importFails = false;
 
-    previewFails = true;
-    await click('Importar');
-
+    await clickInRow('Mercado ficticio', 'Importar');
     assert.equal(writes, 1);
-    assert.deepEqual(sent, {
-      providerImportKey: 'key-1',
-      fingerprint: 'print-1',
-      reconciliation: 'new',
-      candidateId: null,
-      cardId: null,
-    }, 'the confirmation names the action that was on screen');
-    assert.equal(dom.querySelector('[role="status"]')?.textContent, 'Movimentação registrada.');
-    assert.match(dom.querySelector('[role="alert"]')?.textContent ?? '', /prévia não pôde ser atualizada/);
-    assert.equal(button('Importar'), undefined, 'stale row must not stay actionable');
+    assert.deepEqual(
+      sent,
+      {
+        providerImportKey: 'key-1',
+        fingerprint: 'print-1',
+        reconciliation: 'new',
+        candidateId: null,
+        cardId: null,
+      },
+      'the confirmation names the action that was on screen',
+    );
+    assert.deepEqual(previewRefreshes, [true, false]);
+    assert.equal(
+      dom.querySelector('[role="status"]')?.textContent,
+      'Movimentação registrada.',
+    );
+    assert.equal(
+      button('Importar')
+        ?.closest('li')
+        ?.textContent?.includes('Reembolso ficticio'),
+      true,
+    );
+    assert.equal(
+      queryClient.getQueryState(queryKeys.expenses)?.isInvalidated,
+      true,
+    );
+
+    await clickInRow('PIX ficticio', 'Vincular ao lançamento existente');
+    assert.equal(writes, 2);
+    assert.deepEqual(previewRefreshes, [true, false, false]);
+    assert.equal(button('Vincular ao lançamento existente'), undefined);
+
+    previewFails = true;
+    await clickInRow('Reembolso ficticio', 'Importar');
+    assert.equal(writes, 3);
+    assert.deepEqual(previewRefreshes, [true, false, false, false]);
+    assert.equal(
+      dom.querySelector('[role="status"]')?.textContent,
+      'Movimentação registrada.',
+    );
+    assert.match(
+      dom.querySelector('[role="alert"]')?.textContent ?? '',
+      /prévia não pôde ser atualizada/,
+    );
+    assert.equal(
+      button('Importar'),
+      undefined,
+      'stale row must not stay actionable',
+    );
     assert.equal(
       queryClient.getQueryState(queryKeys.expenses)?.isInvalidated,
       true,
     );
     assert.equal(
       queryClient.getQueryState(queryKeys.entries)?.isInvalidated,
-      false,
+      true,
     );
 
     previewFails = false;
     await click('Revisar importação');
+    assert.deepEqual(previewRefreshes, [true, false, false, false, true]);
     assert.equal(dom.querySelector('[role="alert"]'), null);
-    assert.ok(button('Importar'));
-
-    queryClient.setQueryData(queryKeys.expenses, []);
-    queryClient.setQueryData(queryKeys.entries, []);
-    previewFails = true;
-    await clickInRow('Reembolso ficticio', 'Importar');
-    assert.equal(writes, 2);
-    assert.equal(
-      queryClient.getQueryState(queryKeys.expenses)?.isInvalidated,
-      false,
-    );
-    assert.equal(
-      queryClient.getQueryState(queryKeys.entries)?.isInvalidated,
-      true,
-    );
+    assert.equal(button('Importar'), undefined);
   } finally {
-    await act(async () => { root.unmount(); });
+    await act(async () => {
+      root.unmount();
+    });
     queryClient.clear();
     api.defaults.adapter = originalAdapter;
     await browser.happyDOM.close();

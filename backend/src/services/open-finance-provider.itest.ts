@@ -29,10 +29,13 @@ const records = [
   movement('manual', 'DEBIT', 90),
 ];
 
+let providerSnapshotQueries = 0;
+
 function syntheticProvider(itemId: string): typeof fetch {
   return async (input) => {
     const { pathname } = new URL(String(input));
     if (pathname === '/auth') return Response.json({ apiKey: 'synthetic-key' });
+    providerSnapshotQueries += 1;
     if (pathname === '/accounts') {
       return Response.json({
         results: [{ id: `${itemId}-account`, type: 'BANK' }],
@@ -187,6 +190,53 @@ test('reviewed provider movements reach the ledger exactly once', async () => {
         fingerprint: '0'.repeat(64),
       }),
       /mudou no banco/,
+    );
+  });
+});
+
+test('confirmed rows reuse the held snapshot; explicit refresh reads the provider again', async () => {
+  providerSnapshotQueries = 0;
+  await withSyntheticOwner(async (owner) => {
+    let preview = await getPluggyProviderPreview(owner.id);
+    const initialProviderQueries = providerSnapshotQueries;
+    assert.ok(initialProviderQueries > 0);
+
+    const first = preview.transactions.find(({ id }) => id === 'debit');
+    assert.ok(first);
+    await importPluggyTransaction(owner.id, confirmation(preview, first));
+    preview = await getPluggyProviderPreview(owner.id);
+    assert.equal(
+      preview.transactions.find(
+        ({ providerImportKey }) =>
+          providerImportKey === first.providerImportKey,
+      )?.reconciliation,
+      'duplicate',
+      'the first confirmation is reflected in the rebuilt preview',
+    );
+
+    const second = preview.transactions.find(({ id }) => id === 'credit');
+    assert.ok(second);
+    await importPluggyTransaction(owner.id, confirmation(preview, second));
+    preview = await getPluggyProviderPreview(owner.id);
+    assert.equal(
+      preview.transactions.find(
+        ({ providerImportKey }) =>
+          providerImportKey === second.providerImportKey,
+      )?.reconciliation,
+      'duplicate',
+      'the second confirmation is reflected in the rebuilt preview',
+    );
+    assert.equal(
+      providerSnapshotQueries,
+      initialProviderQueries,
+      'confirmations must not download the provider history again',
+    );
+
+    const beforeExplicitRefresh = providerSnapshotQueries;
+    await getPluggyProviderPreview(owner.id, true);
+    assert.ok(
+      providerSnapshotQueries > beforeExplicitRefresh,
+      'an explicit refresh reads a fresh provider snapshot',
     );
   });
 });

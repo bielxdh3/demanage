@@ -43,8 +43,7 @@ type EvaluatedProviderTransaction = {
   decision: ReturnType<typeof reconcileProviderTransaction>;
 };
 
-// The import acts on the snapshot the user reviewed, held server-side, so one
-// confirmation per row does not re-download the whole provider history.
+// Keep the reviewed bank snapshot for row confirmations and decision refreshes.
 const REVIEW_TTL_MS = 10 * 60 * 1000;
 const reviewedSnapshots = new Map<
   string,
@@ -191,7 +190,10 @@ function transactionPreviewKey(
   ]);
 }
 
-export async function getPluggyProviderPreview(userId: string) {
+export async function getPluggyProviderPreview(
+  userId: string,
+  refresh = false,
+) {
   const configuredItemId = assertProviderAccess(userId);
   const existingItem = await prisma.openFinanceProviderItem.findUnique({
     where: { providerItemId: configuredItemId },
@@ -200,32 +202,49 @@ export async function getPluggyProviderPreview(userId: string) {
   if (existingItem && existingItem.userId !== userId) {
     throw conflict('Este item já está vinculado a outro usuário');
   }
-  let client: ReturnType<typeof pluggyClientFromEnv>;
-  try {
-    client = getProviderClient();
-  } catch {
-    throw serviceUnavailable('Configuração server-side do Pluggy indisponível');
-  }
+  const reviewed = reviewedSnapshots.get(userId);
+  const validReviewed =
+    !refresh &&
+    reviewed &&
+    reviewed.expiresAt > Date.now() &&
+    reviewed.snapshot.itemId === configuredItemId
+      ? reviewed
+      : undefined;
+  let snapshot: PluggySnapshot;
+  let syncedAt: Date;
+  if (validReviewed) {
+    ({ snapshot, syncedAt } = validReviewed);
+  } else {
+    let client: ReturnType<typeof pluggyClientFromEnv>;
+    try {
+      client = getProviderClient();
+    } catch {
+      throw serviceUnavailable(
+        'Configuração server-side do Pluggy indisponível',
+      );
+    }
 
-  let snapshot: Awaited<ReturnType<typeof client.getSnapshot>>;
-  try {
-    snapshot = await client.getSnapshot();
-  } catch {
-    throw serviceUnavailable(
-      'Não foi possível consultar o provedor Open Finance',
-    );
+    try {
+      snapshot = await client.getSnapshot();
+    } catch {
+      throw serviceUnavailable(
+        'Não foi possível consultar o provedor Open Finance',
+      );
+    }
+    syncedAt = new Date();
   }
   if (snapshot.itemId !== configuredItemId) {
     throw serviceUnavailable(
       'Item do provedor Open Finance não corresponde à configuração',
     );
   }
-  const syncedAt = new Date();
-  reviewedSnapshots.set(userId, {
-    snapshot,
-    syncedAt,
-    expiresAt: syncedAt.getTime() + REVIEW_TTL_MS,
-  });
+  if (!validReviewed) {
+    reviewedSnapshots.set(userId, {
+      snapshot,
+      syncedAt,
+      expiresAt: syncedAt.getTime() + REVIEW_TTL_MS,
+    });
+  }
   return createPluggyProviderPreview(userId, snapshot, prisma, syncedAt);
 }
 

@@ -43,7 +43,12 @@ router.post('/provider/import', async (req, res) => {
 });
 
 router.get('/provider/preview', async (req, res) => {
-  res.json(await getPluggyProviderPreview(requireUserId(req)));
+  res.json(
+    await getPluggyProviderPreview(
+      requireUserId(req),
+      req.query.refresh === 'true',
+    ),
+  );
 });
 
 router.put('/provider/accounts/:accountId/card', async (req, res) => {

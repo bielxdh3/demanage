@@ -66,16 +66,23 @@ export function OpenFinanceProviderSection() {
     };
   }, []);
 
-  async function loadPreview() {
+  async function loadPreview(refresh = false) {
     const [{ data }, cardList] = await Promise.all([
-      api.get<Preview>('/open-finance/provider/preview'),
+      api.get<Preview>(
+        '/open-finance/provider/preview',
+        refresh ? { params: { refresh: true } } : undefined,
+      ),
       listCards(),
     ]);
     setPreview(data);
     setCards(cardList);
   }
 
-  async function run(key: string, action: () => Promise<string | null>) {
+  async function run(
+    key: string,
+    action: () => Promise<string | null>,
+    refresh = false,
+  ) {
     setBusy(key);
     setError(null);
     setNotice(null);
@@ -83,7 +90,7 @@ export function OpenFinanceProviderSection() {
     try {
       written = await action();
       setNotice(written);
-      await loadPreview();
+      await loadPreview(refresh);
     } catch (cause) {
       if (written) {
         // The write is committed; only the refresh failed. Drop the stale rows.
@@ -134,7 +141,7 @@ export function OpenFinanceProviderSection() {
         type='button'
         className='min-h-11 w-full sm:w-auto'
         disabled={busy !== null}
-        onClick={() => void run('preview', async () => null)}
+        onClick={() => void run('preview', async () => null, true)}
       >
         {busy === 'preview' ? (
           <Spinner data-icon='inline-start' aria-label='Consultando o banco' />
@@ -278,9 +285,7 @@ export function OpenFinanceProviderSection() {
                               (Number(row.amount) < 0 ? 'expense' : 'entry');
                             void invalidateDomain(
                               queryClient,
-                              ledgerKind === 'expense'
-                                ? 'expenses'
-                                : 'entries',
+                              ledgerKind === 'expense' ? 'expenses' : 'entries',
                             );
                             return 'Movimentação registrada.';
                           })
