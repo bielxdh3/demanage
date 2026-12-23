@@ -242,13 +242,13 @@ export async function syncProviderConnection(
     ) {
       return { status: 'fresh' as const };
     }
-    const recorded = await recordProviderFailure(
+    const failureRecord = await recordProviderFailure(
       userId,
       providerItemId,
       error,
       expectedVersion,
     );
-    if (!recorded) return { status: 'fresh' as const };
+    if (failureRecord === 'stale') return { status: 'fresh' as const };
     return { status: 'failed' as const, reason: providerFailureOf(error) };
   }
 }

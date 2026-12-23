@@ -114,7 +114,7 @@ export function OpenFinanceConnectionCard() {
           onClick={() => {
             if (
               window.confirm(
-                'Desconectar o banco? Os lançamentos já importados continuam.',
+                'Desconectar o banco? Os vínculos locais de contas e cartões serão removidos, mas os lançamentos já importados continuam. A autorização bancária permanece ativa até você revogá-la no Meu Pluggy.',
               )
             ) {
               void run(connection, () => api.delete(CONNECTION_URL));

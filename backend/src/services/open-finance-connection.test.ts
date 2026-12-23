@@ -41,7 +41,7 @@ test('the one-hour sync window stays within the same Sao Paulo day', () => {
   );
 });
 
-test('resuming while a sync is in flight allows a new provider request', async () => {
+test('a transient provider failure stays retryable when its status cannot be recorded', async () => {
   type Item = {
     userId: string;
     providerItemId: string;
@@ -86,6 +86,8 @@ test('resuming while a sync is in flight allows a new provider request', async (
   const originalFindUnique = delegate.findUnique;
   const originalUpdateMany = delegate.updateMany;
   const originalTransaction = database.$transaction;
+  let failFailureRecord = false;
+  let failedRecordAttempts = 0;
   const envNames = [
     'OPEN_FINANCE_ENABLED',
     'OPEN_FINANCE_USER_ID',
@@ -98,6 +100,11 @@ test('resuming while a sync is in flight allows a new provider request', async (
 
   delegate.findUnique = async () => item;
   delegate.updateMany = async ({ where, data }) => {
+    if (failFailureRecord && data.lastError) {
+      failFailureRecord = false;
+      failedRecordAttempts += 1;
+      throw new Error('Synthetic database failure while recording provider error');
+    }
     const expectedAttemptAt = where.lastAttemptAt;
     const attemptMatches =
       expectedAttemptAt === null
@@ -172,10 +179,13 @@ test('resuming while a sync is in flight allows a new provider request', async (
     await setProviderPaused(userId, true);
     await setProviderPaused(userId, false);
 
+    failFailureRecord = true;
     assert.deepEqual(await syncProviderConnection(userId, fetchSnapshot), {
       status: 'failed',
       reason: 'rate_limited',
     });
+    assert.equal(item.lastError, null);
+    assert.equal(failedRecordAttempts, 1);
     assert.equal(providerCalls, 2);
     assert.equal(firstSettled, false);
     pendingFirstRead.resolve({

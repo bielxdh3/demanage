@@ -111,12 +111,17 @@ export function providerFailureOf(error: unknown) {
   return 'unavailable';
 }
 
+export type ProviderFailureRecordResult =
+  | 'recorded'
+  | 'stale'
+  | 'persistence_error';
+
 export async function recordProviderFailure(
   userId: string,
   providerItemId: string,
   error: unknown,
   expectedVersion: ProviderConnectionVersion | null,
-): Promise<boolean> {
+): Promise<ProviderFailureRecordResult> {
   const expectedAttemptAt = expectedVersion?.lastAttemptAt ?? null;
   const data = {
     lastAttemptAt: new Date(
@@ -130,7 +135,7 @@ export async function recordProviderFailure(
         data: { userId, providerItemId, connectionRevision: 0, ...data },
         skipDuplicates: true,
       });
-      if (created.count === 1) return true;
+      if (created.count === 1) return 'recorded';
     }
     // A read overtaken by a pause or disconnect leaves no trace on the item.
     const updated = await prisma.openFinanceProviderItem.updateMany({
@@ -143,10 +148,9 @@ export async function recordProviderFailure(
       },
       data,
     });
-    return updated.count === 1;
+    return updated.count === 1 ? 'recorded' : 'stale';
   } catch {
-    // The status is informative; the original failure is what gets reported.
-    return false;
+    return 'persistence_error';
   }
 }
 

@@ -37,7 +37,13 @@ function installDom() {
 test('the card pauses, resumes and only disconnects after confirmation', async () => {
   const { browser, dom } = installDom();
   let confirmed = false;
-  Object.assign(browser, { confirm: () => confirmed });
+  let confirmationMessage = '';
+  Object.assign(browser, {
+    confirm: (message: string) => {
+      confirmationMessage = message;
+      return confirmed;
+    },
+  });
 
   const requests: string[] = [];
   let paused = false;
@@ -105,6 +111,10 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
 
     await click('Desconectar banco');
     assert.ok(!requests.some((request) => request.startsWith('DELETE')));
+    assert.match(confirmationMessage, /vínculos locais de contas e cartões serão removidos/i);
+    assert.match(confirmationMessage, /lançamentos já importados continuam/i);
+    assert.match(confirmationMessage, /autorização bancária permanece ativa/i);
+    assert.match(confirmationMessage, /Meu Pluggy/);
     confirmed = true;
     await click('Desconectar banco');
     assert.match(host.textContent!, /Pausada/);
