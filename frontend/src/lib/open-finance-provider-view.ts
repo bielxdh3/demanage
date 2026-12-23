@@ -35,6 +35,28 @@ export function getProviderRowView(reconciliation: string) {
   return ROW_VIEWS[reconciliation] ?? { label: 'Revisão manual', action: null };
 }
 
+export function getNextProviderActionKey(
+  rows: Array<{
+    providerImportKey: string;
+    reconciliation: string;
+    candidates?: Array<{ name?: string }>;
+  }>,
+  completedKey: string,
+) {
+  const completedIndex = rows.findIndex(
+    ({ providerImportKey }) => providerImportKey === completedKey,
+  );
+  return (
+    rows.slice(completedIndex + 1).find(({ reconciliation, candidates }) => {
+      const actionable = Boolean(getProviderRowView(reconciliation).action);
+      return (
+        actionable &&
+        (reconciliation !== 'review_match' || Boolean(candidates?.[0]?.name))
+      );
+    })?.providerImportKey ?? null
+  );
+}
+
 export function formatProviderCurrency(
   value: number,
   currencyCode?: string | null,

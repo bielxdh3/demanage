@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,7 @@ import { getApiErrorMessage } from '@/lib/api-error';
 import { listCards } from '@/lib/cards-api';
 import {
   formatProviderCurrency,
+  getNextProviderActionKey,
   getProviderRowView,
   summarizeProviderRows,
 } from '@/lib/open-finance-provider-view';
@@ -47,6 +48,9 @@ export function OpenFinanceProviderSection() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [cards, setCards] = useState<Array<{ id: string; name: string }>>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const reviewButtonRef = useRef<HTMLButtonElement | null>(null);
+  const rowActionRefs = useRef(new Map<string, HTMLButtonElement>());
+  const focusAfterPreviewRef = useRef<string | null>(null);
   // `key` is the action that failed, so a row failure is shown on that row.
   const [error, setError] = useState<{ key: string; message: string } | null>(
     null,
@@ -80,10 +84,29 @@ export function OpenFinanceProviderSection() {
     setCards(cardList);
   }
 
+  useEffect(() => {
+    const completedKey = focusAfterPreviewRef.current;
+    if (completedKey === null || busy !== null) return;
+    if (!preview) {
+      reviewButtonRef.current?.focus();
+      focusAfterPreviewRef.current = null;
+      return;
+    }
+    const nextKey = getNextProviderActionKey(
+      preview.transactions,
+      completedKey,
+    );
+    const nextButton = nextKey ? rowActionRefs.current.get(nextKey) : undefined;
+    if (nextButton) nextButton.focus();
+    else reviewButtonRef.current?.focus();
+    focusAfterPreviewRef.current = null;
+  }, [busy, preview]);
+
   async function run(
     key: string,
     action: () => Promise<string | null>,
     refresh = false,
+    focusAfterPreview = false,
   ) {
     setBusy(key);
     setError(null);
@@ -93,10 +116,12 @@ export function OpenFinanceProviderSection() {
       written = await action();
       setNotice(written);
       await loadPreview(refresh);
+      if (focusAfterPreview) focusAfterPreviewRef.current = key;
     } catch (cause) {
       if (written) {
         // The write is committed; only the refresh failed. Drop the stale rows.
         setPreview(null);
+        if (focusAfterPreview) focusAfterPreviewRef.current = key;
         setError({
           key,
           message:
@@ -140,6 +165,7 @@ export function OpenFinanceProviderSection() {
       </div>
 
       <Button
+        ref={reviewButtonRef}
         type='button'
         className='min-h-11 w-full sm:w-auto'
         disabled={busy !== null}
@@ -270,33 +296,49 @@ export function OpenFinanceProviderSection() {
                     </div>
                     {view.action && (!linking || targetText) ? (
                       <Button
+                        ref={(element) => {
+                          if (element)
+                            rowActionRefs.current.set(
+                              row.providerImportKey,
+                              element,
+                            );
+                          else
+                            rowActionRefs.current.delete(row.providerImportKey);
+                        }}
                         type='button'
                         variant='outline'
                         className='min-h-11 w-full sm:w-auto'
                         disabled={busy !== null}
                         aria-label={`${view.action}: ${row.description}, ${day}/${month}${targetText ? `, ${targetText}` : ''}`}
                         onClick={() =>
-                          void run(row.providerImportKey, async () => {
-                            await api.post('/open-finance/provider/import', {
-                              providerImportKey: row.providerImportKey,
-                              fingerprint: row.fingerprint,
-                              // What this button offered; the server refuses if it changed.
-                              reconciliation: row.reconciliation,
-                              candidateId: row.candidates[0]?.id ?? null,
-                              cardId:
-                                preview.accounts.find(
-                                  ({ id }) => id === row.accountId,
-                                )?.cardId ?? null,
-                            });
-                            const ledgerKind =
-                              row.candidates[0]?.kind ??
-                              (Number(row.amount) < 0 ? 'expense' : 'entry');
-                            void invalidateDomain(
-                              queryClient,
-                              ledgerKind === 'expense' ? 'expenses' : 'entries',
-                            );
-                            return 'Movimentação registrada.';
-                          })
+                          void run(
+                            row.providerImportKey,
+                            async () => {
+                              await api.post('/open-finance/provider/import', {
+                                providerImportKey: row.providerImportKey,
+                                fingerprint: row.fingerprint,
+                                // What this button offered; the server refuses if it changed.
+                                reconciliation: row.reconciliation,
+                                candidateId: row.candidates[0]?.id ?? null,
+                                cardId:
+                                  preview.accounts.find(
+                                    ({ id }) => id === row.accountId,
+                                  )?.cardId ?? null,
+                              });
+                              const ledgerKind =
+                                row.candidates[0]?.kind ??
+                                (Number(row.amount) < 0 ? 'expense' : 'entry');
+                              void invalidateDomain(
+                                queryClient,
+                                ledgerKind === 'expense'
+                                  ? 'expenses'
+                                  : 'entries',
+                              );
+                              return 'Movimentação registrada.';
+                            },
+                            false,
+                            true,
+                          )
                         }
                       >
                         {busy === row.providerImportKey ? (

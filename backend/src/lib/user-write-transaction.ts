@@ -15,8 +15,9 @@ export async function withUserWriteLockTransaction<T>(
   userId: string,
   operation: (tx: Prisma.TransactionClient) => Promise<T>,
   options: { maxWait?: number; timeout?: number } = {},
+  database: typeof prisma = prisma,
 ) {
-  return prisma.$transaction(
+  return database.$transaction(
     async (tx) => {
       await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE

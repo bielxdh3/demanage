@@ -3,7 +3,8 @@ import test from 'node:test';
 
 import * as providerView from '@/lib/open-finance-provider-view';
 
-const { getProviderRowView, summarizeProviderRows } = providerView;
+const { getNextProviderActionKey, getProviderRowView, summarizeProviderRows } =
+  providerView;
 
 test('only new and single-match movements offer a write action', () => {
   assert.equal(getProviderRowView('new').action, 'Importar');
@@ -58,4 +59,19 @@ test('a bank amount reports when its currency was not returned', () => {
     typeof format === 'function' ? format(100, null) : undefined;
 
   assert.equal(formatted, 'Moeda não informada');
+});
+
+test('focus advances to the next actionable provider row and stops after the last one', () => {
+  const rows = [
+    { providerImportKey: 'first', reconciliation: 'new', candidates: [] },
+    { providerImportKey: 'held', reconciliation: 'pending', candidates: [] },
+    {
+      providerImportKey: 'last',
+      reconciliation: 'review_match',
+      candidates: [{ name: 'Lançamento manual' }],
+    },
+  ];
+
+  assert.equal(getNextProviderActionKey(rows, 'first'), 'last');
+  assert.equal(getNextProviderActionKey(rows, 'last'), null);
 });

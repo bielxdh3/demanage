@@ -142,6 +142,7 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
     const target = button(label);
     assert.ok(target, `button "${label}" not found`);
     await act(async () => {
+      target.focus();
       target.click();
     });
     await settle();
@@ -155,6 +156,7 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
     );
     assert.ok(target, `button "${label}" not found for "${description}"`);
     await act(async () => {
+      target.focus();
       target.click();
     });
     await settle();
@@ -241,11 +243,23 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
       queryClient.getQueryState(queryKeys.expenses)?.isInvalidated,
       true,
     );
+    assert.equal(
+      (dom.activeElement as HTMLElement | null)?.textContent?.trim(),
+      'Vincular ao lançamento existente',
+      'focus advances to the next actionable row after the preview updates',
+    );
 
     await clickInRow('PIX ficticio', 'Vincular ao lançamento existente');
     assert.equal(writes, 2);
     assert.deepEqual(previewRefreshes, [true, false, false]);
     assert.equal(button('Vincular ao lançamento existente'), undefined);
+    assert.equal(
+      (dom.activeElement as HTMLElement | null)
+        ?.closest('li')
+        ?.textContent?.includes('Reembolso ficticio'),
+      true,
+      'focus advances to the next actionable row after linking a candidate',
+    );
 
     previewFails = true;
     await clickInRow('Reembolso ficticio', 'Importar');
@@ -263,6 +277,11 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
       button('Importar'),
       undefined,
       'stale row must not stay actionable',
+    );
+    assert.equal(
+      dom.activeElement,
+      button('Revisar importação'),
+      'focus moves to the persistent refresh action when the updated list is unavailable',
     );
     assert.equal(
       queryClient.getQueryState(queryKeys.expenses)?.isInvalidated,
@@ -290,6 +309,15 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
       ].find((item) => item.textContent?.includes('Mercado ficticio'))
         ?.textContent ?? '',
       /moeda não informada/i,
+    );
+
+    importedKeys.clear();
+    await click('Revisar importação');
+    await clickInRow('Reembolso ficticio', 'Importar');
+    assert.equal(
+      dom.activeElement,
+      button('Revisar importação'),
+      'focus moves to the persistent refresh action after the last actionable row',
     );
   } finally {
     await act(async () => {

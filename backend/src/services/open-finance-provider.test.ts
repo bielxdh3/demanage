@@ -103,6 +103,7 @@ function snapshot(ids: string[]): Snapshot {
 
 function fakeDatabase(rows: LedgerRow[]) {
   const auditIds = new Set<string>();
+  const events: string[] = [];
   let insertNumber = 0;
   const selected = (args: unknown, kind: LedgerRow['kind']) => {
     const where = (args as { where: Record<string, unknown> }).where;
@@ -140,24 +141,34 @@ function fakeDatabase(rows: LedgerRow[]) {
       }));
   };
   const tx = {
+    $queryRaw: async () => {
+      events.push('user-lock');
+      return [{ id: 'synthetic-user' }];
+    },
+    expense: { findMany: (args: unknown) => selected(args, 'expense') },
+    entry: { findMany: (args: unknown) => selected(args, 'entry') },
     openFinanceProviderItem: {
       findUnique: async () => null,
       upsert: async () => ({}),
     },
     openFinanceProviderAccount: {
-      upsert: async () => ({
-        userId: 'synthetic-user',
-        providerItemId: 'synthetic-item',
-        providerAccountId: 'synthetic-account',
-        accountType: 'BANK',
-        cardId: null,
-      }),
+      upsert: async () => {
+        events.push('provider-account-write');
+        return {
+          userId: 'synthetic-user',
+          providerItemId: 'synthetic-item',
+          providerAccountId: 'synthetic-account',
+          accountType: 'BANK',
+          cardId: null,
+        };
+      },
     },
     openFinanceImportAudit: {
       createMany: async (args: {
         data: Array<{ id?: string }>;
         skipDuplicates?: boolean;
       }) => {
+        events.push('audit-write');
         insertNumber += 1;
         args.data.forEach(({ id }, index) => {
           const key = id ?? `generated-${insertNumber}-${index}`;
@@ -173,6 +184,7 @@ function fakeDatabase(rows: LedgerRow[]) {
   };
   return {
     auditIds,
+    events,
     database: {
       expense: { findMany: (args: unknown) => selected(args, 'expense') },
       entry: { findMany: (args: unknown) => selected(args, 'entry') },
@@ -225,6 +237,31 @@ test('provider preview does not append duplicate audit rows for an unchanged sna
   await createPreview('synthetic-user', unchangedSnapshot, fake.database);
 
   assert.equal(fake.auditIds.size, 1);
+});
+
+test('provider preview takes the user write lock before account and audit writes', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const fake = fakeDatabase([]);
+  await createPreview(
+    'synthetic-user',
+    snapshot(['transaction-1']),
+    fake.database,
+  );
+
+  const lockIndex = fake.events.indexOf('user-lock');
+  const accountWriteIndex = fake.events.indexOf('provider-account-write');
+  const auditWriteIndex = fake.events.indexOf('audit-write');
+  assert.ok(lockIndex >= 0, 'the user row must be locked');
+  assert.ok(
+    lockIndex < accountWriteIndex,
+    'account rows must be written after the user lock',
+  );
+  assert.ok(
+    lockIndex < auditWriteIndex,
+    'audit rows must be written after the user lock',
+  );
 });
 
 test('provider preview consolidates the same identity returned on overlapping pages', async () => {

@@ -354,7 +354,6 @@ export async function createPluggyProviderPreview(
   /** When the bank was queried; a held snapshot keeps its original time. */
   syncedAt = new Date(),
 ) {
-  const existing = await loadLedger(database, userId);
   const billAmountsCents = billAmountsOf(
     snapshot.bills.flatMap(({ records }) => records),
   );
@@ -362,162 +361,169 @@ export async function createPluggyProviderPreview(
   const accountMappings = new Map<string, PluggyAccountMap>();
   let evaluatedTransactions: EvaluatedProviderTransaction[] = [];
   try {
-    await database.$transaction(async (tx) => {
-      const currentItem = await tx.openFinanceProviderItem.findUnique({
-        where: { providerItemId: snapshot.itemId },
-        select: { userId: true },
-      });
-      if (currentItem && currentItem.userId !== userId) {
-        throw conflict('Este item já está vinculado a outro usuário');
-      }
-      await tx.openFinanceProviderItem.upsert({
-        where: { providerItemId: snapshot.itemId },
-        create: {
-          userId,
-          providerItemId: snapshot.itemId,
-          lastSyncedAt: syncedAt,
-        },
-        update: { lastSyncedAt: syncedAt },
-      });
-      for (const account of snapshot.accounts) {
-        const mapping = await tx.openFinanceProviderAccount.upsert({
-          where: {
-            providerItemId_providerAccountId: {
-              providerItemId: snapshot.itemId,
-              providerAccountId: account.id,
-            },
-          },
+    await withUserWriteLockTransaction(
+      userId,
+      async (tx) => {
+        const existing = await loadLedger(tx, userId);
+        const currentItem = await tx.openFinanceProviderItem.findUnique({
+          where: { providerItemId: snapshot.itemId },
+          select: { userId: true },
+        });
+        if (currentItem && currentItem.userId !== userId) {
+          throw conflict('Este item já está vinculado a outro usuário');
+        }
+        await tx.openFinanceProviderItem.upsert({
+          where: { providerItemId: snapshot.itemId },
           create: {
             userId,
             providerItemId: snapshot.itemId,
-            providerAccountId: account.id,
-            accountType: account.type,
+            lastSyncedAt: syncedAt,
           },
-          update: { accountType: account.type },
-          select: {
-            userId: true,
-            providerItemId: true,
-            providerAccountId: true,
-            accountType: true,
-            cardId: true,
-          },
+          update: { lastSyncedAt: syncedAt },
         });
-        if (mapping.userId !== userId) {
-          throw conflict(
-            'Esta conta do provedor já está vinculada a outro usuário',
-          );
-        }
-        accountMappings.set(account.id, mapping);
-      }
-
-      const consolidatedTransactions = new Map<
-        string,
-        {
-          accountId: string;
-          record: PluggyRecord;
-          transaction: ReturnType<typeof normalizePluggyTransaction>;
-          previewKey: string;
-          hasConflictingData: boolean;
-        }
-      >();
-      for (const { accountId, records } of snapshot.transactions) {
-        const mapping = accountMappings.get(accountId);
-        if (!mapping) continue;
-        for (const record of records) {
-          const transaction = normalizePluggyTransaction(
-            snapshot.itemId,
-            accountId,
-            record,
-          );
-          const previewKey = transactionPreviewKey(record, transaction);
-          const current = consolidatedTransactions.get(
-            transaction.providerImportKey,
-          );
-          if (!current) {
-            consolidatedTransactions.set(transaction.providerImportKey, {
-              accountId,
-              record,
-              transaction,
-              previewKey,
-              hasConflictingData: false,
-            });
-            continue;
+        for (const account of snapshot.accounts) {
+          const mapping = await tx.openFinanceProviderAccount.upsert({
+            where: {
+              providerItemId_providerAccountId: {
+                providerItemId: snapshot.itemId,
+                providerAccountId: account.id,
+              },
+            },
+            create: {
+              userId,
+              providerItemId: snapshot.itemId,
+              providerAccountId: account.id,
+              accountType: account.type,
+            },
+            update: { accountType: account.type },
+            select: {
+              userId: true,
+              providerItemId: true,
+              providerAccountId: true,
+              accountType: true,
+              cardId: true,
+            },
+          });
+          if (mapping.userId !== userId) {
+            throw conflict(
+              'Esta conta do provedor já está vinculada a outro usuário',
+            );
           }
-
-          const hasConflictingData =
-            current.hasConflictingData || current.previewKey !== previewKey;
-          if (previewKey < current.previewKey) {
-            consolidatedTransactions.set(transaction.providerImportKey, {
-              accountId,
-              record,
-              transaction,
-              previewKey,
-              hasConflictingData,
-            });
-          } else if (hasConflictingData && !current.hasConflictingData) {
-            consolidatedTransactions.set(transaction.providerImportKey, {
-              ...current,
-              hasConflictingData: true,
-            });
-          }
+          accountMappings.set(account.id, mapping);
         }
-      }
 
-      evaluatedTransactions = [...consolidatedTransactions.values()].map(
-        ({ accountId, record, transaction, hasConflictingData }) => {
+        const consolidatedTransactions = new Map<
+          string,
+          {
+            accountId: string;
+            record: PluggyRecord;
+            transaction: ReturnType<typeof normalizePluggyTransaction>;
+            previewKey: string;
+            hasConflictingData: boolean;
+          }
+        >();
+        for (const { accountId, records } of snapshot.transactions) {
           const mapping = accountMappings.get(accountId);
-          if (!mapping)
-            throw serviceUnavailable('Conta do provedor incompleta');
-          const decision = hasConflictingData
-            ? { status: 'review' as const, candidates: [] }
-            : mapping.accountType === 'BANK' || mapping.accountType === 'CREDIT'
-              ? reconcileProviderTransaction(transaction, {
-                  accountType: mapping.accountType,
-                  cardId: mapping.cardId,
-                  existing,
-                  billAmountsCents,
-                })
-              : { status: 'review' as const, candidates: [] };
-          return { accountId, record, transaction, decision };
-        },
-      );
-      const auditRows = evaluatedTransactions.map(
-        ({ accountId, record, transaction, decision }) => {
-          const candidate =
-            decision.candidates.length === 1 ? decision.candidates[0] : null;
-          return {
-            id: `open_finance_${createHash('sha256')
-              .update(
-                JSON.stringify([
-                  userId,
-                  snapshot.itemId,
-                  accountId,
-                  transaction.providerImportKey,
-                  transaction.fingerprint,
-                  decision.status,
-                  decision.candidates.map(({ kind, id }) => [kind, id]),
-                ]),
-              )
-              .digest('hex')}`,
-            userId,
-            providerItemId: snapshot.itemId,
-            providerAccountId: accountId,
-            providerTransactionId: record.id,
-            providerImportKey: transaction.providerImportKey,
-            providerFingerprint: transaction.fingerprint,
-            action: decision.status,
-            ledgerKind: candidate?.kind ?? null,
-            ledgerId: candidate?.id ?? null,
-          };
-        },
-      );
-      if (auditRows.length > 0) {
-        await tx.openFinanceImportAudit.createMany({
-          data: auditRows,
-          skipDuplicates: true,
-        });
-      }
-    });
+          if (!mapping) continue;
+          for (const record of records) {
+            const transaction = normalizePluggyTransaction(
+              snapshot.itemId,
+              accountId,
+              record,
+            );
+            const previewKey = transactionPreviewKey(record, transaction);
+            const current = consolidatedTransactions.get(
+              transaction.providerImportKey,
+            );
+            if (!current) {
+              consolidatedTransactions.set(transaction.providerImportKey, {
+                accountId,
+                record,
+                transaction,
+                previewKey,
+                hasConflictingData: false,
+              });
+              continue;
+            }
+
+            const hasConflictingData =
+              current.hasConflictingData || current.previewKey !== previewKey;
+            if (previewKey < current.previewKey) {
+              consolidatedTransactions.set(transaction.providerImportKey, {
+                accountId,
+                record,
+                transaction,
+                previewKey,
+                hasConflictingData,
+              });
+            } else if (hasConflictingData && !current.hasConflictingData) {
+              consolidatedTransactions.set(transaction.providerImportKey, {
+                ...current,
+                hasConflictingData: true,
+              });
+            }
+          }
+        }
+
+        evaluatedTransactions = [...consolidatedTransactions.values()].map(
+          ({ accountId, record, transaction, hasConflictingData }) => {
+            const mapping = accountMappings.get(accountId);
+            if (!mapping)
+              throw serviceUnavailable('Conta do provedor incompleta');
+            const decision = hasConflictingData
+              ? { status: 'review' as const, candidates: [] }
+              : mapping.accountType === 'BANK' ||
+                  mapping.accountType === 'CREDIT'
+                ? reconcileProviderTransaction(transaction, {
+                    accountType: mapping.accountType,
+                    cardId: mapping.cardId,
+                    existing,
+                    billAmountsCents,
+                  })
+                : { status: 'review' as const, candidates: [] };
+            return { accountId, record, transaction, decision };
+          },
+        );
+        const auditRows = evaluatedTransactions.map(
+          ({ accountId, record, transaction, decision }) => {
+            const candidate =
+              decision.candidates.length === 1 ? decision.candidates[0] : null;
+            return {
+              id: `open_finance_${createHash('sha256')
+                .update(
+                  JSON.stringify([
+                    userId,
+                    snapshot.itemId,
+                    accountId,
+                    transaction.providerImportKey,
+                    transaction.fingerprint,
+                    decision.status,
+                    decision.candidates.map(({ kind, id }) => [kind, id]),
+                  ]),
+                )
+                .digest('hex')}`,
+              userId,
+              providerItemId: snapshot.itemId,
+              providerAccountId: accountId,
+              providerTransactionId: record.id,
+              providerImportKey: transaction.providerImportKey,
+              providerFingerprint: transaction.fingerprint,
+              action: decision.status,
+              ledgerKind: candidate?.kind ?? null,
+              ledgerId: candidate?.id ?? null,
+            };
+          },
+        );
+        if (auditRows.length > 0) {
+          await tx.openFinanceImportAudit.createMany({
+            data: auditRows,
+            skipDuplicates: true,
+          });
+        }
+      },
+      {},
+      database,
+    );
   } catch (error) {
     if (error instanceof AppError) throw error;
     throw serviceUnavailable(
