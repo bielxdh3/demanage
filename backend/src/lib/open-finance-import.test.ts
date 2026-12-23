@@ -287,7 +287,10 @@ test('Pluggy API failures do not expose response bodies or server credentials', 
       const url = new URL(String(input));
       return url.pathname === '/auth'
         ? Response.json({ apiKey: 'synthetic-api-key' })
-        : Response.json({ message: 'synthetic-client-secret' }, { status: 401 });
+        : Response.json(
+            { message: 'synthetic-client-secret' },
+            { status: 401 },
+          );
     },
   });
 
@@ -662,6 +665,30 @@ test('a movement the bank changed after import goes back to review', () => {
   assert.equal(result.status, 'review_changed');
 });
 
+test('a posted credit stays held while its matching one-off entry awaits receipt confirmation', () => {
+  const waitingEntry = {
+    ...ledger({ kind: 'entry' }),
+    receiptRecorded: false,
+  };
+  const result = reconcileProviderTransaction(posted('credit'), {
+    ...bank,
+    existing: [waitingEntry],
+  });
+
+  assert.deepEqual(result, {
+    status: 'review_pending_receipt',
+    candidates: [{ id: 'record-1', kind: 'entry' }],
+  });
+  assert.equal(
+    reconcileProviderTransaction(posted('credit'), {
+      ...bank,
+      existing: [{ ...waitingEntry, receiptRecorded: true }],
+    }).status,
+    'review_match',
+    'manual receipt confirmation makes the existing entry linkable',
+  );
+});
+
 test('a value that matches a recurring record or a split part is not importable as new', () => {
   const salary = reconcileProviderTransaction(posted('credit'), {
     ...bank,
@@ -670,7 +697,9 @@ test('a value that matches a recurring record or a split part is not importable 
   assert.equal(salary.status, 'review_recurring');
   const pixPart = reconcileProviderTransaction(posted('debit', '30.00'), {
     ...bank,
-    existing: [ledger({ hasPaymentSplits: true, splitAmountsCents: [3000, 7000] })],
+    existing: [
+      ledger({ hasPaymentSplits: true, splitAmountsCents: [3000, 7000] }),
+    ],
   });
   assert.equal(pixPart.status, 'review_recurring');
 });
@@ -746,6 +775,9 @@ test('a lone invoice hint stays importable after review, a named invoice payment
   assert.equal(status('Supermercado', [10_000]), 'review_possible_bill');
   assert.equal(status('Compra cartão débito'), 'review_possible_bill');
   assert.equal(status('Fatura de energia'), 'review_possible_bill');
-  assert.equal(status('Pagamento de fatura do cartão'), 'review_invoice_payment');
+  assert.equal(
+    status('Pagamento de fatura do cartão'),
+    'review_invoice_payment',
+  );
   assert.equal(status('Supermercado'), 'new');
 });

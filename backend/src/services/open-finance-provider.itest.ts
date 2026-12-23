@@ -6,6 +6,7 @@ import test from 'node:test';
 
 import { prisma } from '@/lib/prisma';
 import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
+import { setReceiptState } from '@/services/entries';
 import {
   getPluggyProviderPreview,
   importPluggyTransaction,
@@ -73,6 +74,17 @@ function manualExpense(userId: string) {
     category: 'outro' as const,
     frequency: 'unica' as const,
     occurredAt: new Date('2026-12-10T12:00:00.000Z'),
+  };
+}
+
+function manualIncome(userId: string) {
+  return {
+    userId,
+    name: 'Entrada manual aguardando',
+    amount: 56.78,
+    type: 'outro' as const,
+    frequency: 'unica' as const,
+    date: new Date('2026-12-10T12:00:00.000Z'),
   };
 }
 
@@ -214,6 +226,65 @@ test('reviewed provider movements reach the ledger exactly once', async () => {
         fingerprint: '0'.repeat(64),
       }),
       /mudou no banco/,
+    );
+  });
+});
+
+test('a posted credit waits for manual receipt confirmation before linking an entry', async () => {
+  await withSyntheticOwner(async (owner) => {
+    const entry = await prisma.entry.create({ data: manualIncome(owner.id) });
+    const preview = await getPluggyProviderPreview(owner.id);
+    const credit = preview.transactions.find(({ id }) => id === 'credit');
+    assert.ok(credit);
+    assert.equal(credit.reconciliation, 'review_pending_receipt');
+    assert.deepEqual(credit.candidates, [
+      {
+        id: entry.id,
+        kind: 'entry',
+        name: 'Entrada manual aguardando',
+        date: '2026-12-10',
+      },
+    ]);
+
+    await assert.rejects(
+      importPluggyTransaction(owner.id, confirmation(preview, credit)),
+      /Movimentação inválida/,
+    );
+    const waiting = await prisma.entry.findUniqueOrThrow({
+      where: { id: entry.id },
+      include: { receipts: true },
+    });
+    assert.equal(waiting.providerImportKey, null);
+    assert.equal(waiting.receipts.length, 0);
+
+    await setReceiptState(owner.id, entry.id, '2026-12', 'received', {
+      receivedOn: '2026-12-10',
+      expectedUpdatedAt: entry.updatedAt.toISOString(),
+    });
+    const refreshed = await getPluggyProviderPreview(owner.id);
+    const ready = refreshed.transactions.find(({ id }) => id === 'credit');
+    assert.ok(ready);
+    assert.equal(ready.reconciliation, 'review_match');
+    assert.equal(
+      (await importPluggyTransaction(owner.id, confirmation(refreshed, ready)))
+        .result,
+      'linked',
+    );
+
+    const linked = await prisma.entry.findUniqueOrThrow({
+      where: { id: entry.id },
+      include: { receipts: true },
+    });
+    assert.equal(Number(linked.amount), 56.78);
+    assert.equal(linked.date?.toISOString(), entry.date?.toISOString());
+    assert.ok(linked.providerImportKey);
+    assert.equal(linked.receipts.length, 1);
+    assert.equal(Number(linked.receipts[0].amount), 56.78);
+    assert.equal(
+      await prisma.openFinanceImportAudit.count({
+        where: { userId: owner.id, action: 'linked', ledgerId: entry.id },
+      }),
+      1,
     );
   });
 });

@@ -20,11 +20,20 @@ test('only new and single-match movements offer a write action', () => {
     'review_invoice_payment',
     'review_changed',
     'review_recurring',
+    'review_pending_receipt',
     'ambiguous',
     'unknown-status',
   ]) {
     assert.equal(getProviderRowView(status).action, null, status);
   }
+});
+
+test('a pending one-off entry tells the user to confirm receipt before linking', () => {
+  assert.deepEqual(getProviderRowView('review_pending_receipt'), {
+    label:
+      'Entrada avulsa aguardando recebimento: confirme em Entradas e atualize a revisão antes de vincular',
+    action: null,
+  });
 });
 
 test('a possible invoice payment can be imported as another expense', () => {

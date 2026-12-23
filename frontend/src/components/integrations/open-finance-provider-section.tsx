@@ -259,7 +259,10 @@ export function OpenFinanceProviderSection() {
                 const view = getProviderRowView(row.reconciliation);
                 const [year, month, day] = row.date.split('-');
                 const linking = row.reconciliation === 'review_match';
-                const target = linking ? row.candidates[0] : undefined;
+                const pendingReceipt =
+                  row.reconciliation === 'review_pending_receipt';
+                const target =
+                  linking || pendingReceipt ? row.candidates[0] : undefined;
                 const targetText = target?.name
                   ? `${target.kind === 'expense' ? 'despesa' : 'entrada'} “${target.name}”, de ${target.date?.split('-').reverse().join('/')}`
                   : null;
@@ -285,7 +288,9 @@ export function OpenFinanceProviderSection() {
                       </p>
                       {targetText ? (
                         <p className='break-words text-xs text-foreground'>
-                          Será vinculado à {targetText}
+                          {pendingReceipt
+                            ? `Entrada correspondente: ${targetText}`
+                            : `Será vinculado à ${targetText}`}
                         </p>
                       ) : null}
                       {failedRow === row.providerImportKey ? (

@@ -152,6 +152,7 @@ export type ExistingLedgerRecord = {
   cardId: string | null;
   providerImportKey?: string | null;
   providerFingerprint?: string | null;
+  receiptRecorded?: boolean;
   splitAmountsCents?: number[];
   isInvoice?: boolean;
   hasPaymentSplits?: boolean;
@@ -169,6 +170,7 @@ export type ReconciliationStatus =
   | 'review_match'
   | 'review_changed'
   | 'review_recurring'
+  | 'review_pending_receipt'
   | 'ambiguous'
   | 'new';
 
@@ -298,6 +300,16 @@ export function reconcileProviderTransaction(
 
   if (candidates.length > 1)
     return { status: 'ambiguous', candidates: candidatesOf(candidates) };
+  if (
+    candidates.length === 1 &&
+    candidates[0].kind === 'entry' &&
+    !candidates[0].receiptRecorded
+  ) {
+    return {
+      status: 'review_pending_receipt',
+      candidates: candidatesOf(candidates),
+    };
+  }
   if (candidates.length === 1)
     return { status: 'review_match', candidates: candidatesOf(candidates) };
 

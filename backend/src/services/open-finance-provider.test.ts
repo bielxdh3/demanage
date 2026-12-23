@@ -14,6 +14,7 @@ type LedgerRow = {
   voided: boolean;
   amount: number;
   hasPaymentSplits: boolean;
+  receiptRecorded?: boolean;
 };
 
 type Snapshot = {
@@ -131,6 +132,9 @@ function fakeDatabase(rows: LedgerRow[]) {
         date: new Date('2026-12-10T12:00:00.000Z'),
         cardId: null,
         splits: record.hasPaymentSplits ? [{ id: `${record.id}-split` }] : [],
+        receipts: record.receiptRecorded
+          ? [{ id: `${record.id}-receipt` }]
+          : [],
         frequency: record.frequency,
         archivedAt: record.archived
           ? new Date('2026-12-11T12:00:00.000Z')

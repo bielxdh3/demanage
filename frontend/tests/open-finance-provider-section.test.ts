@@ -118,6 +118,24 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
             reconciliation: importedKeys.has('key-3') ? 'duplicate' : 'new',
             candidates: [],
           },
+          {
+            accountId: 'account-1',
+            date: '2026-12-10',
+            description: 'Crédito aguarda confirmação',
+            amount: '56.78',
+            currencyCode: previewCurrencyCode,
+            providerImportKey: 'key-4',
+            fingerprint: 'print-4',
+            reconciliation: 'review_pending_receipt',
+            candidates: [
+              {
+                id: 'entry-1',
+                kind: 'entry',
+                name: 'Entrada manual',
+                date: '2026-12-10',
+              },
+            ],
+          },
         ],
       });
     }
@@ -197,6 +215,22 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
       'the record to be linked is on screen before confirming',
     );
     assert.match(link.getAttribute('aria-label') ?? '', /Farmacia ficticia/);
+    const waitingRow = [
+      ...dom.querySelectorAll('ul[aria-label="Movimentações do banco"] li'),
+    ].find((item) => item.textContent?.includes('Crédito aguarda confirmação'));
+    assert.match(
+      waitingRow?.textContent ?? '',
+      /Entrada avulsa aguardando recebimento: confirme em Entradas e atualize a revisão antes de vincular/,
+    );
+    assert.match(
+      waitingRow?.textContent ?? '',
+      /entrada “Entrada manual”, de 10\/12\/2026/,
+    );
+    assert.equal(
+      waitingRow?.querySelector('button'),
+      null,
+      'a credit is not linked while its entry has no receipt recorded',
+    );
     importFails = true;
     await click('Importar');
     const failed = dom.querySelector('[role="alert"]');

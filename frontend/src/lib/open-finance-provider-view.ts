@@ -25,6 +25,11 @@ const ROW_VIEWS: Record<string, { label: string; action: string | null }> = {
     label: 'Valor igual a uma recorrência ou divisão já registrada',
     action: null,
   },
+  review_pending_receipt: {
+    label:
+      'Entrada avulsa aguardando recebimento: confirme em Entradas e atualize a revisão antes de vincular',
+    action: null,
+  },
   ambiguous: {
     label: 'Mais de um lançamento parecido: confira manualmente',
     action: null,

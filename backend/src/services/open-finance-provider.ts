@@ -305,6 +305,7 @@ async function loadLedger(
       archivedAt: true,
       providerImportKey: true,
       providerFingerprint: true,
+      receipts: { take: 1, select: { id: true } },
     },
   });
   return [
@@ -336,6 +337,7 @@ async function loadLedger(
       cardId: null,
       providerImportKey: entry.providerImportKey,
       providerFingerprint: entry.providerFingerprint,
+      receiptRecorded: entry.receipts.length > 0,
       archivedAt: entry.archivedAt?.toISOString() ?? null,
     })),
   ];
