@@ -279,7 +279,6 @@ test('a confirmation is refused when the shown action no longer applies', async 
         userId: owner.id,
         name: 'Cartão sintético',
         closingDay: 1,
-        dueDay: 10,
       },
     });
     await prisma.openFinanceProviderAccount.updateMany({
