@@ -10,7 +10,10 @@ type Reply = {
 };
 
 /** Synthetic provider: each path answers its queued replies, repeating the last. */
-function fakeProvider(routes: Record<string, Reply[]>) {
+function fakeProvider(
+  routes: Record<string, Reply[]>,
+  afterRequest?: (path: string) => void,
+) {
   const calls: string[] = [];
   const waits: number[] = [];
   let logins = 0;
@@ -30,6 +33,7 @@ function fakeProvider(routes: Record<string, Reply[]>) {
       calls.push(`${url.pathname}${url.search}`);
       const queue = routes[url.pathname] ?? [{ status: 404 }];
       const reply = queue.length > 1 ? queue.shift()! : queue[0]!;
+      afterRequest?.(url.pathname);
       return new Response(JSON.stringify(reply.body ?? {}), {
         status: reply.status ?? 200,
         headers: reply.headers,
@@ -139,9 +143,61 @@ test('a bill outage fails the snapshot instead of hiding invoices', async () => 
 
 test('an unreadable consent date is dropped instead of failing the sync', async () => {
   const { client } = fakeProvider({
-    '/items/synthetic-item': [{ body: { status: 'UPDATED', consentExpiresAt: 'soon' } }],
+    '/items/synthetic-item': [
+      { body: { status: 'UPDATED', consentExpiresAt: 'soon' } },
+    ],
     '/accounts': [{ body: { totalPages: 0, results: [] } }],
   });
   const snapshot = await client.getSnapshot();
   assert.equal(snapshot.item?.consentExpiresAt, null);
+});
+
+test('a snapshot stops before the next account read after its connection changes', async () => {
+  let current = true;
+  const provider = fakeProvider(
+    {
+      '/items/synthetic-item': [{ body: { status: 'UPDATED' } }],
+      '/accounts': [accounts],
+      '/v2/transactions': [noTransactions],
+      '/bills': [{ body: { totalPages: 0, results: [] } }],
+    },
+    (path) => {
+      if (path === '/v2/transactions') current = false;
+    },
+  );
+  await assert.rejects(
+    provider.client.getSnapshot({ shouldContinue: () => current }),
+    (error: unknown) =>
+      error instanceof Error && error.name === 'PluggyRequestCancelledError',
+  );
+  assert.deepEqual(provider.calls, [
+    '/items/synthetic-item',
+    '/accounts?itemId=synthetic-item&page=1&pageSize=500',
+    '/v2/transactions?accountId=bank',
+  ]);
+});
+
+test('a retry stops after the connection changes during provider backoff', async () => {
+  let current = true;
+  const provider = fakeProvider(
+    {
+      '/items/synthetic-item': [{ body: { status: 'UPDATED' } }],
+      '/accounts': [{ status: 429, headers: { 'retry-after': '1' } }, accounts],
+      '/v2/transactions': [noTransactions],
+      '/bills': [{ body: { totalPages: 0, results: [] } }],
+    },
+    (path) => {
+      if (path === '/accounts') current = false;
+    },
+  );
+  await assert.rejects(
+    provider.client.getSnapshot({ shouldContinue: () => current }),
+    (error: unknown) =>
+      error instanceof Error && error.name === 'PluggyRequestCancelledError',
+  );
+  assert.deepEqual(provider.calls, [
+    '/items/synthetic-item',
+    '/accounts?itemId=synthetic-item&page=1&pageSize=500',
+  ]);
+  assert.deepEqual(provider.waits, [1000]);
 });

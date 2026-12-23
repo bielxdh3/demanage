@@ -4,7 +4,11 @@ import '@/test-support/db-env';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { PluggyApiError, type PluggySnapshot } from '@/lib/pluggy-adapter';
+import {
+  PluggyApiError,
+  PluggyRequestCancelledError,
+  type PluggySnapshot,
+} from '@/lib/pluggy-adapter';
 import { prisma } from '@/lib/prisma';
 import {
   setProviderPaused,
@@ -134,11 +138,20 @@ test('resuming while a sync is in flight allows a new provider request', async (
   const firstReadStarted = deferred<void>();
   const pendingFirstRead = deferred<PluggySnapshot>();
   let providerCalls = 0;
-  const fetchSnapshot = async () => {
+  let firstShouldContinue: (() => boolean | Promise<boolean>) | undefined;
+  const fetchSnapshot = async (
+    _since?: string,
+    shouldContinue?: () => boolean | Promise<boolean>,
+  ) => {
     providerCalls += 1;
     if (providerCalls === 1) {
+      firstShouldContinue = shouldContinue;
       firstReadStarted.resolve();
-      return pendingFirstRead.promise;
+      const result = await pendingFirstRead.promise;
+      if (!shouldContinue || !(await shouldContinue())) {
+        throw new PluggyRequestCancelledError();
+      }
+      return result;
     }
     throw new PluggyApiError('Synthetic provider failure', 429);
   };
@@ -155,6 +168,7 @@ test('resuming while a sync is in flight allows a new provider request', async (
 
   try {
     await firstReadStarted.promise;
+    assert.equal(typeof firstShouldContinue, 'function');
     await setProviderPaused(userId, true);
     await setProviderPaused(userId, false);
 
@@ -164,8 +178,21 @@ test('resuming while a sync is in flight allows a new provider request', async (
     });
     assert.equal(providerCalls, 2);
     assert.equal(firstSettled, false);
+    pendingFirstRead.resolve({
+      itemId,
+      accounts: [],
+      transactions: [],
+      bills: [],
+    });
+    assert.deepEqual(await first, { status: 'fresh' });
+    assert.equal(firstSettled, true);
   } finally {
-    pendingFirstRead.reject(new PluggyApiError('Stale provider failure', 500));
+    pendingFirstRead.resolve({
+      itemId,
+      accounts: [],
+      transactions: [],
+      bills: [],
+    });
     await first;
     delegate.findUnique = originalFindUnique;
     delegate.updateMany = originalUpdateMany;

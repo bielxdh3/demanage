@@ -4,11 +4,13 @@ import {
   isOpenFinanceProviderEnabled,
   isOpenFinanceProviderOwner,
   pluggyClientFromEnv,
+  PluggyRequestCancelledError,
   type PluggySnapshot,
 } from '@/lib/pluggy-adapter';
 import { prisma } from '@/lib/prisma';
 import {
   createPluggyProviderPreview,
+  isProviderConnectionVersionCurrent,
   type ProviderConnectionVersion,
   providerFailureOf,
   ProviderSyncAttemptLostError,
@@ -180,8 +182,11 @@ async function reserveProviderSync(
  */
 export async function syncProviderConnection(
   userId: string,
-  fetchSnapshot: (since?: string) => Promise<PluggySnapshot> = (since) =>
-    pluggyClientFromEnv().getSnapshot({ since }),
+  fetchSnapshot: (
+    since?: string,
+    shouldContinue?: () => boolean | Promise<boolean>,
+  ) => Promise<PluggySnapshot> = (since, shouldContinue) =>
+    pluggyClientFromEnv().getSnapshot({ since, shouldContinue }),
 ) {
   const own = await ownItem(userId);
   if (!own) return { status: 'unavailable' as const };
@@ -203,12 +208,19 @@ export async function syncProviderConnection(
     !item,
   );
   if (reservation.status !== 'reserved') return reservation;
+  const expectedVersion = {
+    lastAttemptAt: reservation.attemptAt,
+    connectionRevision: reservation.connectionRevision,
+  };
+  const shouldContinue = () =>
+    isProviderConnectionVersionCurrent(userId, providerItemId, expectedVersion);
 
   try {
     const snapshot = await fetchSnapshot(
       item?.lastSyncedAt
         ? dayKeyInSaoPaulo(new Date(item.lastSyncedAt.getTime() - OVERLAP_MS))
         : undefined,
+      shouldContinue,
     );
     if (snapshot.itemId !== providerItemId) {
       throw new Error('Unexpected provider item');
@@ -217,27 +229,24 @@ export async function syncProviderConnection(
       userId,
       snapshot,
       prisma,
-      {
-        lastAttemptAt: reservation.attemptAt,
-        connectionRevision: reservation.connectionRevision,
-      },
+      expectedVersion,
     );
     const pendingCount = preview.transactions.filter(({ reconciliation }) =>
       ['new', 'review_match', 'needs_card'].includes(reconciliation),
     ).length;
     return { status: 'synced' as const, pendingCount };
   } catch (error) {
-    if (error instanceof ProviderSyncAttemptLostError) {
+    if (
+      error instanceof ProviderSyncAttemptLostError ||
+      error instanceof PluggyRequestCancelledError
+    ) {
       return { status: 'fresh' as const };
     }
     const recorded = await recordProviderFailure(
       userId,
       providerItemId,
       error,
-      {
-        lastAttemptAt: reservation.attemptAt,
-        connectionRevision: reservation.connectionRevision,
-      },
+      expectedVersion,
     );
     if (!recorded) return { status: 'fresh' as const };
     return { status: 'failed' as const, reason: providerFailureOf(error) };

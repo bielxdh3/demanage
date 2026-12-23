@@ -418,7 +418,10 @@ test('late previews do not overwrite a newer sync or connection revision', async
 
   const makeGate = () => ({ started: deferred(), release: deferred() });
   let gate = makeGate();
+  let transactionGate: ReturnType<typeof makeGate> | null = null;
   let accountStatus = 403;
+  let accountResults: Array<{ id: string; type: string }> = [];
+  const providerRequests: string[] = [];
   delegate.findUnique = async () => item;
   delegate.createMany = async ({ data }) => {
     if (item) return { count: 0 };
@@ -470,6 +473,7 @@ test('late previews do not overwrite a newer sync or connection revision', async
     if (url.pathname === '/auth') {
       return Response.json({ apiKey: 'synthetic-api-key' });
     }
+    providerRequests.push(`${url.pathname}${url.search}`);
     if (url.pathname === `/items/${itemId}`) {
       return Response.json({
         status: 'UPDATED',
@@ -482,8 +486,16 @@ test('late previews do not overwrite a newer sync or connection revision', async
       currentGate.started.resolve();
       await currentGate.release.promise;
       return currentStatus === 200
-        ? Response.json({ totalPages: 1, results: [] })
+        ? Response.json({ totalPages: 1, results: accountResults })
         : new Response('{}', { status: currentStatus });
+    }
+    if (url.pathname === '/v2/transactions') {
+      if (transactionGate) {
+        const currentGate = transactionGate;
+        currentGate.started.resolve();
+        await currentGate.release.promise;
+      }
+      return Response.json({ next: null, results: [] });
     }
     throw new Error(`Unexpected provider request: ${url.pathname}`);
   };
@@ -599,8 +611,45 @@ test('late previews do not overwrite a newer sync or connection revision', async
       /A conexão foi atualizada durante a prévia/,
     );
     assert.deepEqual(item, stateAfterPauseSuccess);
+
+    accountStatus = 200;
+    accountResults = [
+      { id: 'first-account', type: 'BANK' },
+      { id: 'second-account', type: 'BANK' },
+    ];
+    providerRequests.length = 0;
+    gate = makeGate();
+    gate.release.resolve();
+    transactionGate = makeGate();
+    const stateBeforeRead: ItemState = {
+      ...initialItem,
+      lastAttemptAt: new Date(0),
+    };
+    item = stateBeforeRead;
+    const stoppedPreview = getPreview(initialItem.userId);
+    previews.push(stoppedPreview);
+    await transactionGate.started.promise;
+
+    const pausedState: ItemState = {
+      ...stateBeforeRead,
+      pausedAt: new Date(),
+      connectionRevision: 1,
+    };
+    item = pausedState;
+    transactionGate.release.resolve();
+
+    await assert.rejects(
+      stoppedPreview,
+      /A conexão foi atualizada durante a prévia/,
+    );
+    assert.deepEqual(
+      providerRequests.filter((path) => path.startsWith('/v2/transactions')),
+      ['/v2/transactions?accountId=first-account'],
+    );
+    assert.deepEqual(item, pausedState);
   } finally {
     gate.release.resolve();
+    transactionGate?.release.resolve();
     await Promise.allSettled(previews);
     delegate.findUnique = originalFindUnique;
     delegate.createMany = originalCreateMany;

@@ -20,6 +20,7 @@ import {
   PluggyApiError,
   pluggyClientFromEnv,
   type PluggyRecord,
+  PluggyRequestCancelledError,
   type PluggySnapshot,
 } from '@/lib/pluggy-adapter';
 import { prisma } from '@/lib/prisma';
@@ -68,10 +69,38 @@ export class ProviderSyncAttemptLostError extends Error {
   }
 }
 
+const PREVIEW_INVALIDATED_MESSAGE =
+  'A conexão foi atualizada durante a prévia. Atualize e tente novamente.';
+
 export type ProviderConnectionVersion = {
   lastAttemptAt: Date | null;
   connectionRevision: number;
 };
+
+export async function isProviderConnectionVersionCurrent(
+  userId: string,
+  providerItemId: string,
+  expectedVersion: ProviderConnectionVersion | null,
+) {
+  const item = await prisma.openFinanceProviderItem.findUnique({
+    where: { providerItemId },
+    select: {
+      userId: true,
+      pausedAt: true,
+      lastAttemptAt: true,
+      connectionRevision: true,
+    },
+  });
+  if (expectedVersion === null) return item === null;
+  return Boolean(
+    item &&
+    item.userId === userId &&
+    !item.pausedAt &&
+    item.connectionRevision === expectedVersion.connectionRevision &&
+    (item.lastAttemptAt?.getTime() ?? null) ===
+      (expectedVersion.lastAttemptAt?.getTime() ?? null),
+  );
+}
 
 /** Short reason code for a failed read; never carries provider payloads. */
 export function providerFailureOf(error: unknown) {
@@ -270,8 +299,18 @@ export async function getPluggyProviderPreview(userId: string) {
 
   let snapshot: Awaited<ReturnType<typeof client.getSnapshot>>;
   try {
-    snapshot = await client.getSnapshot();
+    snapshot = await client.getSnapshot({
+      shouldContinue: () =>
+        isProviderConnectionVersionCurrent(
+          userId,
+          configuredItemId,
+          expectedVersion,
+        ),
+    });
   } catch (error) {
+    if (error instanceof PluggyRequestCancelledError) {
+      throw conflict(PREVIEW_INVALIDATED_MESSAGE);
+    }
     await recordProviderFailure(
       userId,
       configuredItemId,
@@ -296,9 +335,7 @@ export async function getPluggyProviderPreview(userId: string) {
     );
   } catch (error) {
     if (error instanceof ProviderSyncAttemptLostError) {
-      throw conflict(
-        'A conexão foi atualizada durante a prévia. Atualize e tente novamente.',
-      );
+      throw conflict(PREVIEW_INVALIDATED_MESSAGE);
     }
     throw error;
   }

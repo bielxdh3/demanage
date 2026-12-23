@@ -1,4 +1,5 @@
 type Fetcher = typeof fetch;
+type ShouldContinue = () => boolean | Promise<boolean>;
 
 export type PluggyAccount = {
   id: string;
@@ -50,6 +51,13 @@ export class PluggyApiError extends Error {
   ) {
     super(message);
     this.name = 'PluggyApiError';
+  }
+}
+
+export class PluggyRequestCancelledError extends Error {
+  constructor() {
+    super('Pluggy read invalidated by a connection change');
+    this.name = 'PluggyRequestCancelledError';
   }
 }
 
@@ -164,9 +172,13 @@ export function createPluggyClient(config: PluggyClientConfig) {
     path: string,
     key?: string,
     body?: unknown,
+    shouldContinue?: ShouldContinue,
   ): Promise<unknown> {
     let response: Response;
     for (let attempt = 1; ; attempt += 1) {
+      if (shouldContinue && !(await shouldContinue())) {
+        throw new PluggyRequestCancelledError();
+      }
       try {
         response = await fetcher(`${baseUrl}${path}`, {
           method: body === undefined ? 'GET' : 'POST',
@@ -200,15 +212,20 @@ export function createPluggyClient(config: PluggyClientConfig) {
     }
   }
 
-  async function getApiKey(): Promise<string> {
+  async function getApiKey(shouldContinue?: ShouldContinue): Promise<string> {
     if (apiKey && apiKeyExpiresAt > now()) return apiKey;
     if (!apiKeyRequest) {
       apiKeyRequest = (async () => {
         const response = objectOf(
-          await request('/auth', undefined, {
-            clientId: config.clientId,
-            clientSecret: config.clientSecret,
-          }),
+          await request(
+            '/auth',
+            undefined,
+            {
+              clientId: config.clientId,
+              clientSecret: config.clientSecret,
+            },
+            shouldContinue,
+          ),
         );
         if (typeof response.apiKey !== 'string' || !response.apiKey) {
           throw new PluggyApiError('Pluggy authentication failed');
@@ -223,22 +240,32 @@ export function createPluggyClient(config: PluggyClientConfig) {
     return apiKeyRequest;
   }
 
-  async function get<T>(path: string): Promise<T> {
-    const key = await getApiKey();
+  async function get<T>(
+    path: string,
+    shouldContinue?: ShouldContinue,
+  ): Promise<T> {
+    const key = await getApiKey(shouldContinue);
     try {
-      return (await request(path, key)) as T;
+      return (await request(path, key, undefined, shouldContinue)) as T;
     } catch (error) {
       if (!(error instanceof PluggyApiError) || error.status !== 401)
         throw error;
       // The key can be revoked before its local expiry.
       if (apiKey === key) apiKey = null;
-      return (await request(path, await getApiKey())) as T;
+      return (await request(
+        path,
+        await getApiKey(shouldContinue),
+        undefined,
+        shouldContinue,
+      )) as T;
     }
   }
 
-  async function getItem(): Promise<PluggyItemState> {
+  async function getItem(
+    shouldContinue?: ShouldContinue,
+  ): Promise<PluggyItemState> {
     const item = objectOf(
-      await get(`/items/${encodeURIComponent(config.itemId)}`),
+      await get(`/items/${encodeURIComponent(config.itemId)}`, shouldContinue),
     );
     const text = (value: unknown) => (typeof value === 'string' ? value : null);
     return {
@@ -251,7 +278,9 @@ export function createPluggyClient(config: PluggyClientConfig) {
     };
   }
 
-  async function getAccounts(): Promise<PluggyAccount[]> {
+  async function getAccounts(
+    shouldContinue?: ShouldContinue,
+  ): Promise<PluggyAccount[]> {
     const results: PluggyAccount[] = [];
     for (let page = 1; page <= MAX_PAGES; page += 1) {
       const query = new URLSearchParams({
@@ -260,7 +289,7 @@ export function createPluggyClient(config: PluggyClientConfig) {
         pageSize: String(PAGE_SIZE),
       });
       const response = accountPageOf(
-        await get(`/accounts?${query.toString()}`),
+        await get(`/accounts?${query.toString()}`, shouldContinue),
       );
       results.push(...response.results);
       if (page >= response.totalPages) return results;
@@ -271,6 +300,7 @@ export function createPluggyClient(config: PluggyClientConfig) {
   async function getTransactions(
     accountId: string,
     dateFrom?: string,
+    shouldContinue?: ShouldContinue,
   ): Promise<PluggyRecord[]> {
     const results: PluggyRecord[] = [];
     const initialQuery = new URLSearchParams({
@@ -281,7 +311,9 @@ export function createPluggyClient(config: PluggyClientConfig) {
     const cursors = new Set<string>();
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const response = cursorPageOf<PluggyRecord>(await get(path));
+      const response = cursorPageOf<PluggyRecord>(
+        await get(path, shouldContinue),
+      );
       results.push(...response.results);
       if (response.next === null) return results;
       if (
@@ -299,7 +331,10 @@ export function createPluggyClient(config: PluggyClientConfig) {
     );
   }
 
-  async function getBills(accountId: string): Promise<PluggyRecord[]> {
+  async function getBills(
+    accountId: string,
+    shouldContinue?: ShouldContinue,
+  ): Promise<PluggyRecord[]> {
     const results: PluggyRecord[] = [];
     for (let page = 1; page <= MAX_PAGES; page += 1) {
       const query = new URLSearchParams({
@@ -308,7 +343,7 @@ export function createPluggyClient(config: PluggyClientConfig) {
         pageSize: String(PAGE_SIZE),
       });
       const response = resultPageOf<PluggyRecord>(
-        await get(`/bills?${query.toString()}`),
+        await get(`/bills?${query.toString()}`, shouldContinue),
       );
       results.push(...response.results);
       if (page >= response.totalPages) return results;
@@ -317,11 +352,17 @@ export function createPluggyClient(config: PluggyClientConfig) {
   }
 
   async function getSnapshot(
-    options: { since?: string } = {},
+    options: { since?: string; shouldContinue?: ShouldContinue } = {},
   ): Promise<PluggySnapshot> {
     // Item state is informative: failing to read it must not block the data.
-    const item = await getItem().catch(() => null);
-    const accounts = await getAccounts();
+    let item: PluggyItemState | null;
+    try {
+      item = await getItem(options.shouldContinue);
+    } catch (error) {
+      if (error instanceof PluggyRequestCancelledError) throw error;
+      item = null;
+    }
+    const accounts = await getAccounts(options.shouldContinue);
     const transactions: PluggyAccountRecords<PluggyRecord>[] = [];
     const bills: PluggyAccountRecords<PluggyRecord>[] = [];
     const billsUnavailable: string[] = [];
@@ -329,13 +370,17 @@ export function createPluggyClient(config: PluggyClientConfig) {
     for (const account of accounts) {
       transactions.push({
         accountId: account.id,
-        records: await getTransactions(account.id, options.since),
+        records: await getTransactions(
+          account.id,
+          options.since,
+          options.shouldContinue,
+        ),
       });
       if (account.type === 'CREDIT') {
         try {
           bills.push({
             accountId: account.id,
-            records: await getBills(account.id),
+            records: await getBills(account.id, options.shouldContinue),
           });
         } catch (error) {
           if (
