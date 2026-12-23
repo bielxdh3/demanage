@@ -9,8 +9,8 @@ import {
 import { prisma } from '@/lib/prisma';
 import {
   createPluggyProviderPreview,
-  ProviderSyncAttemptLostError,
   providerFailureOf,
+  ProviderSyncAttemptLostError,
   recordProviderFailure,
 } from '@/services/open-finance-provider';
 
