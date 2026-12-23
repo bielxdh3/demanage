@@ -49,3 +49,16 @@ test('documents a fictitious Virki issuer, never a real deployment', () => {
     assert.match(text, /VIRKI_ISSUER="https:\/\/virki\.example\.com"/, file);
   }
 });
+
+test('forwards the Virki variables to the production compose backend', () => {
+  const root = resolve(__dirname, '../../..');
+  const compose = readFileSync(resolve(root, 'docker-compose.prod.yml'), 'utf8');
+  const backend = compose.split(/^ {2}frontend:/m)[0] ?? '';
+  const example = readFileSync(resolve(root, 'selfhost.env.example'), 'utf8');
+  for (const name of ['ISSUER', 'CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URI']) {
+    const key = `VIRKI_${name}`;
+    // Vazio por padrão: o recurso continua desligado.
+    assert.ok(backend.includes(`${key}: \${${key}:-}`), key);
+    assert.match(example, new RegExp(`^# ${key}=`, 'm'), key);
+  }
+});
