@@ -48,7 +48,9 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [virkiEnabled, setVirkiEnabled] = useState(false);
   const [virkiGoogleHintEnabled, setVirkiGoogleHintEnabled] = useState(false);
-  const [virkiStarting, setVirkiStarting] = useState(false);
+  const [virkiStarting, setVirkiStarting] = useState<'virki' | 'google' | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
 
   const virkiResult = new URLSearchParams(location.search).get('virki');
@@ -137,7 +139,7 @@ export function LoginPage() {
 
   async function handleVirkiLogin(idpHint?: 'google') {
     setError(null);
-    setVirkiStarting(true);
+    setVirkiStarting(idpHint ? 'google' : 'virki');
     try {
       const { data } = await api.post<{ authorizationUrl: string }>(
         '/auth/virki/start',
@@ -152,7 +154,7 @@ export function LoginPage() {
       setError(message);
       toast.error(message);
     } finally {
-      setVirkiStarting(false);
+      setVirkiStarting(null);
     }
   }
 
@@ -220,10 +222,12 @@ export function LoginPage() {
                 type='button'
                 variant='outline'
                 className='w-full'
-                disabled={submitting || virkiStarting}
+                disabled={submitting || virkiStarting !== null}
                 onClick={() => void handleVirkiLogin()}
               >
-                {virkiStarting ? <Spinner data-icon='inline-start' /> : null}
+                {virkiStarting === 'virki' ? (
+                  <Spinner data-icon='inline-start' />
+                ) : null}
                 Entrar com Virki
               </Button>
               {virkiGoogleHintEnabled ? (
@@ -231,10 +235,12 @@ export function LoginPage() {
                   type='button'
                   variant='outline'
                   className='w-full'
-                  disabled={submitting || virkiStarting}
+                  disabled={submitting || virkiStarting !== null}
                   onClick={() => void handleVirkiLogin('google')}
                 >
-                  {virkiStarting ? <Spinner data-icon='inline-start' /> : null}
+                  {virkiStarting === 'google' ? (
+                    <Spinner data-icon='inline-start' />
+                  ) : null}
                   Entrar com Google (via Virki)
                 </Button>
               ) : null}
@@ -246,7 +252,7 @@ export function LoginPage() {
           <Button
             type='submit'
             className='w-full'
-            disabled={submitting || virkiStarting}
+            disabled={submitting || virkiStarting !== null}
           >
             {submitting ? <Spinner data-icon='inline-start' /> : null}
             Entrar

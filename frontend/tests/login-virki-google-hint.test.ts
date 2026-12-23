@@ -50,6 +50,8 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
   const startBodies: unknown[] = [];
   let status = { enabled: false, googleHintEnabled: true };
   let redirectedTo: string | undefined;
+  let delayNextStart = false;
+  let releasePendingStart: (() => void) | undefined;
   Object.defineProperty(browser.location, 'assign', {
     configurable: true,
     value: (url: string) => {
@@ -80,6 +82,18 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
       startBodies.push(
         typeof config.data === 'string' ? JSON.parse(config.data) : config.data,
       );
+      if (delayNextStart) {
+        delayNextStart = false;
+        return new Promise((resolve) => {
+          releasePendingStart = () =>
+            resolve(
+              response({
+                authorizationUrl:
+                  'https://virki.test/authorize?state=synthetic-state',
+              }),
+            );
+        });
+      }
       return response({
         authorizationUrl:
           'https://virki.test/authorize?state=synthetic-state',
@@ -150,20 +164,43 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         assert.equal(googleButton.type, 'button');
         assert.ok(googleButton.classList.contains('w-full'));
 
-        await act(async () => {
-          googleButton.click();
+        const clickAndResolve = async (
+          selectedButton: HTMLButtonElement,
+          otherButton: HTMLButtonElement,
+        ) => {
+          delayNextStart = true;
+          act(() => selectedButton.click());
           await new Promise<void>((resolve) => setImmediate(resolve));
-        });
+          const selectedShowsSpinner = Boolean(
+            selectedButton.querySelector('[data-slot="spinner"]'),
+          );
+          const otherShowsSpinner = Boolean(
+            otherButton.querySelector('[data-slot="spinner"]'),
+          );
+          const bothButtonsDisabled =
+            selectedButton.disabled && otherButton.disabled;
+
+          const release = releasePendingStart;
+          assert.ok(release);
+          await act(async () => {
+            release();
+            await new Promise<void>((resolve) => setImmediate(resolve));
+          });
+          releasePendingStart = undefined;
+
+          assert.equal(selectedShowsSpinner, true);
+          assert.equal(otherShowsSpinner, false);
+          assert.equal(bothButtonsDisabled, true);
+        };
+
+        await clickAndResolve(googleButton, virkiButton);
         assert.deepEqual(startBodies, [{ idpHint: 'google' }]);
         assert.equal(
           redirectedTo,
           'https://virki.test/authorize?state=synthetic-state',
         );
 
-        await act(async () => {
-          virkiButton.click();
-          await new Promise<void>((resolve) => setImmediate(resolve));
-        });
+        await clickAndResolve(virkiButton, googleButton);
         assert.deepEqual(startBodies, [{ idpHint: 'google' }, {}]);
       }
 
