@@ -171,7 +171,7 @@ test('simultaneous syncs cannot let a late failure replace a successful read', a
       if (initialReadCount === 2) releaseInitialReads();
       await initialReads;
       return item;
-    }) as typeof prisma.openFinanceProviderItem.findUnique;
+    }) as unknown as typeof prisma.openFinanceProviderItem.findUnique;
 
     let providerCalls = 0;
     let releaseLateFailure!: (error: unknown) => void;
