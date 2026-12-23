@@ -1,0 +1,157 @@
+import { conflict, notFound } from '@/http/errors';
+import { dayKeyInSaoPaulo } from '@/lib/civil-date';
+import {
+  isOpenFinanceProviderEnabled,
+  isOpenFinanceProviderOwner,
+  pluggyClientFromEnv,
+  type PluggySnapshot,
+} from '@/lib/pluggy-adapter';
+import { prisma } from '@/lib/prisma';
+import {
+  createPluggyProviderPreview,
+  providerFailureOf,
+  recordProviderFailure,
+} from '@/services/open-finance-provider';
+
+const MIN_SYNC_INTERVAL_MS = 60 * 60 * 1000;
+// Re-reads a week so movements posted late or changed by the bank show up.
+const OVERLAP_MS = 7 * 24 * 60 * 60 * 1000;
+
+function configuredItemId(userId: string) {
+  if (!isOpenFinanceProviderEnabled() || !isOpenFinanceProviderOwner(userId)) {
+    return null;
+  }
+  return process.env.PLUGGY_ITEM_ID?.trim() || null;
+}
+
+/** The caller's item row, or null when the caller cannot use this connection. */
+async function ownItem(userId: string) {
+  const providerItemId = configuredItemId(userId);
+  if (!providerItemId) return null;
+  const item = await prisma.openFinanceProviderItem.findUnique({
+    where: { providerItemId },
+  });
+  if (item && item.userId !== userId) return null;
+  return { providerItemId, item };
+}
+
+export async function getProviderConnection(userId: string) {
+  const own = await ownItem(userId);
+  if (!own) return { available: false as const };
+  const { item } = own;
+  return {
+    available: true as const,
+    paused: Boolean(item?.pausedAt),
+    lastSyncedAt: item?.lastSyncedAt?.toISOString() ?? null,
+    lastAttemptAt: item?.lastAttemptAt?.toISOString() ?? null,
+    lastError: item?.lastError ?? null,
+    itemStatus: item?.itemStatus ?? null,
+    consentExpiresAt: item?.consentExpiresAt?.toISOString() ?? null,
+    consentExpired: Boolean(
+      item?.consentExpiresAt && item.consentExpiresAt.getTime() < Date.now(),
+    ),
+    billsUnavailable: item?.billsUnavailable ?? false,
+    pendingCount: item?.pendingCount ?? 0,
+  };
+}
+
+async function writeConnection(
+  userId: string,
+  action: 'paused' | 'resumed' | 'disconnected',
+) {
+  const own = await ownItem(userId);
+  if (!own) throw notFound('Conexão Open Finance não encontrada');
+  const { providerItemId } = own;
+  const data = {
+    pausedAt: action === 'resumed' ? null : new Date(),
+    ...(action === 'disconnected'
+      ? {
+          lastSyncedAt: null,
+          lastAttemptAt: null,
+          lastError: null,
+          itemStatus: null,
+          consentExpiresAt: null,
+          billsUnavailable: false,
+          pendingCount: 0,
+        }
+      : {}),
+  };
+  await prisma.$transaction(async (tx) => {
+    const saved = await tx.openFinanceProviderItem.upsert({
+      where: { providerItemId },
+      create: { userId, providerItemId, ...data },
+      update: data,
+    });
+    if (saved.userId !== userId) {
+      throw conflict('Este item já está vinculado a outro usuário');
+    }
+    // Removal forgets accounts and card links; ledger and audit stay.
+    if (action === 'disconnected') {
+      await tx.openFinanceProviderAccount.deleteMany({
+        where: { userId, providerItemId },
+      });
+    }
+    await tx.openFinanceImportAudit.create({
+      data: {
+        userId,
+        providerItemId,
+        providerImportKey: 'connection',
+        action,
+      },
+    });
+  });
+  return getProviderConnection(userId);
+}
+
+export function setProviderPaused(userId: string, paused: boolean) {
+  return writeConnection(userId, paused ? 'paused' : 'resumed');
+}
+
+export function removeProviderConnection(userId: string) {
+  return writeConnection(userId, 'disconnected');
+}
+
+/**
+ * Daily read of the provider: records status and suggestions, never writes the
+ * ledger. Importing stays a reviewed, row by row action.
+ */
+export async function syncProviderConnection(
+  userId: string,
+  fetchSnapshot: (since?: string) => Promise<PluggySnapshot> = (since) =>
+    pluggyClientFromEnv().getSnapshot({ since }),
+) {
+  const own = await ownItem(userId);
+  if (!own) return { status: 'unavailable' as const };
+  const { providerItemId, item } = own;
+  if (item?.pausedAt) return { status: 'paused' as const };
+  if (
+    !item?.lastError &&
+    item?.lastAttemptAt &&
+    Date.now() - item.lastAttemptAt.getTime() < MIN_SYNC_INTERVAL_MS
+  ) {
+    return { status: 'fresh' as const };
+  }
+
+  try {
+    const snapshot = await fetchSnapshot(
+      item?.lastSyncedAt
+        ? dayKeyInSaoPaulo(new Date(item.lastSyncedAt.getTime() - OVERLAP_MS))
+        : undefined,
+    );
+    if (snapshot.itemId !== providerItemId) {
+      throw new Error('Unexpected provider item');
+    }
+    const preview = await createPluggyProviderPreview(userId, snapshot);
+    const pendingCount = preview.transactions.filter(({ reconciliation }) =>
+      ['new', 'review_match', 'needs_card'].includes(reconciliation),
+    ).length;
+    await prisma.openFinanceProviderItem.update({
+      where: { providerItemId },
+      data: { pendingCount },
+    });
+    return { status: 'synced' as const, pendingCount };
+  } catch (error) {
+    await recordProviderFailure(userId, providerItemId, error);
+    return { status: 'failed' as const, reason: providerFailureOf(error) };
+  }
+}

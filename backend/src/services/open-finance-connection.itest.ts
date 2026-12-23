@@ -1,0 +1,192 @@
+import '@/test-support/require-disposable-database';
+
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+
+import { PluggyApiError, type PluggySnapshot } from '@/lib/pluggy-adapter';
+import { prisma } from '@/lib/prisma';
+import {
+  getProviderConnection,
+  removeProviderConnection,
+  setProviderPaused,
+  syncProviderConnection,
+} from '@/services/open-finance-connection';
+import {
+  createPluggyProviderPreview,
+  getPluggyProviderPreview,
+} from '@/services/open-finance-provider';
+
+function snapshot(itemId: string): PluggySnapshot {
+  return {
+    itemId,
+    accounts: [{ id: 'bank', type: 'BANK' }],
+    transactions: [
+      {
+        accountId: 'bank',
+        records: [
+          {
+            id: 'tx-1',
+            type: 'DEBIT',
+            amount: -12.5,
+            date: '2026-12-20',
+            currencyCode: 'BRL',
+            status: 'POSTED',
+            description: 'Synthetic market',
+          },
+        ],
+      },
+    ],
+    bills: [],
+    item: {
+      status: 'UPDATED',
+      lastUpdatedAt: '2026-12-21T10:00:00.000Z',
+      consentExpiresAt: '2000-01-01T00:00:00.000Z',
+    },
+    billsUnavailable: [],
+  };
+}
+
+async function withOwner(
+  run: (userId: string, itemId: string) => Promise<void>,
+) {
+  const user = await prisma.user.create({
+    data: {
+      name: 'Synthetic connection owner',
+      email: `open-finance-connection-${randomUUID()}@example.invalid`,
+      passwordHash: 'test-only-not-a-login-hash',
+    },
+  });
+  const itemId = `item-${randomUUID()}`;
+  const names = [
+    'OPEN_FINANCE_ENABLED',
+    'OPEN_FINANCE_USER_ID',
+    'PLUGGY_ITEM_ID',
+  ];
+  const previous = names.map((name) => process.env[name]);
+  process.env.OPEN_FINANCE_ENABLED = 'true';
+  process.env.OPEN_FINANCE_USER_ID = user.id;
+  process.env.PLUGGY_ITEM_ID = itemId;
+  try {
+    await run(user.id, itemId);
+  } finally {
+    names.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name];
+      else process.env[name] = previous[index];
+    });
+    await prisma.user.delete({ where: { id: user.id } });
+  }
+}
+
+test('other users and a disabled flag see no connection and sync nothing', async () => {
+  await withOwner(async (userId) => {
+    const never = async () => assert.fail('the provider must not be called');
+    assert.deepEqual(await getProviderConnection('someone-else'), {
+      available: false,
+    });
+    assert.deepEqual(await syncProviderConnection('someone-else', never), {
+      status: 'unavailable',
+    });
+    process.env.OPEN_FINANCE_ENABLED = 'false';
+    assert.deepEqual(await syncProviderConnection(userId, never), {
+      status: 'unavailable',
+    });
+  });
+});
+
+test('the daily sync is incremental, reports consent and writes no ledger row', async () => {
+  await withOwner(async (userId, itemId) => {
+    const windows: Array<string | undefined> = [];
+    const fetchSnapshot = async (since?: string) => {
+      windows.push(since);
+      return snapshot(itemId);
+    };
+    const first = await syncProviderConnection(userId, fetchSnapshot);
+    assert.deepEqual(first, { status: 'synced', pendingCount: 1 });
+
+    // Within the minimum interval nothing is requested again.
+    assert.deepEqual(await syncProviderConnection(userId, fetchSnapshot), {
+      status: 'fresh',
+    });
+
+    await prisma.openFinanceProviderItem.update({
+      where: { providerItemId: itemId },
+      data: {
+        lastAttemptAt: new Date('2026-12-20T12:00:00.000Z'),
+        lastSyncedAt: new Date('2026-12-20T12:00:00.000Z'),
+      },
+    });
+    await syncProviderConnection(userId, fetchSnapshot);
+    assert.deepEqual(windows, [undefined, '2026-12-13']);
+
+    const state = await getProviderConnection(userId);
+    assert.ok(state.available);
+    assert.equal(state.pendingCount, 1);
+    assert.equal(state.consentExpired, true);
+    assert.equal(state.lastError, null);
+    assert.equal(await prisma.expense.count({ where: { userId } }), 0);
+  });
+});
+
+test('a provider failure is recorded without erasing the last good sync', async () => {
+  await withOwner(async (userId, itemId) => {
+    await syncProviderConnection(userId, async () => snapshot(itemId));
+    const before = await getProviderConnection(userId);
+    await prisma.openFinanceProviderItem.update({
+      where: { providerItemId: itemId },
+      data: { lastAttemptAt: new Date(0) },
+    });
+
+    const result = await syncProviderConnection(userId, async () => {
+      throw new PluggyApiError('Pluggy request failed', 429);
+    });
+    assert.deepEqual(result, { status: 'failed', reason: 'rate_limited' });
+
+    const after = await getProviderConnection(userId);
+    assert.ok(before.available && after.available);
+    assert.equal(after.lastError, 'rate_limited');
+    assert.equal(after.lastSyncedAt, before.lastSyncedAt);
+  });
+});
+
+test('pausing blocks every read of the provider, removal keeps the ledger', async () => {
+  await withOwner(async (userId, itemId) => {
+    await syncProviderConnection(userId, async () => snapshot(itemId));
+    await prisma.expense.create({
+      data: {
+        userId,
+        name: 'Imported earlier',
+        amount: 12.5,
+        category: 'outro',
+        frequency: 'unica',
+        providerImportKey: 'pluggy:synthetic',
+      },
+    });
+
+    await setProviderPaused(userId, true);
+    const never = async () => assert.fail('the provider must not be called');
+    assert.deepEqual(await syncProviderConnection(userId, never), {
+      status: 'paused',
+    });
+    await assert.rejects(getPluggyProviderPreview(userId), /pausada/);
+    // A snapshot already held by the server is refused too.
+    await assert.rejects(
+      createPluggyProviderPreview(userId, snapshot(itemId)),
+      /pausada/,
+    );
+
+    await removeProviderConnection(userId);
+    const removed = await getProviderConnection(userId);
+    assert.ok(removed.available);
+    assert.equal(removed.paused, true);
+    assert.equal(removed.lastSyncedAt, null);
+    assert.equal(
+      await prisma.openFinanceProviderAccount.count({ where: { userId } }),
+      0,
+    );
+    assert.equal(await prisma.expense.count({ where: { userId } }), 1);
+
+    await setProviderPaused(userId, false);
+    await createPluggyProviderPreview(userId, snapshot(itemId));
+  });
+});

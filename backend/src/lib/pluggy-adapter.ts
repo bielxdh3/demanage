@@ -21,6 +21,16 @@ export type PluggySnapshot = {
   accounts: PluggyAccount[];
   transactions: PluggyAccountRecords<PluggyRecord>[];
   bills: PluggyAccountRecords<PluggyRecord>[];
+  /** Connection state reported by the provider; null when it cannot be read. */
+  item?: PluggyItemState | null;
+  /** Credit accounts whose connector does not offer bills. */
+  billsUnavailable?: string[];
+};
+
+export type PluggyItemState = {
+  status: string | null;
+  lastUpdatedAt: string | null;
+  consentExpiresAt: string | null;
 };
 
 export type PluggyClientConfig = {
@@ -30,6 +40,7 @@ export type PluggyClientConfig = {
   baseUrl?: string;
   fetcher?: Fetcher;
   now?: () => number;
+  sleep?: (ms: number) => Promise<unknown>;
 };
 
 export class PluggyApiError extends Error {
@@ -46,6 +57,15 @@ const API_BASE_URL = 'https://api.pluggy.ai';
 const API_KEY_TTL_MS = 110 * 60 * 1000;
 const PAGE_SIZE = 500;
 const MAX_PAGES = 10_000;
+const MAX_ATTEMPTS = 3;
+const MAX_WAIT_MS = 10_000;
+const NO_BILLS_STATUSES = [400, 403, 404];
+
+function retryDelayMs(response: Response, attempt: number) {
+  const seconds = Number(response.headers.get('retry-after'));
+  const delay = seconds > 0 ? seconds * 1000 : 1000 * attempt;
+  return Math.min(delay, MAX_WAIT_MS);
+}
 
 function objectOf(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -124,6 +144,9 @@ function cursorPageOf<T extends PluggyRecord>(
 export function createPluggyClient(config: PluggyClientConfig) {
   const fetcher = config.fetcher ?? fetch;
   const now = config.now ?? Date.now;
+  const sleep =
+    config.sleep ??
+    ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const baseUrl = (config.baseUrl ?? API_BASE_URL).replace(/\/$/, '');
   if (
     !config.clientId.trim() ||
@@ -143,19 +166,26 @@ export function createPluggyClient(config: PluggyClientConfig) {
     body?: unknown,
   ): Promise<unknown> {
     let response: Response;
-    try {
-      response = await fetcher(`${baseUrl}${path}`, {
-        method: body === undefined ? 'GET' : 'POST',
-        headers: {
-          accept: 'application/json',
-          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-          ...(key ? { 'X-API-KEY': key } : {}),
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(15_000),
-      });
-    } catch {
-      throw new PluggyApiError('Pluggy is unavailable');
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        response = await fetcher(`${baseUrl}${path}`, {
+          method: body === undefined ? 'GET' : 'POST',
+          headers: {
+            accept: 'application/json',
+            ...(body === undefined
+              ? {}
+              : { 'content-type': 'application/json' }),
+            ...(key ? { 'X-API-KEY': key } : {}),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          signal: AbortSignal.timeout(15_000),
+        });
+      } catch {
+        throw new PluggyApiError('Pluggy is unavailable');
+      }
+      const transient = response.status === 429 || response.status >= 500;
+      if (!transient || attempt >= MAX_ATTEMPTS) break;
+      await sleep(retryDelayMs(response, attempt));
     }
 
     if (!response.ok)
@@ -194,7 +224,28 @@ export function createPluggyClient(config: PluggyClientConfig) {
   }
 
   async function get<T>(path: string): Promise<T> {
-    return (await request(path, await getApiKey())) as T;
+    const key = await getApiKey();
+    try {
+      return (await request(path, key)) as T;
+    } catch (error) {
+      if (!(error instanceof PluggyApiError) || error.status !== 401)
+        throw error;
+      // The key can be revoked before its local expiry.
+      if (apiKey === key) apiKey = null;
+      return (await request(path, await getApiKey())) as T;
+    }
+  }
+
+  async function getItem(): Promise<PluggyItemState> {
+    const item = objectOf(
+      await get(`/items/${encodeURIComponent(config.itemId)}`),
+    );
+    const text = (value: unknown) => (typeof value === 'string' ? value : null);
+    return {
+      status: text(item.status),
+      lastUpdatedAt: text(item.lastUpdatedAt),
+      consentExpiresAt: text(item.consentExpiresAt),
+    };
   }
 
   async function getAccounts(): Promise<PluggyAccount[]> {
@@ -214,9 +265,15 @@ export function createPluggyClient(config: PluggyClientConfig) {
     throw new PluggyApiError('Pluggy account pagination exceeded its limit');
   }
 
-  async function getTransactions(accountId: string): Promise<PluggyRecord[]> {
+  async function getTransactions(
+    accountId: string,
+    dateFrom?: string,
+  ): Promise<PluggyRecord[]> {
     const results: PluggyRecord[] = [];
-    const initialQuery = new URLSearchParams({ accountId });
+    const initialQuery = new URLSearchParams({
+      accountId,
+      ...(dateFrom ? { dateFrom } : {}),
+    });
     let path = `/v2/transactions?${initialQuery.toString()}`;
     const cursors = new Set<string>();
 
@@ -256,25 +313,46 @@ export function createPluggyClient(config: PluggyClientConfig) {
     throw new PluggyApiError('Pluggy bill pagination exceeded its limit');
   }
 
-  async function getSnapshot(): Promise<PluggySnapshot> {
+  async function getSnapshot(
+    options: { since?: string } = {},
+  ): Promise<PluggySnapshot> {
+    // Item state is informative: failing to read it must not block the data.
+    const item = await getItem().catch(() => null);
     const accounts = await getAccounts();
     const transactions: PluggyAccountRecords<PluggyRecord>[] = [];
     const bills: PluggyAccountRecords<PluggyRecord>[] = [];
+    const billsUnavailable: string[] = [];
 
     for (const account of accounts) {
       transactions.push({
         accountId: account.id,
-        records: await getTransactions(account.id),
+        records: await getTransactions(account.id, options.since),
       });
       if (account.type === 'CREDIT') {
-        bills.push({
-          accountId: account.id,
-          records: await getBills(account.id),
-        });
+        try {
+          bills.push({
+            accountId: account.id,
+            records: await getBills(account.id),
+          });
+        } catch (error) {
+          if (
+            !(error instanceof PluggyApiError) ||
+            !NO_BILLS_STATUSES.includes(error.status ?? 0)
+          )
+            throw error;
+          billsUnavailable.push(account.id);
+        }
       }
     }
 
-    return { itemId: config.itemId, accounts, transactions, bills };
+    return {
+      itemId: config.itemId,
+      accounts,
+      transactions,
+      bills,
+      item,
+      billsUnavailable,
+    };
   }
 
   return { getAccounts, getTransactions, getBills, getSnapshot };

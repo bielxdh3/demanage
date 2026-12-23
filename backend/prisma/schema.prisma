@@ -291,6 +291,13 @@ model OpenFinanceProviderItem {
   userId         String
   providerItemId String    @unique
   lastSyncedAt   DateTime?
+  lastAttemptAt  DateTime?
+  lastError      String?   @db.VarChar(32)
+  itemStatus     String?
+  consentExpiresAt DateTime?
+  billsUnavailable Boolean @default(false)
+  pendingCount   Int       @default(0)
+  pausedAt       DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)

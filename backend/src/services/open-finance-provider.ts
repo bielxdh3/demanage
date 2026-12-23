@@ -17,6 +17,7 @@ import {
   isOpenFinanceProviderEnabled,
   isOpenFinanceProviderOwner,
   type PluggyAccount,
+  PluggyApiError,
   pluggyClientFromEnv,
   type PluggyRecord,
   type PluggySnapshot,
@@ -57,6 +58,37 @@ function assertProviderAccess(userId: string) {
     throw serviceUnavailable('Item do provedor Open Finance não configurado');
   }
   return itemId;
+}
+
+const PAUSED_MESSAGE = 'A sincronização deste banco está pausada';
+
+/** Short reason code for a failed read; never carries provider payloads. */
+export function providerFailureOf(error: unknown) {
+  const status = error instanceof PluggyApiError ? error.status : null;
+  if (status === 429) return 'rate_limited';
+  if (status === 401 || status === 403) return 'unauthorized';
+  if (status === 404) return 'item_not_found';
+  return 'unavailable';
+}
+
+export async function recordProviderFailure(
+  userId: string,
+  providerItemId: string,
+  error: unknown,
+) {
+  const data = {
+    lastAttemptAt: new Date(),
+    lastError: providerFailureOf(error),
+  };
+  try {
+    await prisma.openFinanceProviderItem.upsert({
+      where: { providerItemId },
+      create: { userId, providerItemId, ...data },
+      update: data,
+    });
+  } catch {
+    // The status is informative; the original failure is what gets reported.
+  }
 }
 
 function centsOf(amount: { toFixed: (digits: number) => string }) {
@@ -182,11 +214,12 @@ export async function getPluggyProviderPreview(userId: string) {
   const configuredItemId = assertProviderAccess(userId);
   const existingItem = await prisma.openFinanceProviderItem.findUnique({
     where: { providerItemId: configuredItemId },
-    select: { userId: true },
+    select: { userId: true, pausedAt: true },
   });
   if (existingItem && existingItem.userId !== userId) {
     throw conflict('Este item já está vinculado a outro usuário');
   }
+  if (existingItem?.pausedAt) throw conflict(PAUSED_MESSAGE);
   let client: ReturnType<typeof pluggyClientFromEnv>;
   try {
     client = getProviderClient();
@@ -197,7 +230,8 @@ export async function getPluggyProviderPreview(userId: string) {
   let snapshot: Awaited<ReturnType<typeof client.getSnapshot>>;
   try {
     snapshot = await client.getSnapshot();
-  } catch {
+  } catch (error) {
+    await recordProviderFailure(userId, configuredItemId, error);
     throw serviceUnavailable(
       'Não foi possível consultar o provedor Open Finance',
     );
@@ -286,19 +320,35 @@ export async function createPluggyProviderPreview(
     await database.$transaction(async (tx) => {
       const currentItem = await tx.openFinanceProviderItem.findUnique({
         where: { providerItemId: snapshot.itemId },
-        select: { userId: true },
+        select: { userId: true, pausedAt: true },
       });
       if (currentItem && currentItem.userId !== userId) {
         throw conflict('Este item já está vinculado a outro usuário');
       }
+      // Also refuses a snapshot fetched before the user paused.
+      if (currentItem?.pausedAt) throw conflict(PAUSED_MESSAGE);
+      const state = {
+        lastSyncedAt: syncedAt,
+        lastAttemptAt: syncedAt,
+        lastError: null,
+        ...(snapshot.item
+          ? {
+              itemStatus: snapshot.item.status,
+              consentExpiresAt: snapshot.item.consentExpiresAt
+                ? new Date(snapshot.item.consentExpiresAt)
+                : null,
+            }
+          : {}),
+        billsUnavailable: Boolean(snapshot.billsUnavailable?.length),
+      };
       await tx.openFinanceProviderItem.upsert({
         where: { providerItemId: snapshot.itemId },
         create: {
           userId,
           providerItemId: snapshot.itemId,
-          lastSyncedAt: syncedAt,
+          ...state,
         },
-        update: { lastSyncedAt: syncedAt },
+        update: state,
       });
       for (const account of snapshot.accounts) {
         const mapping = await tx.openFinanceProviderAccount.upsert({

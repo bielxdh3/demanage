@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { createPluggyClient, PluggyApiError } from '@/lib/pluggy-adapter';
+
+type Reply = {
+  status?: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+};
+
+/** Synthetic provider: each path answers its queued replies, repeating the last. */
+function fakeProvider(routes: Record<string, Reply[]>) {
+  const calls: string[] = [];
+  const waits: number[] = [];
+  let logins = 0;
+  const client = createPluggyClient({
+    clientId: 'synthetic-client',
+    clientSecret: 'synthetic-secret',
+    itemId: 'synthetic-item',
+    sleep: async (ms) => {
+      waits.push(ms);
+    },
+    fetcher: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/auth') {
+        logins += 1;
+        return Response.json({ apiKey: `key-${logins}` });
+      }
+      calls.push(`${url.pathname}${url.search}`);
+      const queue = routes[url.pathname] ?? [{ status: 404 }];
+      const reply = queue.length > 1 ? queue.shift()! : queue[0]!;
+      return new Response(JSON.stringify(reply.body ?? {}), {
+        status: reply.status ?? 200,
+        headers: reply.headers,
+      });
+    },
+  });
+  return { client, calls, waits, logins: () => logins };
+}
+
+const accounts = {
+  body: {
+    totalPages: 1,
+    results: [
+      { id: 'bank', type: 'BANK' },
+      { id: 'card', type: 'CREDIT' },
+    ],
+  },
+};
+const noTransactions = { body: { next: null, results: [] } };
+
+test('a rate limited or failing provider is retried with backoff', async () => {
+  const provider = fakeProvider({
+    '/accounts': [
+      { status: 429, headers: { 'retry-after': '3' } },
+      { status: 503 },
+      accounts,
+    ],
+  });
+  assert.equal((await provider.client.getAccounts()).length, 2);
+  assert.deepEqual(provider.waits, [3000, 2000]);
+});
+
+test('retries are bounded and a long Retry-After is capped', async () => {
+  const provider = fakeProvider({
+    '/accounts': [{ status: 429, headers: { 'retry-after': '3600' } }],
+  });
+  await assert.rejects(provider.client.getAccounts(), (error: unknown) => {
+    assert.ok(error instanceof PluggyApiError);
+    assert.equal(error.status, 429);
+    return true;
+  });
+  assert.deepEqual(provider.waits, [10_000, 10_000]);
+  assert.equal(provider.calls.length, 3);
+});
+
+test('a revoked API key is renewed once, a client error is not retried', async () => {
+  const renewed = fakeProvider({ '/accounts': [{ status: 401 }, accounts] });
+  assert.equal((await renewed.client.getAccounts()).length, 2);
+  assert.equal(renewed.logins(), 2);
+
+  const broken = fakeProvider({ '/accounts': [{ status: 400 }] });
+  await assert.rejects(broken.client.getAccounts(), PluggyApiError);
+  assert.equal(broken.calls.length, 1);
+});
+
+test('the snapshot reports the item consent and an incremental window', async () => {
+  const provider = fakeProvider({
+    '/items/synthetic-item': [
+      {
+        body: {
+          status: 'UPDATED',
+          lastUpdatedAt: '2026-12-20T10:00:00.000Z',
+          consentExpiresAt: '2027-12-20T10:00:00.000Z',
+          clientUserId: 'never exposed',
+        },
+      },
+    ],
+    '/accounts': [accounts],
+    '/v2/transactions': [noTransactions],
+    '/bills': [{ body: { totalPages: 0, results: [] } }],
+  });
+  const snapshot = await provider.client.getSnapshot({ since: '2026-12-13' });
+  assert.deepEqual(snapshot.item, {
+    status: 'UPDATED',
+    lastUpdatedAt: '2026-12-20T10:00:00.000Z',
+    consentExpiresAt: '2027-12-20T10:00:00.000Z',
+  });
+  assert.deepEqual(snapshot.billsUnavailable, []);
+  assert.ok(
+    provider.calls.includes(
+      '/v2/transactions?accountId=bank&dateFrom=2026-12-13',
+    ),
+  );
+});
+
+test('a connector without bills keeps balances and transactions', async () => {
+  const provider = fakeProvider({
+    '/accounts': [accounts],
+    '/v2/transactions': [noTransactions],
+    '/bills': [{ status: 404 }],
+  });
+  const snapshot = await provider.client.getSnapshot();
+  assert.equal(snapshot.accounts.length, 2);
+  assert.deepEqual(snapshot.bills, []);
+  assert.deepEqual(snapshot.billsUnavailable, ['card']);
+  assert.equal(snapshot.item, null);
+});
+
+test('a bill outage fails the snapshot instead of hiding invoices', async () => {
+  const provider = fakeProvider({
+    '/accounts': [accounts],
+    '/v2/transactions': [noTransactions],
+    '/bills': [{ status: 503 }],
+  });
+  await assert.rejects(provider.client.getSnapshot(), PluggyApiError);
+});
