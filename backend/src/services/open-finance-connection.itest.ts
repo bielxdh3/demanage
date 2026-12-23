@@ -190,3 +190,85 @@ test('pausing blocks every read of the provider, removal keeps the ledger', asyn
     await createPluggyProviderPreview(userId, snapshot(itemId));
   });
 });
+
+test('a disconnect that lands right after the sync commits keeps the count cleared', async () => {
+  await withOwner(async (userId, itemId) => {
+    const transaction = prisma.$transaction.bind(prisma);
+    let disconnected = false;
+    prisma.$transaction = (async (
+      ...args: Parameters<typeof transaction>
+    ) => {
+      const result = await transaction(...args);
+      if (!disconnected) {
+        disconnected = true;
+        await removeProviderConnection(userId);
+      }
+      return result;
+    }) as typeof prisma.$transaction;
+    try {
+      await syncProviderConnection(userId, async () => snapshot(itemId));
+    } finally {
+      prisma.$transaction = transaction as typeof prisma.$transaction;
+    }
+
+    const state = await getProviderConnection(userId);
+    assert.ok(state.available);
+    assert.equal(state.paused, true);
+    assert.equal(state.lastSyncedAt, null);
+    assert.equal(state.pendingCount, 0);
+  });
+});
+
+test('a sync overtaken by a disconnect records no failure on the removed connection', async () => {
+  for (const fetchFails of [false, true]) {
+    await withOwner(async (userId, itemId) => {
+      await syncProviderConnection(userId, async () => snapshot(itemId));
+      await prisma.openFinanceProviderItem.update({
+        where: { providerItemId: itemId },
+        data: { lastAttemptAt: new Date(0) },
+      });
+
+      await syncProviderConnection(userId, async () => {
+        await removeProviderConnection(userId);
+        if (fetchFails) throw new PluggyApiError('Pluggy request failed', 500);
+        return snapshot(itemId);
+      });
+
+      const state = await getProviderConnection(userId);
+      assert.ok(state.available);
+      assert.equal(state.lastError, null);
+      assert.equal(state.lastAttemptAt, null);
+      assert.equal(state.pendingCount, 0);
+      assert.equal(
+        await prisma.openFinanceProviderAccount.count({ where: { userId } }),
+        0,
+      );
+    });
+  }
+});
+
+test('a pause still uncommitted when the sync writes is not overwritten', async () => {
+  await withOwner(async (userId, itemId) => {
+    await syncProviderConnection(userId, async () => snapshot(itemId));
+    const before = await getProviderConnection(userId);
+
+    let write: Promise<unknown> = Promise.resolve();
+    await prisma.$transaction(async (tx) => {
+      await tx.openFinanceProviderItem.update({
+        where: { providerItemId: itemId },
+        data: { pausedAt: new Date() },
+      });
+      // The sync reads and writes while this row is still locked.
+      write = assert.rejects(
+        createPluggyProviderPreview(userId, snapshot(itemId)),
+        /pausada/,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    await write;
+
+    const after = await getProviderConnection(userId);
+    assert.ok(before.available && after.available);
+    assert.equal(after.lastSyncedAt, before.lastSyncedAt);
+  });
+});

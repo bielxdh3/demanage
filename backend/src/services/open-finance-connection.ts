@@ -145,10 +145,6 @@ export async function syncProviderConnection(
     const pendingCount = preview.transactions.filter(({ reconciliation }) =>
       ['new', 'review_match', 'needs_card'].includes(reconciliation),
     ).length;
-    await prisma.openFinanceProviderItem.update({
-      where: { providerItemId },
-      data: { pendingCount },
-    });
     return { status: 'synced' as const, pendingCount };
   } catch (error) {
     await recordProviderFailure(userId, providerItemId, error);

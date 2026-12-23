@@ -81,10 +81,14 @@ export async function recordProviderFailure(
     lastError: providerFailureOf(error),
   };
   try {
-    await prisma.openFinanceProviderItem.upsert({
-      where: { providerItemId },
-      create: { userId, providerItemId, ...data },
-      update: data,
+    await prisma.openFinanceProviderItem.createMany({
+      data: { userId, providerItemId, ...data },
+      skipDuplicates: true,
+    });
+    // A read overtaken by a pause or disconnect leaves no trace on the item.
+    await prisma.openFinanceProviderItem.updateMany({
+      where: { providerItemId, userId, pausedAt: null },
+      data,
     });
   } catch {
     // The status is informative; the original failure is what gets reported.
@@ -318,15 +322,6 @@ export async function createPluggyProviderPreview(
   let evaluatedTransactions: EvaluatedProviderTransaction[] = [];
   try {
     await database.$transaction(async (tx) => {
-      const currentItem = await tx.openFinanceProviderItem.findUnique({
-        where: { providerItemId: snapshot.itemId },
-        select: { userId: true, pausedAt: true },
-      });
-      if (currentItem && currentItem.userId !== userId) {
-        throw conflict('Este item já está vinculado a outro usuário');
-      }
-      // Also refuses a snapshot fetched before the user paused.
-      if (currentItem?.pausedAt) throw conflict(PAUSED_MESSAGE);
       const state = {
         lastSyncedAt: syncedAt,
         lastAttemptAt: syncedAt,
@@ -341,7 +336,9 @@ export async function createPluggyProviderPreview(
           : {}),
         billsUnavailable: Boolean(snapshot.billsUnavailable?.length),
       };
-      await tx.openFinanceProviderItem.upsert({
+      // Writing first locks the row, so a pause or disconnect either already
+      // shows in the result or waits for this commit and then overwrites it.
+      const item = await tx.openFinanceProviderItem.upsert({
         where: { providerItemId: snapshot.itemId },
         create: {
           userId,
@@ -349,7 +346,13 @@ export async function createPluggyProviderPreview(
           ...state,
         },
         update: state,
+        select: { userId: true, pausedAt: true },
       });
+      // Throwing rolls the write back.
+      if (item.userId !== userId) {
+        throw conflict('Este item já está vinculado a outro usuário');
+      }
+      if (item.pausedAt) throw conflict(PAUSED_MESSAGE);
       for (const account of snapshot.accounts) {
         const mapping = await tx.openFinanceProviderAccount.upsert({
           where: {
@@ -487,6 +490,14 @@ export async function createPluggyProviderPreview(
           skipDuplicates: true,
         });
       }
+      await tx.openFinanceProviderItem.update({
+        where: { providerItemId: snapshot.itemId },
+        data: {
+          pendingCount: evaluatedTransactions.filter(({ decision }) =>
+            ['new', 'review_match', 'needs_card'].includes(decision.status),
+          ).length,
+        },
+      });
     });
   } catch (error) {
     if (error instanceof AppError) throw error;

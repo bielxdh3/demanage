@@ -139,8 +139,8 @@ function fakeDatabase(rows: LedgerRow[]) {
   };
   const tx = {
     openFinanceProviderItem: {
-      findUnique: async () => null,
-      upsert: async () => ({}),
+      upsert: async () => ({ userId: 'synthetic-user', pausedAt: null }),
+      update: async () => ({}),
     },
     openFinanceProviderAccount: {
       upsert: async () => ({
