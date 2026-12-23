@@ -70,3 +70,51 @@ test('Virki callback leaves the browser binding decision to the server-side flow
     }
   }
 });
+
+// Um início mais novo troca o cookie preauth; o retorno antigo (ou qualquer
+// retorno que não casa com o fluxo) não pode apagar o cookie dessa tentativa.
+test('Virki callback that matches no flow keeps the newer attempt cookie', async () => {
+  const previous = Object.keys(env).map((key) => [key, process.env[key]]);
+  Object.assign(process.env, env);
+  const originalQueryRaw = prisma.$queryRaw;
+  prisma.$queryRaw = (async () => []) as never;
+  const server = createApp({ logRequests: false }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  try {
+    const paths = [
+      '/auth/virki/callback?state=old&code=c',
+      '/auth/virki/callback?state=old&error=access_denied',
+      '/auth/virki/callback',
+    ];
+    for (const path of paths) {
+      const req = request({
+        port: (server.address() as AddressInfo).port,
+        host: '127.0.0.1',
+        path,
+        headers: {
+          Host: 'demanage.test',
+          'X-Forwarded-Proto': 'https',
+          Cookie: '__Host-demanage-virki-preauth=newer-binding',
+        },
+      });
+      req.end();
+      const [response] = (await once(req, 'response')) as [IncomingMessage];
+      response.resume();
+
+      assert.match(response.headers.location ?? '', /\/login\?virki=erro$/);
+      assert.doesNotMatch(
+        String(response.headers['set-cookie']),
+        /demanage-virki-preauth=/,
+        path,
+      );
+    }
+  } finally {
+    prisma.$queryRaw = originalQueryRaw;
+    server.close();
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key!];
+      else process.env[key!] = value;
+    }
+  }
+});

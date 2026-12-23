@@ -76,8 +76,9 @@ function frontEndUrl(path: string, params?: Record<string, string>) {
   return url.href;
 }
 
+// Não apaga o cookie preauth: um retorno que falhou pode ser de uma tentativa
+// antiga, e o cookie atual já é o da mais nova (expira sozinho).
 function redirectToLogin(res: Response, params: Record<string, string> = {}) {
-  clearPreauthCookie(res);
   return res.redirect(303, frontEndUrl('/login', params));
 }
 
