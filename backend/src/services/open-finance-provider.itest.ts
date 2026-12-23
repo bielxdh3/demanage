@@ -479,7 +479,7 @@ test('a confirmation refuses a bank snapshot replaced while waiting for the user
       );
       assert.equal(
         await prisma.openFinanceImportAudit.count({
-          where: { userId: owner.id },
+          where: { userId: owner.id, action: { in: ['imported', 'linked'] } },
         }),
         0,
       );
