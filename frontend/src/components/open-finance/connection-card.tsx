@@ -30,7 +30,10 @@ export function OpenFinanceConnectionCard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function run(request: () => Promise<{ data: ProviderConnection }>) {
+  async function run(
+    previous: ProviderConnection,
+    request: () => Promise<{ data: ProviderConnection }>,
+  ) {
     setBusy(true);
     setError(null);
     try {
@@ -38,7 +41,7 @@ export function OpenFinanceConnectionCard() {
       // An older read still in flight must not overwrite this answer.
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, next);
-      if (connection.paused && !next.paused) {
+      if (previous.paused && !next.paused) {
         restartOpenFinanceSync(queryClient, dayKey);
       }
     } catch (cause) {
@@ -96,7 +99,9 @@ export function OpenFinanceConnectionCard() {
           className='min-h-11 w-full sm:w-auto'
           disabled={busy}
           onClick={() =>
-            void run(() => api.put(CONNECTION_URL, { paused: !connection.paused }))
+            void run(connection, () =>
+              api.put(CONNECTION_URL, { paused: !connection.paused }),
+            )
           }
         >
           {connection.paused ? 'Retomar sincronização' : 'Pausar sincronização'}
@@ -112,7 +117,7 @@ export function OpenFinanceConnectionCard() {
                 'Desconectar o banco? Os lançamentos já importados continuam.',
               )
             ) {
-              void run(() => api.delete(CONNECTION_URL));
+              void run(connection, () => api.delete(CONNECTION_URL));
             }
           }}
         >

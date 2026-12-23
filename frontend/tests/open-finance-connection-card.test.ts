@@ -44,6 +44,15 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
   api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
     const method = config.method!.toUpperCase();
     requests.push(`${method} ${config.url}${config.data ? ` ${config.data}` : ''}`);
+    if (method === 'POST') {
+      return {
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: { status: 'synced', pendingCount: 0 },
+      };
+    }
     if (method === 'PUT') paused = JSON.parse(String(config.data)).paused;
     if (method === 'DELETE') paused = true;
     return {
@@ -72,6 +81,7 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
   const host = dom.createElement('div');
   dom.body.append(host);
   const root = createRoot(host);
+  const client = new QueryClient();
   const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
   const click = async (label: string) => {
     const button = [...host.querySelectorAll('button')].find(
@@ -84,7 +94,7 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
 
   try {
     await act(async () => root.render(
-      createElement(QueryClientProvider, { client: new QueryClient() }, createElement(OpenFinanceConnectionCard)),
+      createElement(QueryClientProvider, { client }, createElement(OpenFinanceConnectionCard)),
     ));
     await settle();
 
@@ -104,10 +114,14 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
       `GET ${url}`,
       `PUT ${url} {"paused":true}`,
       `PUT ${url} {"paused":false}`,
+      'POST /open-finance/provider/sync',
+      `GET ${url}`,
       `DELETE ${url}`,
     ]);
   } finally {
+    cancelDailyMaintenance(client);
     await act(async () => root.unmount());
+    client.clear();
     await browser.happyDOM.close();
   }
 });
