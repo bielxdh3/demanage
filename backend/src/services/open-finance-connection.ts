@@ -9,6 +9,7 @@ import {
 import { prisma } from '@/lib/prisma';
 import {
   createPluggyProviderPreview,
+  type ProviderConnectionVersion,
   providerFailureOf,
   ProviderSyncAttemptLostError,
   recordProviderFailure,
@@ -94,8 +95,8 @@ async function writeConnection(
   await prisma.$transaction(async (tx) => {
     const saved = await tx.openFinanceProviderItem.upsert({
       where: { providerItemId },
-      create: { userId, providerItemId, ...data },
-      update: data,
+      create: { userId, providerItemId, ...data, connectionRevision: 1 },
+      update: { ...data, connectionRevision: { increment: 1 } },
     });
     if (saved.userId !== userId) {
       throw conflict('Este item já está vinculado a outro usuário');
@@ -129,7 +130,7 @@ export function removeProviderConnection(userId: string) {
 async function reserveProviderSync(
   userId: string,
   providerItemId: string,
-  observedLastAttemptAt: Date | null | undefined,
+  observedVersion: ProviderConnectionVersion,
   createItem: boolean,
 ) {
   if (createItem) {
@@ -140,18 +141,25 @@ async function reserveProviderSync(
   }
 
   const attemptAt = new Date(
-    Math.max(Date.now(), (observedLastAttemptAt?.getTime() ?? -1) + 1),
+    Math.max(Date.now(), (observedVersion.lastAttemptAt?.getTime() ?? -1) + 1),
   );
   const reserved = await prisma.openFinanceProviderItem.updateMany({
     where: {
       providerItemId,
       userId,
       pausedAt: null,
-      lastAttemptAt: observedLastAttemptAt ?? null,
+      lastAttemptAt: observedVersion.lastAttemptAt,
+      connectionRevision: observedVersion.connectionRevision,
     },
     data: { lastAttemptAt: attemptAt, lastError: null },
   });
-  if (reserved.count === 1) return { status: 'reserved' as const, attemptAt };
+  if (reserved.count === 1) {
+    return {
+      status: 'reserved' as const,
+      attemptAt,
+      connectionRevision: observedVersion.connectionRevision,
+    };
+  }
 
   const current = await prisma.openFinanceProviderItem.findUnique({
     where: { providerItemId },
@@ -187,7 +195,10 @@ export async function syncProviderConnection(
   const reservation = await reserveProviderSync(
     userId,
     providerItemId,
-    item?.lastAttemptAt,
+    {
+      lastAttemptAt: item?.lastAttemptAt ?? null,
+      connectionRevision: item?.connectionRevision ?? 0,
+    },
     !item,
   );
   if (reservation.status !== 'reserved') return reservation;
@@ -205,7 +216,10 @@ export async function syncProviderConnection(
       userId,
       snapshot,
       prisma,
-      { lastAttemptAt: reservation.attemptAt },
+      {
+        lastAttemptAt: reservation.attemptAt,
+        connectionRevision: reservation.connectionRevision,
+      },
     );
     const pendingCount = preview.transactions.filter(({ reconciliation }) =>
       ['new', 'review_match', 'needs_card'].includes(reconciliation),
@@ -219,7 +233,10 @@ export async function syncProviderConnection(
       userId,
       providerItemId,
       error,
-      reservation.attemptAt,
+      {
+        lastAttemptAt: reservation.attemptAt,
+        connectionRevision: reservation.connectionRevision,
+      },
     );
     if (!recorded) return { status: 'fresh' as const };
     return { status: 'failed' as const, reason: providerFailureOf(error) };

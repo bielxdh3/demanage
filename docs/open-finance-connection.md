@@ -9,4 +9,4 @@ Applies to the server-configured Pluggy connection described in `open-finance-pl
 
 The adapter makes up to three attempts for 429 and 5xx answers, honouring `Retry-After` up to ten seconds, and renews a revoked API key once. A connector that rejects the bills endpoint still returns accounts and transactions.
 
-A pause or disconnect wins over a sync already running: nothing from that read is stored on the item.
+A pause, resume, or disconnect transition invalidates an earlier read: nothing from that stale result is stored on the item.

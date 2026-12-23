@@ -68,6 +68,11 @@ export class ProviderSyncAttemptLostError extends Error {
   }
 }
 
+export type ProviderConnectionVersion = {
+  lastAttemptAt: Date | null;
+  connectionRevision: number;
+};
+
 /** Short reason code for a failed read; never carries provider payloads. */
 export function providerFailureOf(error: unknown) {
   const status = error instanceof PluggyApiError ? error.status : null;
@@ -81,8 +86,9 @@ export async function recordProviderFailure(
   userId: string,
   providerItemId: string,
   error: unknown,
-  expectedAttemptAt: Date | null,
+  expectedVersion: ProviderConnectionVersion | null,
 ): Promise<boolean> {
+  const expectedAttemptAt = expectedVersion?.lastAttemptAt ?? null;
   const data = {
     lastAttemptAt: new Date(
       Math.max(Date.now(), (expectedAttemptAt?.getTime() ?? -1) + 1),
@@ -90,9 +96,9 @@ export async function recordProviderFailure(
     lastError: providerFailureOf(error),
   };
   try {
-    if (expectedAttemptAt === null) {
+    if (expectedVersion === null) {
       const created = await prisma.openFinanceProviderItem.createMany({
-        data: { userId, providerItemId, ...data },
+        data: { userId, providerItemId, connectionRevision: 0, ...data },
         skipDuplicates: true,
       });
       if (created.count === 1) return true;
@@ -103,6 +109,7 @@ export async function recordProviderFailure(
         providerItemId,
         userId,
         pausedAt: null,
+        connectionRevision: expectedVersion?.connectionRevision ?? 0,
         lastAttemptAt: expectedAttemptAt,
       },
       data,
@@ -237,12 +244,23 @@ export async function getPluggyProviderPreview(userId: string) {
   const configuredItemId = assertProviderAccess(userId);
   const existingItem = await prisma.openFinanceProviderItem.findUnique({
     where: { providerItemId: configuredItemId },
-    select: { userId: true, pausedAt: true, lastAttemptAt: true },
+    select: {
+      userId: true,
+      pausedAt: true,
+      lastAttemptAt: true,
+      connectionRevision: true,
+    },
   });
   if (existingItem && existingItem.userId !== userId) {
     throw conflict('Este item já está vinculado a outro usuário');
   }
   if (existingItem?.pausedAt) throw conflict(PAUSED_MESSAGE);
+  const expectedVersion = existingItem
+    ? {
+        lastAttemptAt: existingItem.lastAttemptAt,
+        connectionRevision: existingItem.connectionRevision,
+      }
+    : null;
   let client: ReturnType<typeof pluggyClientFromEnv>;
   try {
     client = getProviderClient();
@@ -258,7 +276,7 @@ export async function getPluggyProviderPreview(userId: string) {
       userId,
       configuredItemId,
       error,
-      existingItem?.lastAttemptAt ?? null,
+      expectedVersion,
     );
     throw serviceUnavailable(
       'Não foi possível consultar o provedor Open Finance',
@@ -274,7 +292,7 @@ export async function getPluggyProviderPreview(userId: string) {
       userId,
       snapshot,
       prisma,
-      existingItem ? { lastAttemptAt: existingItem.lastAttemptAt } : null,
+      expectedVersion,
     );
   } catch (error) {
     if (error instanceof ProviderSyncAttemptLostError) {
@@ -290,7 +308,7 @@ export async function createPluggyProviderPreview(
   userId: string,
   snapshot: PluggySnapshot,
   database: typeof prisma = prisma,
-  expectedVersion?: { lastAttemptAt: Date | null } | null,
+  expectedVersion?: ProviderConnectionVersion | null,
 ) {
   const expenses = await database.expense.findMany({
     where: {
@@ -387,6 +405,7 @@ export async function createPluggyProviderPreview(
             data: {
               userId,
               providerItemId: snapshot.itemId,
+              connectionRevision: 0,
               ...state,
             },
             skipDuplicates: true,
@@ -398,6 +417,7 @@ export async function createPluggyProviderPreview(
               providerItemId: snapshot.itemId,
               userId,
               pausedAt: null,
+              connectionRevision: expectedVersion.connectionRevision,
               lastAttemptAt: expectedVersion.lastAttemptAt,
             },
             data: state,

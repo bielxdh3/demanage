@@ -334,7 +334,7 @@ test('provider preview marks conflicting copies of one identity for review deter
   );
 });
 
-test('late previews do not replace a newer successful sync, even when the item starts absent', async () => {
+test('late previews do not overwrite a newer sync or connection revision', async () => {
   const getPreview = await loadLivePreview();
   if (!getPreview) return;
 
@@ -342,6 +342,7 @@ test('late previews do not replace a newer successful sync, even when the item s
     userId: string;
     providerItemId: string;
     pausedAt: Date | null;
+    connectionRevision: number;
     lastAttemptAt: Date | null;
     lastSyncedAt: Date | null;
     lastError: string | null;
@@ -382,6 +383,7 @@ test('late previews do not replace a newer successful sync, even when the item s
     userId: 'synthetic-user',
     providerItemId: itemId,
     pausedAt: null,
+    connectionRevision: 0,
     lastAttemptAt: observedAttemptAt,
     lastSyncedAt: null,
     lastError: null,
@@ -429,6 +431,8 @@ test('late previews do not replace a newer successful sync, even when the item s
       where.providerItemId !== itemId ||
       where.userId !== item.userId ||
       where.pausedAt !== null ||
+      (where.connectionRevision !== undefined &&
+        where.connectionRevision !== item.connectionRevision) ||
       (where.lastAttemptAt === null && item.lastAttemptAt !== null) ||
       (where.lastAttemptAt instanceof Date &&
         item.lastAttemptAt?.getTime() !== where.lastAttemptAt.getTime())
@@ -552,6 +556,49 @@ test('late previews do not replace a newer successful sync, even when the item s
     assert.deepEqual(itemAfterLateSuccess, newerSuccessState);
     assert.equal(lateFirstSuccessOutcome, 'rejected');
     assert.deepEqual(itemAfterLateFirstSuccess, newerFirstSyncState);
+
+    accountStatus = 403;
+    gate = makeGate();
+    const stateBeforePauseFailure: ItemState = {
+      ...initialItem,
+      connectionRevision: 0,
+    };
+    item = stateBeforePauseFailure;
+    const pauseFailure = getPreview(initialItem.userId);
+    previews.push(pauseFailure);
+    await gate.started.promise;
+
+    const stateAfterPauseFailure: ItemState = {
+      ...stateBeforePauseFailure,
+      connectionRevision: 2,
+    };
+    item = stateAfterPauseFailure;
+    gate.release.resolve();
+    await assert.rejects(pauseFailure, /Não foi possível consultar o provedor/);
+    assert.deepEqual(item, stateAfterPauseFailure);
+
+    accountStatus = 200;
+    gate = makeGate();
+    const stateBeforePauseSuccess: ItemState = {
+      ...initialItem,
+      connectionRevision: 0,
+    };
+    item = stateBeforePauseSuccess;
+    const pauseSuccess = getPreview(initialItem.userId);
+    previews.push(pauseSuccess);
+    await gate.started.promise;
+
+    const stateAfterPauseSuccess: ItemState = {
+      ...stateBeforePauseSuccess,
+      connectionRevision: 2,
+    };
+    item = stateAfterPauseSuccess;
+    gate.release.resolve();
+    await assert.rejects(
+      pauseSuccess,
+      /A conexão foi atualizada durante a prévia/,
+    );
+    assert.deepEqual(item, stateAfterPauseSuccess);
   } finally {
     gate.release.resolve();
     await Promise.allSettled(previews);

@@ -47,6 +47,16 @@ function snapshot(itemId: string): PluggySnapshot {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 async function withOwner(
   run: (userId: string, itemId: string) => Promise<void>,
 ) {
@@ -359,5 +369,58 @@ test('a pause still uncommitted when the sync writes is not overwritten', async 
     const after = await getProviderConnection(userId);
     assert.ok(before.available && after.available);
     assert.equal(after.lastSyncedAt, before.lastSyncedAt);
+  });
+});
+
+test('a pause and resume invalidate a successful sync already in flight', async () => {
+  await withOwner(async (userId, itemId) => {
+    const providerStarted = deferred<void>();
+    const pendingSnapshot = deferred<PluggySnapshot>();
+    const sync = syncProviderConnection(userId, async () => {
+      providerStarted.resolve();
+      return pendingSnapshot.promise;
+    });
+
+    await providerStarted.promise;
+    await setProviderPaused(userId, true);
+    await setProviderPaused(userId, false);
+    pendingSnapshot.resolve(snapshot(itemId));
+
+    assert.deepEqual(await sync, { status: 'fresh' });
+    const state = await getProviderConnection(userId);
+    assert.ok(state.available);
+    assert.equal(state.paused, false);
+    assert.equal(state.lastSyncedAt, null);
+    assert.equal(state.pendingCount, 0);
+    assert.equal(
+      await prisma.openFinanceProviderAccount.count({ where: { userId } }),
+      0,
+    );
+  });
+});
+
+test('a pause and resume invalidate a failure from a sync already in flight', async () => {
+  await withOwner(async (userId) => {
+    const providerStarted = deferred<void>();
+    const pendingFailure = deferred<PluggySnapshot>();
+    const sync = syncProviderConnection(userId, async () => {
+      providerStarted.resolve();
+      return pendingFailure.promise;
+    });
+
+    await providerStarted.promise;
+    await setProviderPaused(userId, true);
+    await setProviderPaused(userId, false);
+    pendingFailure.reject(
+      new PluggyApiError('Synthetic provider failure', 429),
+    );
+
+    assert.deepEqual(await sync, { status: 'fresh' });
+    const state = await getProviderConnection(userId);
+    assert.ok(state.available);
+    assert.equal(state.paused, false);
+    assert.equal(state.lastError, null);
+    assert.equal(state.lastSyncedAt, null);
+    assert.equal(state.pendingCount, 0);
   });
 });
