@@ -1,8 +1,8 @@
 # Entrar com Virki
 
 O deManage pode usar o Virki como provedor OIDC. O login por e-mail e senha
-continua disponível, e o deManage não implementa login Google: a federação com
-Google acontece somente dentro do Virki.
+continua disponível. A federação com Google acontece somente dentro do Virki;
+o deManage não se conecta diretamente ao Google.
 
 ## Configuração
 
@@ -18,12 +18,29 @@ VIRKI_ISSUER="https://virki.example.com"
 VIRKI_CLIENT_ID=""
 VIRKI_CLIENT_SECRET=""
 VIRKI_REDIRECT_URI="https://api.example.test/auth/virki/callback"
+
+# Opcional: exibe a opção Google somente com o cliente OIDC acima completo.
+# Habilite depois de configurar o Google no Virki.
+# VIRKI_GOOGLE_HINT=true
 ```
 
 No Hub do Virki, registre uma conexão confidencial para o deManage, com a
 origem HTTPS canônica da API e a URI exata de callback. Habilite a conexão e
 conceda acesso ao usuário no Virki. O deManage usa Authorization Code com PKCE
 S256, `client_secret_basic` e os escopos `openid profile email`.
+
+Com as quatro variáveis OIDC completas e `VIRKI_GOOGLE_HINT=true`, a tela de
+login também mostra **Entrar com Google (via Virki)**. Esse botão inicia o
+mesmo fluxo OIDC e acrescenta `idp_hint=google` à solicitação de autorização;
+**Entrar com Virki** continua iniciando o login normal. O hint apenas pede ao
+Virki que escolha o Google: os fatores exigidos pelo Virki, a concessão de
+acesso e o vínculo da conta no Perfil continuam obrigatórios. Um e-mail
+coincidente não cria vínculo automaticamente.
+
+Se o Google estiver desligado no Virki, o hint não for reconhecido ou houver
+erro, o Virki apresenta o login normal e preserva o retorno da interação OIDC.
+Com `VIRKI_GOOGLE_HINT` ausente ou diferente de `true`, o botão Google não
+aparece.
 
 Atrás do nginx do frontend (`docker-compose.prod.yml`), a API é publicada em
 `/api`; nesse caso a URI de callback é

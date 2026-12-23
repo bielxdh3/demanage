@@ -55,7 +55,13 @@ test('forwards the Virki variables to the production compose backend', () => {
   const compose = readFileSync(resolve(root, 'docker-compose.prod.yml'), 'utf8');
   const backend = compose.split(/^ {2}frontend:/m)[0] ?? '';
   const example = readFileSync(resolve(root, 'selfhost.env.example'), 'utf8');
-  for (const name of ['ISSUER', 'CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URI']) {
+  for (const name of [
+    'ISSUER',
+    'CLIENT_ID',
+    'CLIENT_SECRET',
+    'REDIRECT_URI',
+    'GOOGLE_HINT',
+  ]) {
     const key = `VIRKI_${name}`;
     // Vazio por padrão: o recurso continua desligado.
     assert.ok(backend.includes(`${key}: \${${key}:-}`), key);

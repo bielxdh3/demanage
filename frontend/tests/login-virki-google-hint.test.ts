@@ -1,0 +1,193 @@
+import { act, createElement } from 'react';
+import { MemoryRouter } from 'react-router';
+import {
+  AxiosError,
+  type AxiosResponse,
+  type InternalAxiosRequestConfig,
+} from 'axios';
+import { Window } from 'happy-dom';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { api } from '@/lib/api';
+import { LoginPage } from '@/pages/login-page';
+import { useAuthStore } from '@/stores/auth-store';
+
+test('the Google-via-Virki login option is gated and requests only the Google hint', async () => {
+  const browser = new Window({ url: 'http://localhost:5180/login' });
+  const globalKeys = [
+    'window',
+    'document',
+    'navigator',
+    'location',
+    'history',
+    'HTMLElement',
+    'HTMLInputElement',
+    'Node',
+    'Event',
+    'MouseEvent',
+    'MutationObserver',
+    'IS_REACT_ACT_ENVIRONMENT',
+  ] as const;
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of globalKeys) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    const value =
+      key === 'IS_REACT_ACT_ENVIRONMENT'
+        ? true
+        : key === 'window'
+          ? browser
+          : (browser as unknown as Record<string, unknown>)[key];
+    Object.defineProperty(globalThis, key, {
+      value,
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  const originalAdapter = api.defaults.adapter;
+  const originalAssign = Object.getOwnPropertyDescriptor(browser.location, 'assign');
+  const startBodies: unknown[] = [];
+  let status = { enabled: false, googleHintEnabled: true };
+  let redirectedTo: string | undefined;
+  Object.defineProperty(browser.location, 'assign', {
+    configurable: true,
+    value: (url: string) => {
+      redirectedTo = url;
+    },
+  });
+  api.defaults.adapter = async (
+    config: InternalAxiosRequestConfig,
+  ): Promise<AxiosResponse> => {
+    const response = (data: unknown, code = 200): AxiosResponse => ({
+      config,
+      data,
+      status: code,
+      statusText: code === 401 ? 'Unauthorized' : 'OK',
+      headers: {},
+    });
+    if (config.url === '/auth/me') {
+      throw new AxiosError(
+        'Not signed in',
+        'ERR_BAD_REQUEST',
+        config,
+        undefined,
+        response({ error: 'unauthorized' }, 401),
+      );
+    }
+    if (config.url === '/auth/virki/status') return response(status);
+    if (config.url === '/auth/virki/start') {
+      startBodies.push(
+        typeof config.data === 'string' ? JSON.parse(config.data) : config.data,
+      );
+      return response({
+        authorizationUrl:
+          'https://virki.test/authorize?state=synthetic-state',
+      });
+    }
+    return response({});
+  };
+
+  let root: import('react-dom/client').Root | undefined;
+  let host: HTMLDivElement | undefined;
+  try {
+    const scenarios = [
+      {
+        status: { enabled: false, googleHintEnabled: true },
+        virkiButton: false,
+        googleButton: false,
+      },
+      {
+        status: { enabled: true, googleHintEnabled: false },
+        virkiButton: true,
+        googleButton: false,
+      },
+      {
+        status: { enabled: true, googleHintEnabled: true },
+        virkiButton: true,
+        googleButton: true,
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      status = scenario.status;
+      useAuthStore.getState().setUser(null);
+      host = browser.document.createElement('div') as unknown as HTMLDivElement;
+      browser.document.body.appendChild(
+        host as unknown as InstanceType<typeof browser.HTMLElement>,
+      );
+      const { createRoot } = await import('react-dom/client');
+      root = createRoot(host);
+      await act(async () => {
+        root!.render(
+          createElement(
+            MemoryRouter,
+            null,
+            createElement(LoginPage),
+          ),
+        );
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      });
+
+      const buttonLabels = [...host.querySelectorAll('button')].map((button) =>
+        button.textContent?.trim(),
+      );
+      assert.equal(buttonLabels.includes('Entrar com Virki'), scenario.virkiButton);
+      assert.equal(
+        buttonLabels.includes('Entrar com Google (via Virki)'),
+        scenario.googleButton,
+      );
+
+      if (scenario.googleButton) {
+        const googleButton = [...host.querySelectorAll('button')].find(
+          (button) => button.textContent?.trim() === 'Entrar com Google (via Virki)',
+        );
+        const virkiButton = [...host.querySelectorAll('button')].find(
+          (button) => button.textContent?.trim() === 'Entrar com Virki',
+        );
+        assert.ok(googleButton);
+        assert.ok(virkiButton);
+        assert.equal(googleButton.type, 'button');
+        assert.ok(googleButton.classList.contains('w-full'));
+
+        await act(async () => {
+          googleButton.click();
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        });
+        assert.deepEqual(startBodies, [{ idpHint: 'google' }]);
+        assert.equal(
+          redirectedTo,
+          'https://virki.test/authorize?state=synthetic-state',
+        );
+
+        await act(async () => {
+          virkiButton.click();
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        });
+        assert.deepEqual(startBodies, [{ idpHint: 'google' }, {}]);
+      }
+
+      await act(async () => root!.unmount());
+      root = undefined;
+      host.remove();
+      host = undefined;
+    }
+  } finally {
+    if (root) await act(async () => root!.unmount());
+    host?.remove();
+    api.defaults.adapter = originalAdapter;
+    useAuthStore.getState().setUser(null);
+    if (originalAssign) {
+      Object.defineProperty(browser.location, 'assign', originalAssign);
+    } else {
+      Reflect.deleteProperty(browser.location, 'assign');
+    }
+    browser.close();
+    for (const key of globalKeys) {
+      const descriptor = originals.get(key);
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    await browser.happyDOM.abort();
+  }
+});
