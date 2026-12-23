@@ -313,7 +313,7 @@ async function loadLedger(
       archivedAt: true,
       providerImportKey: true,
       providerFingerprint: true,
-      receipts: { take: 1, select: { id: true } },
+      receipts: { take: 1, select: { amount: true, receivedAt: true } },
     },
   });
   return [
@@ -335,19 +335,26 @@ async function loadLedger(
       archivedAt: expense.archivedAt?.toISOString() ?? null,
       voidedAt: expense.voidedAt?.toISOString() ?? null,
     })),
-    ...entries.map((entry) => ({
-      id: entry.id,
-      kind: 'entry' as const,
-      name: entry.name,
-      amountCents: centsOf(entry.amount),
-      date: entry.date ? dayKeyOfDate(entry.date) : '',
-      frequency: entry.frequency,
-      cardId: null,
-      providerImportKey: entry.providerImportKey,
-      providerFingerprint: entry.providerFingerprint,
-      receiptRecorded: entry.receipts.length > 0,
-      archivedAt: entry.archivedAt?.toISOString() ?? null,
-    })),
+    ...entries.map((entry) => {
+      const receipt = entry.frequency === 'unica' ? entry.receipts[0] : null;
+      return {
+        id: entry.id,
+        kind: 'entry' as const,
+        name: entry.name,
+        amountCents: centsOf(receipt?.amount ?? entry.amount),
+        date: receipt
+          ? dayKeyOfDate(receipt.receivedAt)
+          : entry.date
+            ? dayKeyOfDate(entry.date)
+            : '',
+        frequency: entry.frequency,
+        cardId: null,
+        providerImportKey: entry.providerImportKey,
+        providerFingerprint: entry.providerFingerprint,
+        receiptRecorded: entry.receipts.length > 0,
+        archivedAt: entry.archivedAt?.toISOString() ?? null,
+      };
+    }),
   ];
 }
 

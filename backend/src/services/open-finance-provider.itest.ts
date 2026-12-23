@@ -12,12 +12,17 @@ import {
   importPluggyTransaction,
 } from '@/services/open-finance-provider';
 
-function movement(id: string, type: 'DEBIT' | 'CREDIT', amount: number) {
+function movement(
+  id: string,
+  type: 'DEBIT' | 'CREDIT',
+  amount: number,
+  date = '2026-12-10',
+) {
   return {
     id,
     type,
     amount,
-    date: '2026-12-10',
+    date,
     currencyCode: 'BRL',
     status: 'POSTED',
     description: `Movimento sintético ${id}`,
@@ -32,7 +37,10 @@ const records = [
 
 let providerSnapshotQueries = 0;
 
-function syntheticProvider(itemId: string): typeof fetch {
+function syntheticProvider(
+  itemId: string,
+  providerRecords = records,
+): typeof fetch {
   return async (input) => {
     const { pathname } = new URL(String(input));
     if (pathname === '/auth') return Response.json({ apiKey: 'synthetic-key' });
@@ -43,7 +51,7 @@ function syntheticProvider(itemId: string): typeof fetch {
         totalPages: 1,
       });
     }
-    return Response.json({ results: records, next: null });
+    return Response.json({ results: providerRecords, next: null });
   };
 }
 
@@ -120,6 +128,7 @@ async function waitForBlockedUserWrite(blockerPid: number, expected = 1) {
 
 async function withSyntheticOwner(
   run: (owner: { id: string }) => Promise<void>,
+  providerRecords = records,
 ) {
   const owner = await prisma.user.create({
     data: {
@@ -137,7 +146,7 @@ async function withSyntheticOwner(
     PLUGGY_CLIENT_SECRET: 'fake_secret',
     PLUGGY_ITEM_ID: itemId,
   });
-  globalThis.fetch = syntheticProvider(itemId);
+  globalThis.fetch = syntheticProvider(itemId, providerRecords);
 
   try {
     await run(owner);
@@ -287,6 +296,66 @@ test('a posted credit waits for manual receipt confirmation before linking an en
       1,
     );
   });
+});
+
+test('preview and confirmation use the effective receipt amount and date', async () => {
+  await withSyntheticOwner(
+    async (owner) => {
+      const entry = await prisma.entry.create({
+        data: { ...manualIncome(owner.id), amount: 100 },
+      });
+      await setReceiptState(owner.id, entry.id, '2026-12', 'received', {
+        receivedOn: '2026-12-12',
+        expectedUpdatedAt: entry.updatedAt.toISOString(),
+      });
+      await prisma.entry.update({
+        where: { id: entry.id },
+        data: { amount: 56.78 },
+      });
+
+      const preview = await getPluggyProviderPreview(owner.id);
+      const scheduledCredit = preview.transactions.find(
+        ({ id }) => id === 'scheduled-credit',
+      );
+      const receivedCredit = preview.transactions.find(
+        ({ id }) => id === 'received-credit',
+      );
+      assert.ok(scheduledCredit);
+      assert.ok(receivedCredit);
+      assert.equal(scheduledCredit.reconciliation, 'new');
+      assert.deepEqual(scheduledCredit.candidates, []);
+      assert.equal(receivedCredit.reconciliation, 'review_match');
+      assert.deepEqual(receivedCredit.candidates, [
+        {
+          id: entry.id,
+          kind: 'entry',
+          name: 'Entrada manual aguardando',
+          date: '2026-12-12',
+        },
+      ]);
+
+      assert.equal(
+        (
+          await importPluggyTransaction(
+            owner.id,
+            confirmation(preview, receivedCredit),
+          )
+        ).result,
+        'linked',
+      );
+      const linked = await prisma.entry.findUniqueOrThrow({
+        where: { id: entry.id },
+        include: { receipts: true },
+      });
+      assert.equal(Number(linked.amount), 56.78);
+      assert.equal(linked.receipts.length, 1);
+      assert.equal(Number(linked.receipts[0].amount), 100);
+    },
+    [
+      movement('scheduled-credit', 'CREDIT', 56.78),
+      movement('received-credit', 'CREDIT', 100, '2026-12-12'),
+    ],
+  );
 });
 
 test('confirmed rows reuse the held snapshot; explicit refresh reads the provider again', async () => {

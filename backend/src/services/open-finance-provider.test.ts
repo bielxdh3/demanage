@@ -14,7 +14,8 @@ type LedgerRow = {
   voided: boolean;
   amount: number;
   hasPaymentSplits: boolean;
-  receiptRecorded?: boolean;
+  providerImportKey?: string | null;
+  receipt?: { amount: number; receivedAt: string };
 };
 
 type Snapshot = {
@@ -67,7 +68,12 @@ function row(
   kind: LedgerRow['kind'],
   frequency: LedgerRow['frequency'],
   state?: 'archived' | 'voided',
-  options: { amount?: number; hasPaymentSplits?: boolean } = {},
+  options: {
+    amount?: number;
+    hasPaymentSplits?: boolean;
+    providerImportKey?: string | null;
+    receipt?: { amount: number; receivedAt: string };
+  } = {},
 ): LedgerRow {
   return {
     id,
@@ -77,6 +83,8 @@ function row(
     voided: state === 'voided',
     amount: options.amount ?? 10,
     hasPaymentSplits: options.hasPaymentSplits ?? false,
+    providerImportKey: options.providerImportKey,
+    receipt: options.receipt,
   };
 }
 
@@ -132,15 +140,24 @@ function fakeDatabase(rows: LedgerRow[]) {
         date: new Date('2026-12-10T12:00:00.000Z'),
         cardId: null,
         splits: record.hasPaymentSplits ? [{ id: `${record.id}-split` }] : [],
-        receipts: record.receiptRecorded
-          ? [{ id: `${record.id}-receipt` }]
+        receipts: record.receipt
+          ? [
+              {
+                id: `${record.id}-receipt`,
+                amount: record.receipt.amount,
+                receivedAt: new Date(record.receipt.receivedAt),
+              },
+            ]
           : [],
         frequency: record.frequency,
         archivedAt: record.archived
           ? new Date('2026-12-11T12:00:00.000Z')
           : null,
         voidedAt: record.voided ? new Date('2026-12-11T12:00:00.000Z') : null,
-        providerImportKey: importKey(record.id),
+        providerImportKey:
+          record.providerImportKey === undefined
+            ? importKey(record.id)
+            : record.providerImportKey,
         isInvoice: false,
       }));
   };
@@ -242,6 +259,42 @@ test('provider preview does not append duplicate audit rows for an unchanged sna
   await createPreview('synthetic-user', unchangedSnapshot, fake.database);
 
   assert.equal(fake.auditIds.size, 1);
+});
+
+test('provider preview reconciles one-off credits with effective receipt amount and date', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const fake = fakeDatabase([
+    row('received-income', 'entry', 'unica', undefined, {
+      amount: 56.78,
+      providerImportKey: null,
+      receipt: {
+        amount: 100,
+        receivedAt: '2026-12-12T18:00:00.000Z',
+      },
+    }),
+  ]);
+  const credits = snapshot(['scheduled-credit', 'received-credit']);
+  credits.transactions[0].records[0].type = 'CREDIT';
+  credits.transactions[0].records[0].amount = 56.78;
+  credits.transactions[0].records[1].type = 'CREDIT';
+  credits.transactions[0].records[1].amount = 100;
+  credits.transactions[0].records[1].date = '2026-12-12';
+
+  const result = await createPreview('synthetic-user', credits, fake.database);
+
+  assert.deepEqual(
+    result.transactions.map(({ id, reconciliation, candidates }) => [
+      id,
+      reconciliation,
+      candidates.map(({ id: candidateId }) => candidateId),
+    ]),
+    [
+      ['scheduled-credit', 'new', []],
+      ['received-credit', 'review_match', ['received-income']],
+    ],
+  );
 });
 
 test('provider preview takes the user write lock before account and audit writes', async () => {
