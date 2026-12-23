@@ -1,13 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { type Request, type Response, Router } from 'express';
 
-import { unauthorized } from '@/http/errors';
+import { forbidden, unauthorized } from '@/http/errors';
 import { bodyOf, requireUserId } from '@/http/request';
-import { setAuthCookie, signAuthToken } from '@/lib/auth';
+import { comparePassword, setAuthCookie, signAuthToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { strictBrowserOrigin } from '@/middlewares/csrf-protection';
 import { requireAuth } from '@/middlewares/require-auth';
-import { authenticate, parseCurrentPassword } from '@/services/auth';
+import { parseCurrentPassword } from '@/services/auth';
 import { APP_URL } from '@/utils/var';
 
 import { getVirkiOidcConfig } from '../virki/config';
@@ -82,6 +82,25 @@ function redirectToLogin(res: Response, params: Record<string, string> = {}) {
   return res.redirect(303, frontEndUrl('/login', params));
 }
 
+/** Para onde o navegador volta depois de um callback aceito. */
+export function virkiResultUrl(
+  result:
+    | { kind: 'login' | 'linked' }
+    | { kind: 'unlinked'; emailMatch: boolean },
+) {
+  if (result.kind === 'linked') {
+    return frontEndUrl('/perfil', { virki: 'vinculada' });
+  }
+  if (result.kind === 'login') {
+    // A tela de login libera o bloqueio de um logout local anterior.
+    return frontEndUrl('/login', { virki: 'entrou' });
+  }
+  return frontEndUrl('/login', {
+    virki: 'nao-vinculada',
+    ...(result.emailMatch ? { sugestao: 'conta-existente' } : {}),
+  });
+}
+
 function oneCookie(req: Request, name: string) {
   const cookieHeader = req.get('cookie') ?? '';
   const matches = cookieHeader
@@ -146,14 +165,15 @@ virkiRoutes.post(
     }
     if (!config)
       return res.status(404).json({ error: 'Login com Virki indisponível' });
-    if (!req.user) throw unauthorized();
-
-    const userId = requireUserId(req);
-    const user = await authenticate(
-      req.user.email,
-      parseCurrentPassword(bodyOf(req)),
-    );
-    if (user.id !== userId) throw unauthorized('Senha atual inválida');
+    const currentPassword = parseCurrentPassword(bodyOf(req));
+    const user = await prisma.user.findUnique({
+      where: { id: requireUserId(req) },
+    });
+    if (!user) throw unauthorized();
+    // 403, não 401: senha digitada errada não é sessão expirada.
+    if (!(await comparePassword(currentPassword, user.passwordHash))) {
+      throw forbidden('Senha atual inválida', 'INVALID_PASSWORD');
+    }
 
     const binding = randomBytes(32).toString('base64url');
     try {
@@ -193,18 +213,8 @@ virkiRoutes.get('/auth/virki/callback', async (req, res) => {
     );
     clearPreauthCookie(res);
 
-    if (result.kind === 'unlinked') {
-      return res.redirect(
-        303,
-        frontEndUrl('/login', {
-          virki: 'nao-vinculada',
-          ...(result.emailMatch ? { sugestao: 'conta-existente' } : {}),
-        }),
-      );
-    }
-
-    if (result.kind === 'linked') {
-      return res.redirect(303, frontEndUrl('/perfil', { virki: 'vinculada' }));
+    if (result.kind !== 'login') {
+      return res.redirect(303, virkiResultUrl(result));
     }
 
     const user = await prisma.user.findUnique({
@@ -212,7 +222,7 @@ virkiRoutes.get('/auth/virki/callback', async (req, res) => {
     });
     if (!user) return redirectToLogin(res, { virki: 'erro' });
     setAuthCookie(res, signAuthToken(user.id, user.sessionVersion), req);
-    return res.redirect(303, frontEndUrl('/'));
+    return res.redirect(303, virkiResultUrl(result));
   } catch {
     return redirectToLogin(res, { virki: 'erro' });
   }

@@ -44,6 +44,9 @@ confirmar o vínculo em Perfil, informando novamente a senha atual. O vínculo �
 gravado somente se o `sub` ainda estiver livre e a sessão local não tiver sido
 revogada.
 
+Recuperar a senha com o código de recuperação remove o vínculo com o Virki,
+junto com as sessões e autorizações anteriores. Vincule novamente em Perfil.
+
 ## Estado, PKCE e tokens
 
 Cada início gera `state`, `nonce` e um verificador PKCE S256. O estado é

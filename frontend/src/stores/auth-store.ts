@@ -39,6 +39,7 @@ type AuthState = {
   fetchMe: () => Promise<AuthUser | null>;
   login: (email: string, password: string) => Promise<AuthUser>;
   trustedDeviceLogin: (email: string, password: string) => Promise<AuthUser>;
+  completeVirkiLogin: () => Promise<AuthUser | null>;
   listTrustedDevices: () => Promise<TrustedDevice[]>;
   enrollTrustedDevice: (currentPassword: string, label: string) => Promise<void>;
   revokeTrustedDevice: (deviceId: string, currentPassword: string) => Promise<void>;
@@ -88,6 +89,28 @@ function setLocalLogoutPending(pending: boolean) {
     else window.localStorage.removeItem(LOCAL_LOGOUT_KEY);
   } catch {
     // Storage disabled: the in-memory fence still protects this tab.
+  }
+}
+
+// Set only by an explicit click, so a crafted ?virki=entrou URL cannot lift
+// the local logout fence.
+const VIRKI_LOGIN_KEY = 'demanage:virki-login';
+
+export function markVirkiLoginStarted() {
+  try {
+    window.sessionStorage.setItem(VIRKI_LOGIN_KEY, '1');
+  } catch {
+    // Storage disabled: the logout fence is memory-only and gone after reload.
+  }
+}
+
+function takeVirkiLoginStarted() {
+  try {
+    const started = window.sessionStorage.getItem(VIRKI_LOGIN_KEY) === '1';
+    window.sessionStorage.removeItem(VIRKI_LOGIN_KEY);
+    return started;
+  } catch {
+    return false;
   }
 }
 
@@ -158,6 +181,16 @@ export const useAuthStore = create<AuthState>((set, get) => {
       setSessionUser(data.user, true);
       publishAuthSessionChange();
       return data.user;
+    },
+
+    completeVirkiLogin: async () => {
+      // The server already set the cookie; this is the explicit authentication
+      // that ends a previous local logout.
+      if (takeVirkiLoginStarted()) {
+        setLocalLogoutPending(false);
+        publishAuthSessionChange();
+      }
+      return get().fetchMe();
     },
 
     trustedDeviceLogin: async (email, password) => {

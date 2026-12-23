@@ -15,8 +15,8 @@ import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
-import { loginRedirect } from '@/lib/login-redirect';
-import { useAuthStore } from '@/stores/auth-store';
+import { authenticatedRedirect, loginRedirect } from '@/lib/login-redirect';
+import { markVirkiLoginStarted, useAuthStore } from '@/stores/auth-store';
 
 const TRANSIENT_MESSAGE =
   'A API não respondeu. Tenta de novo em alguns segundos.';
@@ -39,6 +39,7 @@ export function LoginPage() {
   const login = useAuthStore((state) => state.login);
   const trustedDeviceLogin = useAuthStore((state) => state.trustedDeviceLogin);
   const fetchMe = useAuthStore((state) => state.fetchMe);
+  const completeVirkiLogin = useAuthStore((state) => state.completeVirkiLogin);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const isLoading = useAuthStore((state) => state.isLoading);
 
@@ -60,8 +61,9 @@ export function LoginPage() {
         : null;
 
   useEffect(() => {
-    void fetchMe();
-  }, [fetchMe]);
+    if (virkiResult === 'entrou') void completeVirkiLogin();
+    else void fetchMe();
+  }, [fetchMe, completeVirkiLogin, virkiResult]);
 
   useEffect(() => {
     let active = true;
@@ -81,7 +83,9 @@ export function LoginPage() {
   if (isLoading) return <AuthLoading />;
 
   if (isAuthenticated) {
-    return <Navigate to={redirect} replace />;
+    return (
+      <Navigate to={authenticatedRedirect(location.search, redirect)} replace />
+    );
   }
 
   async function handleSubmit(event: React.FormEvent) {
@@ -130,6 +134,7 @@ export function LoginPage() {
         '/auth/virki/start',
         {},
       );
+      markVirkiLoginStarted();
       window.location.assign(data.authorizationUrl);
     } catch (err) {
       const message = isTransientFailure(err)

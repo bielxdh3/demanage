@@ -330,6 +330,9 @@ export async function recoverPasswordWithSession(
         trustedDeviceVersion: { increment: 1 },
         trustedProofFailures: 0,
         trustedProofWindowAt: null,
+        // Um vínculo criado com a senha comprometida não pode continuar valendo.
+        virkiIssuer: null,
+        virkiSubject: null,
       },
     });
     if (count !== 1) throw unauthorized(INVALID_RECOVERY_MESSAGE);

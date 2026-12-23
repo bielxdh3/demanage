@@ -54,6 +54,11 @@ export function ProfilePage() {
           Conta Virki vinculada com sucesso.
         </p>
       ) : null}
+      {new URLSearchParams(location.search).get('virki') === 'erro' ? (
+        <p role='alert' className='text-sm text-destructive'>
+          Não foi possível concluir o vínculo com Virki. Tente novamente.
+        </p>
+      ) : null}
       <VirkiLinkSection linked={Boolean(user?.virkiLinked)} />
 
       <DeleteAccountSection />

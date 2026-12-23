@@ -10,6 +10,7 @@ import test, { mock } from 'node:test';
 
 import { createApp } from '@/app';
 import { prisma } from '@/lib/prisma';
+import { virkiResultUrl } from '@/routes/virki';
 
 const env = {
   VIRKI_ISSUER: 'https://virki.test',
@@ -117,4 +118,14 @@ test('Virki callback that matches no flow keeps the newer attempt cookie', async
       else process.env[key!] = value;
     }
   }
+});
+
+// O login volta pela tela de login: é ela que desfaz um logout local anterior.
+test('Virki callback results reach the screen that handles them', () => {
+  assert.match(virkiResultUrl({ kind: 'login' }), /\/login\?virki=entrou$/);
+  assert.match(virkiResultUrl({ kind: 'linked' }), /\/perfil\?virki=vinculada$/);
+  assert.match(
+    virkiResultUrl({ kind: 'unlinked', emailMatch: true }),
+    /\/login\?virki=nao-vinculada&sugestao=conta-existente$/,
+  );
 });
