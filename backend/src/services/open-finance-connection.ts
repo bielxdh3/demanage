@@ -80,6 +80,7 @@ async function writeConnection(
   const { providerItemId } = own;
   const data = {
     pausedAt: action === 'resumed' ? null : new Date(),
+    ...(action === 'resumed' ? { lastAttemptAt: null } : {}),
     ...(action === 'disconnected'
       ? {
           lastSyncedAt: null,

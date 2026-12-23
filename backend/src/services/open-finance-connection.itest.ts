@@ -424,3 +424,50 @@ test('a pause and resume invalidate a failure from a sync already in flight', as
     assert.equal(state.pendingCount, 0);
   });
 });
+
+test('a fresh sync starts after pause and resume before the old read completes', async () => {
+  await withOwner(async (userId, itemId) => {
+    const firstReadStarted = deferred<void>();
+    const pendingFirstRead = deferred<PluggySnapshot>();
+    let providerCalls = 0;
+    const fetchSnapshot = async () => {
+      providerCalls += 1;
+      if (providerCalls === 1) {
+        firstReadStarted.resolve();
+        return pendingFirstRead.promise;
+      }
+      return snapshot(itemId);
+    };
+
+    let firstSettled = false;
+    const first = syncProviderConnection(userId, fetchSnapshot);
+    void first.then(
+      () => {
+        firstSettled = true;
+      },
+      () => {
+        firstSettled = true;
+      },
+    );
+
+    await firstReadStarted.promise;
+    await setProviderPaused(userId, true);
+    await setProviderPaused(userId, false);
+
+    try {
+      assert.deepEqual(await syncProviderConnection(userId, fetchSnapshot), {
+        status: 'synced',
+        pendingCount: 1,
+      });
+      assert.equal(providerCalls, 2);
+      assert.equal(firstSettled, false);
+      const state = await getProviderConnection(userId);
+      assert.ok(state.available);
+      assert.notEqual(state.lastSyncedAt, null);
+      assert.equal(state.pendingCount, 1);
+    } finally {
+      pendingFirstRead.resolve(snapshot(itemId));
+      await first;
+    }
+  });
+});
