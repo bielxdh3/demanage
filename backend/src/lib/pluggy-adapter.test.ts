@@ -145,6 +145,7 @@ test('the snapshot reports the item consent and an incremental window', async ()
     lastUpdatedAt: '2026-12-20T10:00:00.000Z',
     consentExpiresAt: '2027-12-20T10:00:00.000Z',
     checkedAt: '2026-12-21T12:00:00.000Z',
+    hasResourcesPendingAuthorization: null,
   });
   assert.deepEqual(snapshot.billsUnavailable, []);
   assert.ok(
@@ -301,6 +302,43 @@ test('a financial retry stops when consent expires during provider backoff', asy
     '/items/synthetic-item',
     '/accounts?itemId=synthetic-item&page=1&pageSize=500',
   ]);
+});
+
+test('a response body is released before a retry and on failure', async () => {
+  let released = 0;
+  const client = createPluggyClient({
+    clientId: 'synthetic-client',
+    clientSecret: 'synthetic-secret',
+    itemId: 'synthetic-item',
+    sleep: async () => {},
+    fetcher: async (input) => {
+      if (new URL(String(input)).pathname === '/auth') {
+        return Response.json({ apiKey: 'key' });
+      }
+      const body = new ReadableStream({
+        cancel() {
+          released += 1;
+          throw new Error('release failed');
+        },
+      });
+      return new Response(body, { status: 503 });
+    },
+  });
+  await assert.rejects(client.getAccounts(), { status: 503 });
+  assert.equal(released, 3);
+});
+
+test('the pending authorization flag of the item is kept', async () => {
+  const { client } = fakeProvider({
+    '/items/synthetic-item': [
+      {
+        body: { status: 'UPDATED', hasResourcesPendingAuthorization: true },
+      },
+    ],
+    '/accounts': [{ body: { totalPages: 0, results: [] } }],
+  });
+  const snapshot = await client.getSnapshot();
+  assert.equal(snapshot.item?.hasResourcesPendingAuthorization, true);
 });
 
 test('a connector without bills keeps balances and transactions', async () => {

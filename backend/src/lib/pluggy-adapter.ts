@@ -33,6 +33,8 @@ export type PluggyItemState = {
   lastUpdatedAt: string | null;
   consentExpiresAt: string | null;
   checkedAt: string;
+  /** Open Finance only; null until the provider has listed the resources. */
+  hasResourcesPendingAuthorization?: boolean | null;
 };
 
 export type PluggyClientConfig = {
@@ -46,6 +48,9 @@ export type PluggyClientConfig = {
 };
 
 export class PluggyApiError extends Error {
+  /** Item state confirmed before a financial read failed. */
+  item?: PluggyItemState;
+
   constructor(
     message: string,
     readonly status: number | null = null,
@@ -162,6 +167,11 @@ function cursorPageOf<T extends PluggyRecord>(
   };
 }
 
+/** An unread body keeps the connection busy; failing to drop it is harmless. */
+async function release(response: Response) {
+  await response.body?.cancel().catch(() => {});
+}
+
 export function createPluggyClient(config: PluggyClientConfig) {
   const fetcher = config.fetcher ?? fetch;
   const now = config.now ?? Date.now;
@@ -210,11 +220,15 @@ export function createPluggyClient(config: PluggyClientConfig) {
       }
       const transient = response.status === 429 || response.status >= 500;
       if (!transient || attempt >= MAX_ATTEMPTS) break;
-      await sleep(retryDelayMs(response, attempt, now()));
+      const delay = retryDelayMs(response, attempt, now());
+      await release(response);
+      await sleep(delay);
     }
 
-    if (!response.ok)
+    if (!response.ok) {
+      await release(response);
       throw new PluggyApiError('Pluggy request failed', response.status);
+    }
     try {
       return (await response.json()) as unknown;
     } catch {
@@ -289,6 +303,10 @@ export function createPluggyClient(config: PluggyClientConfig) {
         ? null
         : text(item.consentExpiresAt),
       checkedAt: new Date(now()).toISOString(),
+      hasResourcesPendingAuthorization:
+        typeof item.hasResourcesPendingAuthorization === 'boolean'
+          ? item.hasResourcesPendingAuthorization
+          : null,
     };
   }
 
@@ -462,6 +480,7 @@ export function createPluggyClient(config: PluggyClientConfig) {
     } catch (error) {
       // Consent that lapses mid-read is a result to record, not a connection
       // change: report it like a consent that was already expired.
+      if (error instanceof PluggyApiError && item) error.item = item;
       if (
         !(error instanceof PluggyRequestCancelledError) ||
         !(effectiveConsentExpiresAt <= now()) ||

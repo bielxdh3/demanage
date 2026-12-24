@@ -967,6 +967,63 @@ test('expired consent checks keep the original dateFrom through renewal', async 
     assert.deepEqual(lapsed, { status: 'synced', pendingCount: 1 });
     assert.equal(item.consentExpiresAt?.toISOString(), expiresAt);
     assert.equal((await getProviderConnection(userId)).consentExpired, true);
+
+    // Consent confirmed by /items must survive a failed financial read.
+    item.lastAttemptAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    item.consentExpiresAt = null;
+    const cursor = item.lastSyncedAt?.getTime();
+    clock = Date.now() - 10_000;
+    const confirmedExpiry = new Date(clock + 5_000).toISOString();
+    let itemsDown = false;
+    let financialCalls = 0;
+    const flaky = createPluggyClient({
+      clientId: 'synthetic-client',
+      clientSecret: 'synthetic-secret',
+      itemId,
+      now: () => clock,
+      sleep: async () => {},
+      fetcher: async (input) => {
+        const { pathname } = new URL(String(input));
+        if (pathname === '/auth') return Response.json({ apiKey: 'key' });
+        if (pathname.startsWith('/items/') && !itemsDown) {
+          return Response.json({
+            status: 'UPDATED',
+            consentExpiresAt: confirmedExpiry,
+            hasResourcesPendingAuthorization: true,
+          });
+        }
+        if (!pathname.startsWith('/items/')) financialCalls += 1;
+        return new Response('{}', { status: 503 });
+      },
+    });
+    const readFlaky = () =>
+      syncProviderConnection(userId, (since, shouldContinue, known) =>
+        flaky.getSnapshot({
+          since,
+          shouldContinue: shouldContinue!,
+          knownConsentExpiresAt: known!,
+        }),
+      );
+    const failed = { status: 'failed', reason: 'unavailable' };
+    assert.deepEqual(await readFlaky(), failed);
+    assert.equal(
+      (await getProviderConnection(userId)).consentExpiresAt,
+      confirmedExpiry,
+    );
+    assert.equal(
+      (await getProviderConnection(userId)).hasResourcesPendingAuthorization,
+      true,
+    );
+    assert.equal(item.lastSyncedAt?.getTime(), cursor);
+    assert.equal(item.pendingCount, 1);
+
+    item.lastAttemptAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    item.lastError = null;
+    itemsDown = true;
+    clock = Date.parse(confirmedExpiry) + 1;
+    financialCalls = 0;
+    assert.deepEqual(await readFlaky(), failed);
+    assert.equal(financialCalls, 0);
   } finally {
     delegate.findUnique = originalFindUnique;
     delegate.updateMany = originalUpdateMany;

@@ -39,6 +39,15 @@ test('expired consent, login errors, failures and missing bills are explained', 
   assert.match(notices[3]!, /faturas/);
 });
 
+test('resources still awaiting bank authorization are explained', () => {
+  const notices = getConnectionNotices({
+    ...healthy,
+    hasResourcesPendingAuthorization: true,
+  });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0]!, /autoriza/);
+});
+
 test('only a transient failure is retried by the daily sync', () => {
   assert.equal(
     needsSyncRetry({ status: 'failed', reason: 'unavailable' }),

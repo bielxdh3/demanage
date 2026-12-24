@@ -145,6 +145,20 @@ export function providerFailureOf(error: unknown) {
   return 'unavailable';
 }
 
+/** Columns mirroring what the provider last confirmed about the item. */
+function itemFields(item: PluggySnapshot['item']) {
+  if (!item) return {};
+  return {
+    itemStatus: item.status,
+    ...(item.consentExpiresAt
+      ? { consentExpiresAt: new Date(item.consentExpiresAt) }
+      : {}),
+    consentCheckedAt: new Date(item.checkedAt),
+    resourcesPendingAuthorization:
+      item.hasResourcesPendingAuthorization ?? null,
+  };
+}
+
 export function providerConsentExpired(item: PluggySnapshot['item']) {
   if (!item?.consentExpiresAt) return false;
   const expiresAt = Date.parse(item.consentExpiresAt);
@@ -172,6 +186,7 @@ export async function recordProviderFailure(
     ),
     lastError: providerFailureOf(error),
     consentCheckCompletedAt: null,
+    ...itemFields(error instanceof PluggyApiError ? error.item : null),
   };
   try {
     if (expectedVersion === null) {
@@ -493,19 +508,7 @@ export async function createPluggyProviderPreview(
         lastAttemptAt: syncRecordedAt,
         lastError: null,
         consentCheckCompletedAt: consentExpired ? syncRecordedAt : null,
-        ...(snapshot.item
-          ? {
-              itemStatus: snapshot.item.status,
-              ...(snapshot.item.consentExpiresAt
-                ? {
-                    consentExpiresAt: new Date(
-                      snapshot.item.consentExpiresAt,
-                    ),
-                  }
-                : {}),
-              consentCheckedAt: new Date(snapshot.item.checkedAt),
-            }
-          : {}),
+        ...itemFields(snapshot.item),
         ...(!consentExpired
           ? { billsUnavailable: Boolean(snapshot.billsUnavailable?.length) }
           : {}),

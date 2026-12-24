@@ -69,6 +69,8 @@ export async function getProviderConnection(userId: string) {
     lastAttemptAt: item?.lastAttemptAt?.toISOString() ?? null,
     lastError: item?.lastError ?? null,
     itemStatus: item?.itemStatus ?? null,
+    hasResourcesPendingAuthorization:
+      item?.resourcesPendingAuthorization ?? null,
     consentExpiresAt: item?.consentExpiresAt?.toISOString() ?? null,
     consentCheckedAt: item?.consentCheckedAt?.toISOString() ?? null,
     consentExpired: Boolean(
@@ -97,6 +99,7 @@ async function writeConnection(
           lastAttemptAt: null,
           lastError: null,
           itemStatus: null,
+          resourcesPendingAuthorization: null,
           consentExpiresAt: null,
           consentCheckedAt: null,
           consentCheckCompletedAt: null,

@@ -4,6 +4,7 @@ export type ProviderConnection = {
   lastSyncedAt: string | null;
   lastError: string | null;
   itemStatus: string | null;
+  hasResourcesPendingAuthorization?: boolean | null;
   consentExpiresAt: string | null;
   consentCheckedAt: string | null;
   consentExpired: boolean;
@@ -36,6 +37,11 @@ export function getConnectionNotices(connection: ProviderConnection) {
     connection.itemStatus === 'OUTDATED'
   ) {
     notices.push('O banco pede uma ação sua. Abra o Meu Pluggy e reconecte.');
+  }
+  if (connection.hasResourcesPendingAuthorization) {
+    notices.push(
+      'Há contas ou recursos aguardando sua autorização no app do banco.',
+    );
   }
   if (connection.lastError) {
     notices.push(ERRORS[connection.lastError] ?? ERRORS.unavailable!);
