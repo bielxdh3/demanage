@@ -52,6 +52,7 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
     'assign',
   );
   const startBodies: unknown[] = [];
+  const startPaths: string[] = [];
   let status = {
     enabled: false,
     googleHintEnabled: true,
@@ -87,6 +88,7 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
     }
     if (config.url === '/auth/virki/status') return response(status);
     if (config.url === '/auth/virki/start') {
+      startPaths.push(String(config.url));
       startBodies.push(
         typeof config.data === 'string' ? JSON.parse(config.data) : config.data,
       );
@@ -102,6 +104,15 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
             );
         });
       }
+      return response({
+        authorizationUrl: 'https://virki.test/authorize?state=synthetic-state',
+      });
+    }
+    if (config.url === '/auth/virki/signup/start') {
+      startPaths.push(String(config.url));
+      startBodies.push(
+        typeof config.data === 'string' ? JSON.parse(config.data) : config.data,
+      );
       return response({
         authorizationUrl: 'https://virki.test/authorize?state=synthetic-state',
       });
@@ -258,6 +269,7 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
 
         await clickAndResolve(googleButton, virkiButton);
         assert.deepEqual(startBodies, [{ idpHint: 'google' }]);
+        assert.equal(startPaths.at(-1), '/auth/virki/start');
         assert.doesNotMatch(
           host.textContent ?? '',
           /e-mail verificado novo cria uma conta/i,
@@ -312,7 +324,8 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
           signupButton.click();
           await new Promise<void>((resolve) => setImmediate(resolve));
         });
-        assert.deepEqual(startBodies.at(-1), { intent: 'signup' });
+        assert.deepEqual(startBodies.at(-1), {});
+        assert.equal(startPaths.at(-1), '/auth/virki/signup/start');
         assert.equal(
           redirectedTo,
           'https://virki.test/authorize?state=synthetic-state',

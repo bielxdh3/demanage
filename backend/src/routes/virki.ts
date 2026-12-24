@@ -151,7 +151,7 @@ virkiRoutes.get('/auth/virki/status', (_req, res) => {
   }
 });
 
-virkiRoutes.post('/auth/virki/start', async (req, res) => {
+async function startVirkiFlow(req: Request, res: Response, signup: boolean) {
   let config: VirkiOidcConfig | null;
   try {
     config = currentConfig();
@@ -162,20 +162,21 @@ virkiRoutes.post('/auth/virki/start', async (req, res) => {
     return res.status(404).json({ error: 'Login com Virki indisponível' });
 
   const body = bodyOf(req);
-  const signupIntent = body.intent === 'signup';
   const autoSignup = googleSignupEnabled();
-  if (signupIntent && !autoSignup) {
+  if (signup && !autoSignup) {
     return res.status(404).json({ error: 'Cadastro com Google indisponível' });
   }
 
   const idpHint =
-    process.env.VIRKI_GOOGLE_HINT === 'true' && body.idpHint === 'google'
+    !signup &&
+    process.env.VIRKI_GOOGLE_HINT === 'true' &&
+    body.idpHint === 'google'
       ? 'google'
       : undefined;
   const binding = randomBytes(32).toString('base64url');
   try {
     const service = serviceFor(config, autoSignup);
-    const flow = signupIntent
+    const flow = signup
       ? await service.beginSignup(binding)
       : await service.beginLogin(binding, idpHint);
     res.cookie(PREAUTH_COOKIE, binding, cookieOptions());
@@ -185,6 +186,14 @@ virkiRoutes.post('/auth/virki/start', async (req, res) => {
       .status(503)
       .json({ error: 'Não foi possível iniciar o login pelo Virki' });
   }
+}
+
+virkiRoutes.post('/auth/virki/start', async (req, res) => {
+  return startVirkiFlow(req, res, false);
+});
+
+virkiRoutes.post('/auth/virki/signup/start', async (req, res) => {
+  return startVirkiFlow(req, res, true);
 });
 
 virkiRoutes.post(

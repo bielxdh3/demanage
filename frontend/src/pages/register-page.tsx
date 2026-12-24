@@ -118,8 +118,8 @@ export function RegisterPage() {
     setVirkiStarting(true);
     try {
       const { data } = await api.post<{ authorizationUrl: string }>(
-        '/auth/virki/start',
-        { intent: 'signup' },
+        '/auth/virki/signup/start',
+        {},
       );
       markVirkiLoginStarted();
       window.location.assign(data.authorizationUrl);
