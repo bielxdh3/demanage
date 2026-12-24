@@ -15,6 +15,7 @@ import {
   importPluggyTransaction,
   mapPluggyAccountToCard,
 } from '@/services/open-finance-provider';
+import { syncProviderConnection } from '@/services/open-finance-connection';
 import { updateProfile } from '@/services/profile';
 
 function movement(
@@ -946,6 +947,42 @@ test('confirmed rows reuse the held snapshot; explicit refresh reads the provide
     assert.ok(
       providerSnapshotQueries > beforeExplicitRefresh,
       'an explicit refresh reads a fresh provider snapshot',
+    );
+  });
+});
+
+test('a confirmation is refused after the daily sync read a changed value', async () => {
+  await withSyntheticOwner(async (owner) => {
+    const preview = await getPluggyProviderPreview(owner.id);
+    const row = preview.transactions.find(({ id }) => id === 'debit');
+    assert.ok(row);
+    // The day turns: the daily sync is due again and the bank corrected it.
+    await prisma.openFinanceProviderItem.update({
+      where: { providerItemId: itemId },
+      data: { lastAttemptAt: null },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const sync = await syncProviderConnection(owner.id, async () => ({
+      itemId,
+      accounts: [{ id: `${itemId}-account`, type: 'BANK' }],
+      transactions: [
+        {
+          accountId: `${itemId}-account`,
+          records: [movement('debit', 'DEBIT', 15.99)],
+        },
+      ],
+      bills: [],
+      item: null,
+    }));
+    assert.equal(sync.status, 'synced');
+
+    await assert.rejects(
+      importPluggyTransaction(owner.id, confirmation(preview, row)),
+      /leitura mais recente/,
+    );
+    assert.equal(
+      await prisma.expense.count({ where: { userId: owner.id } }),
+      0,
     );
   });
 });

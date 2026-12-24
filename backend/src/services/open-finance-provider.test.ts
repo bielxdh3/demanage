@@ -1228,6 +1228,31 @@ test('provider preview marks conflicting copies of one identity for review deter
   );
 });
 
+test('a held snapshot is refused after a later read was recorded', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const heldAt = new Date(Date.now() - 60_000);
+  const fake = fakeDatabase([]);
+  // The daily sync records its read without touching the held snapshot.
+  await createPreview(
+    'synthetic-user',
+    snapshot(['transaction-1']),
+    fake.database,
+  );
+
+  await assert.rejects(
+    createPreview(
+      'synthetic-user',
+      snapshot(['transaction-1']),
+      fake.database,
+      undefined,
+      { syncedAt: heldAt, rebuild: true },
+    ),
+    /leitura mais recente/,
+  );
+});
+
 test('rebuilding a preview from a held snapshot keeps its bank query time', async () => {
   const createPreview = await loadPreview();
   if (!createPreview) return;

@@ -56,6 +56,8 @@ const reviewedSnapshots = new Map<
     expiresAt: number;
     queryGeneration: number;
     connectionRevision: number;
+    /** The read time stored on the item, set once the preview is recorded. */
+    recordedAt?: Date;
   }
 >();
 const snapshotQueryGenerations = new Map<string, number>();
@@ -84,6 +86,23 @@ function assertProviderAccess(userId: string) {
     throw serviceUnavailable('Item do provedor Open Finance não configurado');
   }
   return itemId;
+}
+
+const SUPERSEDED_MESSAGE =
+  'Uma leitura mais recente do banco substituiu esta prévia. Revise a importação';
+
+/** Whether the item records a read newer than the one a snapshot came from. */
+function hasNewerRead(
+  item: {
+    lastSyncedAt?: Date | null;
+    consentCheckCompletedAt?: Date | null;
+  },
+  held: { syncedAt: Date; recordedAt?: Date },
+) {
+  const readAt = (held.recordedAt ?? held.syncedAt).getTime();
+  return [item.lastSyncedAt, item.consentCheckCompletedAt].some(
+    (at) => at && at.getTime() > readAt,
+  );
 }
 
 const PAUSED_MESSAGE = 'A sincronização deste banco está pausada';
@@ -401,7 +420,8 @@ export async function getPluggyProviderPreview(
     reviewed.expiresAt > Date.now() &&
     reviewed.snapshot.itemId === configuredItemId &&
     // A pause or disconnect since the query drops the held snapshot.
-    reviewed.connectionRevision === connectionRevision
+    reviewed.connectionRevision === connectionRevision &&
+    !(existingItem && hasNewerRead(existingItem, reviewed))
       ? reviewed
       : undefined;
   let snapshot: PluggySnapshot;
@@ -698,6 +718,7 @@ export async function createPluggyProviderPreview(
     syncedAt: Date;
     queryGeneration?: number;
     connectionRevision?: number;
+    recordedAt?: Date;
     rebuild?: boolean;
   },
 ) {
@@ -724,7 +745,6 @@ export async function createPluggyProviderPreview(
           snapshotQueryGeneration === undefined ||
           reviewedSnapshots.get(userId)?.queryGeneration ===
             snapshotQueryGeneration;
-        let newerReadRecorded = false;
         // Matching timestamps distinguish a completed read from an active
         // reservation without changing the provider's checkedAt value.
         const state = {
@@ -778,6 +798,7 @@ export async function createPluggyProviderPreview(
               userId: true,
               pausedAt: true,
               lastSyncedAt: true,
+              consentCheckCompletedAt: true,
               connectionRevision: true,
             },
           });
@@ -792,11 +813,10 @@ export async function createPluggyProviderPreview(
           ) {
             throw conflict(PREVIEW_INVALIDATED_MESSAGE);
           }
-          newerReadRecorded = Boolean(
-            held?.rebuild &&
-            item.lastSyncedAt &&
-            item.lastSyncedAt.getTime() > syncedAt.getTime(),
-          );
+          // A query still waiting to publish has already replaced the cache.
+          if (held?.rebuild && isCurrentSnapshot && hasNewerRead(item, held)) {
+            throw conflict(SUPERSEDED_MESSAGE);
+          }
         }
         for (const account of snapshot.accounts) {
           const mapping = await tx.openFinanceProviderAccount.upsert({
@@ -937,7 +957,15 @@ export async function createPluggyProviderPreview(
             skipDuplicates: true,
           });
         }
-        if (!consentExpired && isCurrentSnapshot && !newerReadRecorded) {
+        const cached = reviewedSnapshots.get(userId);
+        if (
+          !held?.rebuild &&
+          cached &&
+          cached.queryGeneration === snapshotQueryGeneration
+        ) {
+          cached.recordedAt = syncRecordedAt;
+        }
+        if (!consentExpired && isCurrentSnapshot) {
           await tx.openFinanceProviderItem.update({
             where: { providerItemId: snapshot.itemId },
             data: {
@@ -1129,7 +1157,12 @@ export async function importPluggyTransaction(
     // Pause and disconnect take the same user lock.
     const item = await tx.openFinanceProviderItem.findUnique({
       where: { providerItemId: preview.providerItemId },
-      select: { pausedAt: true, connectionRevision: true },
+      select: {
+        pausedAt: true,
+        connectionRevision: true,
+        lastSyncedAt: true,
+        consentCheckCompletedAt: true,
+      },
     });
     if (
       !item ||
@@ -1137,6 +1170,10 @@ export async function importPluggyTransaction(
       item.connectionRevision !== reviewedForConfirmation.connectionRevision
     ) {
       throw conflict(PREVIEW_INVALIDATED_MESSAGE);
+    }
+    // The daily sync records under this lock too.
+    if (hasNewerRead(item, reviewedForConfirmation)) {
+      throw conflict(SUPERSEDED_MESSAGE);
     }
     // Checked under the lock: a concurrent confirmation may have just won.
     const imported = {
