@@ -288,14 +288,21 @@ test('resuming after the app recorded a paused daily sync retries it in the same
 });
 
 // AppLayout starts the sync while the card is already reading the connection.
-for (const [name, holdFirstRead, syncFails] of [
-  ['after the first read answered', false, false],
-  ['while the first read is still in flight', true, false],
-  ['with a network failure the server recorded', false, true],
+for (const [name, holdFirstRead, syncFails, expiresConsent] of [
+  ['after the first read answered', false, false, false],
+  ['while the first read is still in flight', true, false, false],
+  ['with a network failure the server recorded', false, true, false],
+  [
+    'with a newly expired authorization and unchanged sync summary',
+    false,
+    false,
+    true,
+  ],
 ] as const) {
   test(`the card refreshes when the automatic sync ends ${name}`, async () => {
     const { browser, dom } = installDom();
     let synced = false;
+    let consentExpired = false;
     let reads = 0;
     const finishSync = deferred();
     const firstRead = deferred();
@@ -310,6 +317,7 @@ for (const [name, holdFirstRead, syncFails] of [
       if (config.method === 'post') {
         await finishSync.promise;
         synced = true;
+        consentExpired = expiresConsent;
         if (syncFails) throw new Error('connection lost');
         return ok({ status: 'synced', pendingCount: 3 });
       }
@@ -321,11 +329,11 @@ for (const [name, holdFirstRead, syncFails] of [
         lastSyncedAt: null,
         lastError: null,
         itemStatus: null,
-        consentExpiresAt: null,
+        consentExpiresAt: consentExpired ? '2026-12-24T11:59:00.000Z' : null,
         consentCheckedAt: null,
-        consentExpired: false,
+        consentExpired,
         billsUnavailable: false,
-        pendingCount,
+        pendingCount: consentExpired ? 0 : pendingCount,
       });
     };
 
@@ -339,6 +347,10 @@ for (const [name, holdFirstRead, syncFails] of [
       return createElement(OpenFinanceConnectionCard);
     }
     const host = dom.createElement('div');
+    const focusTarget = dom.createElement('button');
+    focusTarget.textContent = 'Manter foco';
+    dom.body.append(focusTarget);
+    focusTarget.focus();
     dom.body.append(host);
     const root = createRoot(host);
     const client = new QueryClient();
@@ -359,11 +371,24 @@ for (const [name, holdFirstRead, syncFails] of [
       firstRead.resolve();
       await settle();
 
-      assert.match(host.textContent!, /revisar na última sincronização: 3/);
+      if (consentExpired) {
+        const status = [...host.querySelectorAll('[role="status"]')].find(
+          (element) =>
+            element.textContent?.includes('A autorização do banco venceu'),
+        );
+        assert.ok(
+          status,
+          'the new expiry warning is in a persistent status region',
+        );
+        assert.equal(dom.activeElement, focusTarget);
+      } else if (!syncFails) {
+        assert.match(host.textContent!, /revisar na última sincronização: 3/);
+      }
     } finally {
       cancelDailyMaintenance(client);
       await act(async () => root.unmount());
       client.clear();
+      focusTarget.remove();
       await browser.happyDOM.close();
     }
   });

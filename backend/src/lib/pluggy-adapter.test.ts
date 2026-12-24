@@ -189,6 +189,51 @@ test('an expired consent stops financial reads and is checked again for renewal'
   assert.ok(provider.calls.some((path) => path.startsWith('/accounts?')));
 });
 
+test('a stored expired consent blocks financial reads until renewal is confirmed', async () => {
+  const checkedAt = Date.parse('2026-12-24T12:00:00.000Z');
+  const provider = fakeProvider(
+    {
+      '/items/synthetic-item': [
+        {
+          body: {
+            status: 'UPDATED',
+            consentExpiresAt: '2026-12-24T11:59:00.000Z',
+          },
+        },
+        { status: 400 },
+        {
+          body: {
+            status: 'UPDATED',
+            consentExpiresAt: '2026-12-24T12:01:00.000Z',
+          },
+        },
+      ],
+      '/accounts': [accounts],
+      '/v2/transactions': [noTransactions],
+      '/bills': [{ body: { totalPages: 0, results: [] } }],
+    },
+    undefined,
+    () => checkedAt,
+  );
+
+  const expired = await provider.client.getSnapshot();
+  const knownOptions = {
+    knownConsentExpiresAt: expired.item!.consentExpiresAt!,
+  };
+  await assert.rejects(
+    provider.client.getSnapshot(knownOptions),
+    PluggyApiError,
+  );
+  assert.deepEqual(provider.calls, [
+    '/items/synthetic-item',
+    '/items/synthetic-item',
+  ]);
+
+  const renewed = await provider.client.getSnapshot(knownOptions);
+  assert.equal(renewed.accounts.length, 2);
+  assert.ok(provider.calls.some((path) => path.startsWith('/accounts?')));
+});
+
 test('a connector without bills keeps balances and transactions', async () => {
   const provider = fakeProvider({
     '/accounts': [accounts],

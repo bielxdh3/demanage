@@ -2,7 +2,7 @@
 
 Applies to the server-configured Pluggy connection described in `open-finance-pluggy-backend.md`. Every endpoint requires authentication and answers only for `OPEN_FINANCE_USER_ID`.
 
-- `GET /open-finance/provider/connection`: last successful sync, last failure, consent expiry and last successful consent check, item status, whether bills are offered, and pause state. If a consent metadata read fails, movement sync can still succeed and this timestamp stays at the last successful check.
+- `GET /open-finance/provider/connection`: last successful sync, last failure, consent expiry and last successful consent check, item status, whether bills are offered, and pause state. If a consent metadata read fails before an expiry has been confirmed, movement sync can still succeed and this timestamp stays at the last successful check. After an expiry is confirmed, financial reads stay blocked until a later metadata read confirms renewal.
 - `PUT /open-finance/provider/connection` with `{ "paused": true }`: stops every read of the provider, including previews of an already fetched snapshot.
 - `DELETE /open-finance/provider/connection`: pauses and forgets provider accounts and card links. Ledger records and the audit trail are kept. Revoking the authorization itself is done in Meu Pluggy.
 - `POST /open-finance/provider/sync`: the daily maintenance call, made when the app is opened. It re-reads a seven day window before the last successful sync, records status and the number of movements to review, and never writes ledger records. There is no server-side scheduler.

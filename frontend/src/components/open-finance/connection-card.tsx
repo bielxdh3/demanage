@@ -102,11 +102,13 @@ export function OpenFinanceConnectionCard() {
           : 'não registrada'}
         .
       </p>
-      {getConnectionNotices(connection).map((notice) => (
-        <p key={notice} className='text-sm text-amber-400'>
-          {notice}
-        </p>
-      ))}
+      <div role='status' aria-atomic='true'>
+        {getConnectionNotices(connection).map((notice) => (
+          <p key={notice} className='text-sm text-amber-400'>
+            {notice}
+          </p>
+        ))}
+      </div>
       {error ? (
         <p role='alert' className='text-sm text-destructive'>
           {error}

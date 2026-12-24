@@ -799,10 +799,20 @@ test('expired consent checks keep the original dateFrom through renewal', async 
         lastRead.getTime() + daysAfterLastRead * 24 * 60 * 60 * 1000,
       );
       item.lastAttemptAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
-      const expired = await syncProviderConnection(userId, async (since) => {
-        windows.push(since);
-        return snapshot(checkedAt, true);
-      });
+      const storedConsentExpiresAt = item.consentExpiresAt?.toISOString();
+      const expired = await syncProviderConnection(
+        userId,
+        async (since, _shouldContinue, knownConsentExpiresAt) => {
+          if (
+            storedConsentExpiresAt &&
+            Date.parse(storedConsentExpiresAt) <= checkedAt.getTime()
+          ) {
+            assert.equal(knownConsentExpiresAt, storedConsentExpiresAt);
+          }
+          windows.push(since);
+          return snapshot(checkedAt, true);
+        },
+      );
       assert.deepEqual(expired, { status: 'synced', pendingCount: 1 });
       assert.equal(item.lastSyncedAt?.getTime(), lastRead.getTime());
       assert.equal(item.pendingCount, 1);
@@ -824,12 +834,19 @@ test('expired consent checks keep the original dateFrom through renewal', async 
     }
 
     item.lastAttemptAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
-    const renewed = await syncProviderConnection(userId, async (since) => {
-      windows.push(since);
-      return snapshot(new Date(), false);
-    });
+    let renewalConsentExpiresAt: string | undefined;
+    const storedExpiredConsent = item.consentExpiresAt?.toISOString();
+    const renewed = await syncProviderConnection(
+      userId,
+      async (since, _shouldContinue, knownConsentExpiresAt) => {
+        windows.push(since);
+        renewalConsentExpiresAt = knownConsentExpiresAt;
+        return snapshot(new Date(), false);
+      },
+    );
     assert.deepEqual(renewed, { status: 'synced', pendingCount: 1 });
     assert.equal(windows.at(-1), '2026-12-03');
+    assert.equal(renewalConsentExpiresAt, storedExpiredConsent);
   } finally {
     delegate.findUnique = originalFindUnique;
     delegate.updateMany = originalUpdateMany;

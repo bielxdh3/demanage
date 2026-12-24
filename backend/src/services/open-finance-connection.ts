@@ -238,8 +238,17 @@ export async function syncProviderConnection(
   fetchSnapshot: (
     since?: string,
     shouldContinue?: () => boolean | Promise<boolean>,
-  ) => Promise<PluggySnapshot> = (since, shouldContinue) =>
-    pluggyClientFromEnv().getSnapshot({ since, shouldContinue }),
+    knownConsentExpiresAt?: string,
+  ) => Promise<PluggySnapshot> = (
+    since,
+    shouldContinue,
+    knownConsentExpiresAt,
+  ) =>
+    pluggyClientFromEnv().getSnapshot({
+      since,
+      shouldContinue,
+      knownConsentExpiresAt,
+    }),
 ) {
   const own = await ownItem(userId);
   if (!own) return { status: 'unavailable' as const };
@@ -277,6 +286,7 @@ export async function syncProviderConnection(
         ? dayKeyInSaoPaulo(new Date(item.lastSyncedAt.getTime() - OVERLAP_MS))
         : undefined,
       shouldContinue,
+      item?.consentExpiresAt?.toISOString(),
     );
     if (snapshot.itemId !== providerItemId) {
       throw new Error('Unexpected provider item');

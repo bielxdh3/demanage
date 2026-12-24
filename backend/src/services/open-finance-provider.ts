@@ -327,6 +327,7 @@ export async function getPluggyProviderPreview(userId: string) {
       lastAttemptAt: true,
       lastSyncedAt: true,
       lastError: true,
+      consentExpiresAt: true,
       consentCheckCompletedAt: true,
       connectionRevision: true,
     },
@@ -363,6 +364,7 @@ export async function getPluggyProviderPreview(userId: string) {
   let snapshot: Awaited<ReturnType<typeof client.getSnapshot>>;
   try {
     snapshot = await client.getSnapshot({
+      knownConsentExpiresAt: existingItem?.consentExpiresAt?.toISOString(),
       shouldContinue: () =>
         isProviderConnectionVersionCurrent(
           userId,

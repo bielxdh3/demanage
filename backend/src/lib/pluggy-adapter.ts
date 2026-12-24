@@ -80,12 +80,11 @@ function retryDelayMs(response: Response, attempt: number, now: number) {
     retryAfter !== null && Number.isNaN(seconds)
       ? Date.parse(retryAfter)
       : Number.NaN;
-  const delay =
-    Number.isFinite(seconds)
-      ? seconds * 1000
-      : Number.isNaN(retryDate)
-        ? 1000 * attempt
-        : retryDate - now;
+  const delay = Number.isFinite(seconds)
+    ? seconds * 1000
+    : Number.isNaN(retryDate)
+      ? 1000 * attempt
+      : retryDate - now;
   return Math.min(Math.max(delay, 0), MAX_WAIT_MS);
 }
 
@@ -367,15 +366,28 @@ export function createPluggyClient(config: PluggyClientConfig) {
   }
 
   async function getSnapshot(
-    options: { since?: string; shouldContinue?: ShouldContinue } = {},
+    options: {
+      since?: string;
+      shouldContinue?: ShouldContinue;
+      knownConsentExpiresAt?: string;
+    } = {},
   ): Promise<PluggySnapshot> {
-    // Item state is informative: failing to read it must not block the data.
+    const knownConsentExpiresAt = options.knownConsentExpiresAt
+      ? Date.parse(options.knownConsentExpiresAt)
+      : Number.NaN;
+    const knownConsentExpired =
+      Number.isFinite(knownConsentExpiresAt) && knownConsentExpiresAt <= now();
+    // Metadata outages only block reads after an expired consent was confirmed.
     let item: PluggyItemState | null;
     try {
       item = await getItem(options.shouldContinue);
     } catch (error) {
       if (error instanceof PluggyRequestCancelledError) throw error;
+      if (knownConsentExpired) throw error;
       item = null;
+    }
+    if (knownConsentExpired && !item?.consentExpiresAt) {
+      throw new PluggyApiError('Pluggy consent renewal could not be confirmed');
     }
     if (
       item?.consentExpiresAt &&
