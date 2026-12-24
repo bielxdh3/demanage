@@ -16,6 +16,11 @@ type LedgerRow = {
   hasPaymentSplits: boolean;
   providerImportKey?: string | null;
   receipt?: { amount: number; receivedAt: string };
+  receiptsByMonth?: Array<{
+    month: string;
+    amount: number;
+    receivedAt: string;
+  }>;
 };
 
 type Snapshot = {
@@ -73,6 +78,7 @@ function row(
     hasPaymentSplits?: boolean;
     providerImportKey?: string | null;
     receipt?: { amount: number; receivedAt: string };
+    receiptsByMonth?: LedgerRow['receiptsByMonth'];
   } = {},
 ): LedgerRow {
   return {
@@ -85,6 +91,7 @@ function row(
     hasPaymentSplits: options.hasPaymentSplits ?? false,
     providerImportKey: options.providerImportKey,
     receipt: options.receipt,
+    receiptsByMonth: options.receiptsByMonth,
   };
 }
 
@@ -116,13 +123,17 @@ function fakeDatabase(rows: LedgerRow[]) {
   let insertNumber = 0;
   const selected = (args: unknown, kind: LedgerRow['kind']) => {
     const where = (args as { where: Record<string, unknown> }).where;
-    const includesImported = Array.isArray(where.OR)
-      ? where.OR.some(
-          (clause) =>
-            (clause as { providerImportKey?: { not?: unknown } })
-              .providerImportKey?.not === null,
-        )
-      : false;
+    const clauses = Array.isArray(where.OR) ? where.OR : [];
+    const includesImported = clauses.some(
+      (clause) =>
+        (clause as { providerImportKey?: { not?: unknown } })
+          .providerImportKey?.not === null,
+    );
+    const includesRecurring = clauses.some(
+      (clause) =>
+        (clause as { frequency?: { not?: unknown } }).frequency?.not ===
+        'unica',
+    );
     return rows
       .filter(
         (record) =>
@@ -131,7 +142,8 @@ function fakeDatabase(rows: LedgerRow[]) {
           ((record.frequency === 'unica' &&
             !record.archived &&
             !record.voided) ||
-            (includesImported && Boolean(record.id))),
+            (includesImported && Boolean(record.id)) ||
+            (includesRecurring && record.frequency !== 'unica')),
       )
       .map((record) => ({
         id: record.id,
@@ -140,15 +152,24 @@ function fakeDatabase(rows: LedgerRow[]) {
         date: new Date('2026-12-10T12:00:00.000Z'),
         cardId: null,
         splits: record.hasPaymentSplits ? [{ id: `${record.id}-split` }] : [],
-        receipts: record.receipt
-          ? [
-              {
-                id: `${record.id}-receipt`,
-                amount: record.receipt.amount,
-                receivedAt: new Date(record.receipt.receivedAt),
-              },
-            ]
-          : [],
+        receipts: [
+          ...(record.receipt
+            ? [
+                {
+                  id: `${record.id}-receipt`,
+                  month: '2026-12',
+                  amount: record.receipt.amount,
+                  receivedAt: new Date(record.receipt.receivedAt),
+                },
+              ]
+            : []),
+          ...(record.receiptsByMonth ?? []).map((receipt) => ({
+            id: `${record.id}-receipt-${receipt.month}`,
+            month: receipt.month,
+            amount: receipt.amount,
+            receivedAt: new Date(receipt.receivedAt),
+          })),
+        ],
         frequency: record.frequency,
         archivedAt: record.archived
           ? new Date('2026-12-11T12:00:00.000Z')
@@ -293,6 +314,58 @@ test('provider preview reconciles one-off credits with effective receipt amount 
     [
       ['scheduled-credit', 'new', []],
       ['received-credit', 'review_match', ['received-income']],
+    ],
+  );
+});
+
+test('monthly recurring income uses a confirmed receipt only for its competence', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const credits = snapshot([
+    'historical-credit',
+    'current-credit',
+    'other-month-credit',
+  ]);
+  const [historical, current, otherMonth] = credits.transactions[0].records;
+  historical.type = 'CREDIT';
+  historical.amount = 3000;
+  historical.date = '2026-11-08';
+  current.type = 'CREDIT';
+  current.amount = 4000;
+  current.date = '2026-12-10';
+  otherMonth.type = 'CREDIT';
+  otherMonth.amount = 3000;
+  otherMonth.date = '2026-10-08';
+
+  const result = await createPreview(
+    'synthetic-user',
+    credits,
+    fakeDatabase([
+      row('monthly-salary', 'entry', 'mensal', undefined, {
+        amount: 4000,
+        providerImportKey: null,
+        receiptsByMonth: [
+          {
+            month: '2026-11',
+            amount: 3000,
+            receivedAt: '2026-12-24T18:00:00.000Z',
+          },
+        ],
+      }),
+    ]).database,
+  );
+
+  assert.deepEqual(
+    result.transactions.map(({ id, reconciliation, candidates }) => [
+      id,
+      reconciliation,
+      candidates.map(({ id: candidateId }) => candidateId),
+    ]),
+    [
+      ['historical-credit', 'review_recurring', ['monthly-salary']],
+      ['current-credit', 'review_recurring', ['monthly-salary']],
+      ['other-month-credit', 'new', []],
     ],
   );
 });

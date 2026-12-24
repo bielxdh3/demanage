@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 
+import { dayKeyInSaoPaulo } from '@/lib/civil-date';
 import { prisma } from '@/lib/prisma';
 import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
 import { setReceiptState } from '@/services/entries';
@@ -14,6 +15,7 @@ import {
   importPluggyTransaction,
   mapPluggyAccountToCard,
 } from '@/services/open-finance-provider';
+import { updateProfile } from '@/services/profile';
 
 function movement(
   id: string,
@@ -174,6 +176,12 @@ async function withSyntheticOwner(
       where: { expense: { userId: owner.id } },
     });
     await prisma.entryReceipt.deleteMany({
+      where: { entry: { userId: owner.id } },
+    });
+    await prisma.salaryHold.deleteMany({
+      where: { entry: { userId: owner.id } },
+    });
+    await prisma.salaryVersion.deleteMany({
       where: { entry: { userId: owner.id } },
     });
     await prisma.expenseSplit.deleteMany({
@@ -567,6 +575,70 @@ test('preview and confirmation use the effective receipt amount and date', async
       movement('scheduled-credit', 'CREDIT', 56.78),
       movement('received-credit', 'CREDIT', 100, '2026-12-12'),
     ],
+  );
+});
+
+test('a confirmed historical salary credit stays held after a salary increase', async () => {
+  const currentMonth = dayKeyInSaoPaulo(new Date()).slice(0, 7);
+  const [year, month] = currentMonth.split('-').map(Number);
+  const receivedMonth = new Date(Date.UTC(year, month - 2, 1, 12))
+    .toISOString()
+    .slice(0, 7);
+  const receivedOn = `${receivedMonth}-08`;
+
+  await withSyntheticOwner(
+    async (owner) => {
+      await prisma.user.update({
+        where: { id: owner.id },
+        data: { salary: 3000 },
+      });
+      const salary = await prisma.entry.create({
+        data: {
+          userId: owner.id,
+          name: 'Salário sintético',
+          type: 'salario',
+          frequency: 'mensal',
+          receiveDay: 5,
+          amount: 3000,
+          startsAt: new Date(`${receivedMonth}-01T12:00:00.000Z`),
+          salaryVersions: {
+            create: {
+              month: receivedMonth,
+              amount: 3000,
+              receiveDay: 5,
+            },
+          },
+        },
+      });
+      await setReceiptState(owner.id, salary.id, receivedMonth, 'waiting');
+      await updateProfile(owner.id, { salary: 4000, salaryReceiveDay: 8 });
+      await setReceiptState(owner.id, salary.id, receivedMonth, 'received');
+
+      const receipt = await prisma.entryReceipt.findUniqueOrThrow({
+        where: { entryId_month: { entryId: salary.id, month: receivedMonth } },
+      });
+      assert.equal(Number(receipt.amount), 3000);
+
+      const preview = await getPluggyProviderPreview(owner.id);
+      const credit = preview.transactions.find(
+        ({ id }) => id === 'historical-salary-credit',
+      );
+      assert.ok(credit);
+      assert.equal(credit.reconciliation, 'review_recurring');
+      assert.deepEqual(
+        credit.candidates.map(({ id }) => id),
+        [salary.id],
+      );
+      await assert.rejects(
+        importPluggyTransaction(owner.id, confirmation(preview, credit)),
+        /Movimentação inválida/,
+      );
+      assert.equal(
+        await prisma.entry.count({ where: { userId: owner.id } }),
+        1,
+      );
+    },
+    [movement('historical-salary-credit', 'CREDIT', 3000, receivedOn)],
   );
 });
 

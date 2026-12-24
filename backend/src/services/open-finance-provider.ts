@@ -313,7 +313,7 @@ async function loadLedger(
       archivedAt: true,
       providerImportKey: true,
       providerFingerprint: true,
-      receipts: { take: 1, select: { amount: true, receivedAt: true } },
+      receipts: { select: { month: true, amount: true, receivedAt: true } },
     },
   });
   return [
@@ -357,6 +357,10 @@ async function loadLedger(
         providerImportKey: entry.providerImportKey,
         providerFingerprint: entry.providerFingerprint,
         receiptRecorded: entry.receipts.length > 0,
+        receiptAmountsByMonth: entry.receipts.map(({ month, amount }) => ({
+          month,
+          amountCents: centsOf(amount),
+        })),
         archivedAt: entry.archivedAt?.toISOString() ?? null,
       };
     }),
