@@ -235,6 +235,15 @@ test('a transient provider failure stays retryable when its status cannot be rec
     assert.equal(item.lastError, null);
     assert.equal(failedRecordAttempts, 1);
     assert.equal(providerCalls, 2);
+
+    assert.deepEqual(await syncProviderConnection(userId, fetchSnapshot), {
+      status: 'failed',
+      reason: 'rate_limited',
+    });
+    assert.equal(providerCalls, 3);
+    assert.equal(failedRecordAttempts, 1);
+    assert.equal(item.lastError, 'rate_limited');
+
     assert.equal(firstSettled, false);
     pendingFirstRead.resolve({
       itemId,

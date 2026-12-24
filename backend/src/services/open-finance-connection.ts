@@ -184,6 +184,27 @@ async function reserveProviderSync(
   };
 }
 
+async function releaseProviderSyncReservation(
+  userId: string,
+  providerItemId: string,
+  expectedVersion: ProviderConnectionVersion,
+) {
+  try {
+    await prisma.openFinanceProviderItem.updateMany({
+      where: {
+        providerItemId,
+        userId,
+        pausedAt: null,
+        connectionRevision: expectedVersion.connectionRevision,
+        lastAttemptAt: expectedVersion.lastAttemptAt,
+      },
+      data: { lastAttemptAt: null },
+    });
+  } catch {
+    // Preserve the provider failure response if persistence is still unavailable.
+  }
+}
+
 /**
  * Daily read of the provider: records status and suggestions, never writes the
  * ledger. Importing stays a reviewed, row by row action.
@@ -262,6 +283,13 @@ export async function syncProviderConnection(
       expectedVersion,
     );
     if (failureRecord === 'stale') return { status: 'fresh' as const };
+    if (failureRecord === 'persistence_error') {
+      await releaseProviderSyncReservation(
+        userId,
+        providerItemId,
+        expectedVersion,
+      );
+    }
     return { status: 'failed' as const, reason: providerFailureOf(error) };
   }
 }
