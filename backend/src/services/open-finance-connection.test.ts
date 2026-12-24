@@ -63,20 +63,15 @@ test('a recent reservation still blocks a duplicate before it finishes', () => {
 
 test('a completed consent check is fresh without a financial sync cursor', () => {
   const checkedAt = new Date('2026-12-20T12:00:00.000Z');
+  const completedAt = new Date('2026-12-20T12:15:00.000Z');
   const retriedAt = new Date('2026-12-20T12:30:00.000Z');
 
   assert.equal(
-    providerSyncDisposition(checkedAt, null, null, retriedAt, checkedAt),
+    providerSyncDisposition(completedAt, null, null, retriedAt, completedAt),
     'fresh',
   );
   assert.equal(
-    providerSyncDisposition(
-      checkedAt,
-      null,
-      null,
-      retriedAt,
-      new Date(checkedAt.getTime() - 1),
-    ),
+    providerSyncDisposition(completedAt, null, null, retriedAt, checkedAt),
     'in_progress',
   );
 });
@@ -640,6 +635,7 @@ test('expired consent checks keep the original dateFrom through renewal', async 
     itemStatus: string | null;
     consentExpiresAt: Date | null;
     consentCheckedAt: Date | null;
+    consentCheckCompletedAt: Date | null;
     billsUnavailable: boolean;
     pendingCount: number;
   };
@@ -669,6 +665,7 @@ test('expired consent checks keep the original dateFrom through renewal', async 
     itemStatus: null,
     consentExpiresAt: null,
     consentCheckedAt: null,
+    consentCheckCompletedAt: null,
     billsUnavailable: false,
     pendingCount: 0,
   };
@@ -810,6 +807,20 @@ test('expired consent checks keep the original dateFrom through renewal', async 
       assert.equal(item.lastSyncedAt?.getTime(), lastRead.getTime());
       assert.equal(item.pendingCount, 1);
       assert.equal(item.consentCheckedAt?.getTime(), checkedAt.getTime());
+      assert.equal(
+        item.consentCheckCompletedAt?.getTime(),
+        item.lastAttemptAt?.getTime(),
+      );
+
+      let duplicateProviderCalls = 0;
+      assert.deepEqual(
+        await syncProviderConnection(userId, async () => {
+          duplicateProviderCalls += 1;
+          return snapshot(new Date(), false);
+        }),
+        { status: 'fresh' },
+      );
+      assert.equal(duplicateProviderCalls, 0);
     }
 
     item.lastAttemptAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);

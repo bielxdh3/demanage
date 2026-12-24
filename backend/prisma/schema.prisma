@@ -312,6 +312,7 @@ model OpenFinanceProviderItem {
   itemStatus     String?
   consentExpiresAt DateTime?
   consentCheckedAt DateTime?
+  consentCheckCompletedAt DateTime?
   billsUnavailable Boolean @default(false)
   pendingCount   Int       @default(0)
   pausedAt       DateTime?

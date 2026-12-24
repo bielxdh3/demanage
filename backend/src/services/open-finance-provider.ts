@@ -85,7 +85,7 @@ export function providerSyncDisposition(
   lastSyncedAt: Date | null | undefined,
   lastError: string | null | undefined,
   now: Date,
-  consentCheckedAt?: Date | null,
+  consentCheckCompletedAt?: Date | null,
 ): 'fresh' | 'in_progress' | null {
   if (lastError) return null;
 
@@ -100,9 +100,9 @@ export function providerSyncDisposition(
     ((lastSyncedAt !== null &&
       lastSyncedAt !== undefined &&
       lastAttemptAt.getTime() === lastSyncedAt.getTime()) ||
-      (consentCheckedAt !== null &&
-        consentCheckedAt !== undefined &&
-        lastAttemptAt.getTime() === consentCheckedAt.getTime()));
+      (consentCheckCompletedAt !== null &&
+        consentCheckCompletedAt !== undefined &&
+        lastAttemptAt.getTime() === consentCheckCompletedAt.getTime()));
   const succeededToday =
     completedAttempt &&
     dayKeyInSaoPaulo(lastAttemptAt) === dayKeyInSaoPaulo(now);
@@ -171,6 +171,7 @@ export async function recordProviderFailure(
       Math.max(Date.now(), (expectedAttemptAt?.getTime() ?? -1) + 1),
     ),
     lastError: providerFailureOf(error),
+    consentCheckCompletedAt: null,
   };
   try {
     if (expectedVersion === null) {
@@ -326,7 +327,7 @@ export async function getPluggyProviderPreview(userId: string) {
       lastAttemptAt: true,
       lastSyncedAt: true,
       lastError: true,
-      consentCheckedAt: true,
+      consentCheckCompletedAt: true,
       connectionRevision: true,
     },
   });
@@ -341,7 +342,7 @@ export async function getPluggyProviderPreview(userId: string) {
       existingItem.lastSyncedAt,
       existingItem.lastError,
       new Date(),
-      existingItem.consentCheckedAt,
+      existingItem.consentCheckCompletedAt,
     ) === 'in_progress'
   ) {
     throw conflict(SYNC_IN_PROGRESS_MESSAGE);
@@ -483,23 +484,20 @@ export async function createPluggyProviderPreview(
   let evaluatedTransactions: EvaluatedProviderTransaction[] = [];
   try {
     await database.$transaction(async (tx) => {
-      // Matching timestamps mark a completed financial sync. An expired
-      // consent check uses consentCheckedAt as its completion marker.
+      // Matching timestamps distinguish a completed read from an active
+      // reservation without changing the provider's checkedAt value.
       const state = {
         ...(!consentExpired ? { lastSyncedAt: syncRecordedAt } : {}),
         lastAttemptAt: syncRecordedAt,
         lastError: null,
+        consentCheckCompletedAt: consentExpired ? syncRecordedAt : null,
         ...(snapshot.item
           ? {
               itemStatus: snapshot.item.status,
               consentExpiresAt: snapshot.item.consentExpiresAt
                 ? new Date(snapshot.item.consentExpiresAt)
                 : null,
-              // A completed consent-only check marks the attempt without
-              // advancing the financial sync cursor.
-              consentCheckedAt: new Date(
-                consentExpired ? syncRecordedAt : snapshot.item.checkedAt,
-              ),
+              consentCheckedAt: new Date(snapshot.item.checkedAt),
             }
           : {}),
         ...(!consentExpired

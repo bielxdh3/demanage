@@ -317,6 +317,10 @@ test('an expired consent check preserves the last financial sync and pending sta
   assert.ok((state.lastAttemptAt as Date).getTime() > lastSyncedAt.getTime());
   assert.equal(
     (state.consentCheckedAt as Date).getTime(),
+    new Date('2026-12-20T12:00:00.000Z').getTime(),
+  );
+  assert.equal(
+    (state.consentCheckCompletedAt as Date).getTime(),
     (state.lastAttemptAt as Date).getTime(),
   );
   assert.equal(state.pendingCount, 4);

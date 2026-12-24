@@ -27,7 +27,7 @@ export function shouldSkipProviderSync(
   lastSyncedAt: Date | null | undefined,
   lastError: string | null | undefined,
   now: Date,
-  consentCheckedAt?: Date | null,
+  consentCheckCompletedAt?: Date | null,
 ) {
   return (
     providerSyncDisposition(
@@ -35,7 +35,7 @@ export function shouldSkipProviderSync(
       lastSyncedAt,
       lastError,
       now,
-      consentCheckedAt,
+      consentCheckCompletedAt,
     ) !== null
   );
 }
@@ -88,7 +88,9 @@ async function writeConnection(
   const { providerItemId } = own;
   const data = {
     pausedAt: action === 'resumed' ? null : new Date(),
-    ...(action === 'resumed' ? { lastAttemptAt: null } : {}),
+    ...(action === 'resumed'
+      ? { lastAttemptAt: null, consentCheckCompletedAt: null }
+      : {}),
     ...(action === 'disconnected'
       ? {
           lastSyncedAt: null,
@@ -97,6 +99,7 @@ async function writeConnection(
           itemStatus: null,
           consentExpiresAt: null,
           consentCheckedAt: null,
+          consentCheckCompletedAt: null,
           billsUnavailable: false,
           pendingCount: 0,
         }
@@ -161,7 +164,11 @@ async function reserveProviderSync(
       lastAttemptAt: observedVersion.lastAttemptAt,
       connectionRevision: observedVersion.connectionRevision,
     },
-    data: { lastAttemptAt: attemptAt, lastError: null },
+    data: {
+      lastAttemptAt: attemptAt,
+      lastError: null,
+      consentCheckCompletedAt: null,
+    },
   });
   if (reserved.count === 1) {
     return {
@@ -179,7 +186,7 @@ async function reserveProviderSync(
       lastAttemptAt: true,
       lastSyncedAt: true,
       lastError: true,
-      consentCheckedAt: true,
+      consentCheckCompletedAt: true,
     },
   });
   if (!current || current.userId !== userId) {
@@ -194,7 +201,7 @@ async function reserveProviderSync(
     current.lastSyncedAt,
     current.lastError,
     new Date(),
-    current.consentCheckedAt,
+    current.consentCheckCompletedAt,
   );
   return disposition
     ? { status: disposition }
@@ -243,7 +250,7 @@ export async function syncProviderConnection(
     item?.lastSyncedAt,
     item?.lastError,
     new Date(),
-    item?.consentCheckedAt,
+    item?.consentCheckCompletedAt,
   );
   if (existingSync) return { status: existingSync };
 

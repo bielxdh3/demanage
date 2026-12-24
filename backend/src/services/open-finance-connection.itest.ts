@@ -185,7 +185,15 @@ test('the daily sync records expired consent without adding bank data', async ()
     assert.ok(state.available);
     assert.equal(state.pendingCount, 0);
     assert.ok(state.lastAttemptAt);
-    assert.equal(state.consentCheckedAt, state.lastAttemptAt);
+    assert.equal(state.consentCheckedAt, '2026-12-21T10:00:00.000Z');
+    const completedItem = await prisma.openFinanceProviderItem.findUnique({
+      where: { providerItemId: itemId },
+      select: { consentCheckCompletedAt: true },
+    });
+    assert.equal(
+      completedItem?.consentCheckCompletedAt?.getTime(),
+      new Date(state.lastAttemptAt).getTime(),
+    );
     assert.equal(state.consentExpired, true);
     assert.equal(state.lastError, null);
     assert.equal(await prisma.expense.count({ where: { userId } }), 0);
