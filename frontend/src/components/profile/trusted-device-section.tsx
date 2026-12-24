@@ -4,16 +4,23 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import {
-  Dialog, DialogContent, DialogDescription, DialogFooter,
-  DialogHeader, DialogTitle,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { getApiErrorMessage } from '@/lib/api-error';
-import { type TrustedDevice,useAuthStore } from '@/stores/auth-store';
+import { type TrustedDevice, useAuthStore } from '@/stores/auth-store';
 
 export function TrustedDeviceSection() {
+  const hasLocalPassword = useAuthStore((state) =>
+    Boolean(state.user?.hasLocalPassword),
+  );
   const list = useAuthStore((state) => state.listTrustedDevices);
   const enroll = useAuthStore((state) => state.enrollTrustedDevice);
   const revoke = useAuthStore((state) => state.revokeTrustedDevice);
@@ -25,8 +32,14 @@ export function TrustedDeviceSection() {
 
   useEffect(() => {
     let active = true;
-    void list().then((items) => { if (active) setDevices(items); }).catch(() => {});
-    return () => { active = false; };
+    void list()
+      .then((items) => {
+        if (active) setDevices(items);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [list]);
 
   function close() {
@@ -51,7 +64,9 @@ export function TrustedDeviceSection() {
       setAction(null);
       setPassword('');
     } catch (error) {
-      toast.error(getApiErrorMessage(error, 'Não foi possível atualizar o dispositivo'));
+      toast.error(
+        getApiErrorMessage(error, 'Não foi possível atualizar o dispositivo'),
+      );
     } finally {
       setBusy(false);
     }
@@ -65,15 +80,19 @@ export function TrustedDeviceSection() {
           <div className='flex-1 space-y-2'>
             <h2 className='text-lg font-medium'>Dispositivos confiáveis</h2>
             <p className='text-sm text-muted-foreground'>
-              Cadastre este navegador confirmando sua senha. O dispositivo recebe
-              um cookie secreto HttpOnly válido por até 30 dias; a senha continua
-              obrigatória. Assim, o bloqueio temporário por tentativas de terceiros
-              contra seu e-mail não impede o acesso neste dispositivo.
-              O código de recuperação offline permanece independente.
+              {hasLocalPassword
+                ? 'Cadastre este navegador confirmando sua senha. O dispositivo recebe um cookie secreto HttpOnly válido por até 30 dias; a senha continua obrigatória. O código de recuperação offline permanece independente.'
+                : 'Dispositivos confiáveis exigem uma senha local. Gere um código de recuperação e use Esqueci minha senha para definir uma depois.'}
             </p>
-            <Button type='button' variant='secondary'
-              disabled={devices.length >= 5}
-              onClick={() => { setPassword(''); setAction({}); }}>
+            <Button
+              type='button'
+              variant='secondary'
+              disabled={!hasLocalPassword || devices.length >= 5}
+              onClick={() => {
+                setPassword('');
+                setAction({});
+              }}
+            >
               Cadastrar este navegador
             </Button>
           </div>
@@ -81,15 +100,26 @@ export function TrustedDeviceSection() {
         {devices.length ? (
           <ul className='space-y-2 text-sm'>
             {devices.map((device) => (
-              <li key={device.id} className='flex items-center justify-between gap-3 rounded-lg border border-border p-3'>
+              <li
+                key={device.id}
+                className='flex items-center justify-between gap-3 rounded-lg border border-border p-3'
+              >
                 <div>
                   <span className='font-medium'>{device.label}</span>
                   <p className='text-xs text-muted-foreground'>
-                    Válido até {new Date(device.expiresAt).toLocaleDateString('pt-BR')}
+                    Válido até{' '}
+                    {new Date(device.expiresAt).toLocaleDateString('pt-BR')}
                   </p>
                 </div>
-                <Button type='button' variant='outline' size='sm'
-                  onClick={() => { setPassword(''); setAction({ revokeId: device.id }); }}>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={() => {
+                    setPassword('');
+                    setAction({ revokeId: device.id });
+                  }}
+                >
                   Revogar
                 </Button>
               </li>
@@ -97,10 +127,19 @@ export function TrustedDeviceSection() {
           </ul>
         ) : null}
       </section>
-      <Dialog open={action !== null} onOpenChange={(open) => { if (!open) close(); }}>
+      <Dialog
+        open={action !== null}
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
         <DialogContent className='rounded-xl sm:max-w-sm'>
           <DialogHeader>
-            <DialogTitle>{action?.revokeId ? 'Revogar dispositivo' : 'Confiar neste navegador'}</DialogTitle>
+            <DialogTitle>
+              {action?.revokeId
+                ? 'Revogar dispositivo'
+                : 'Confiar neste navegador'}
+            </DialogTitle>
             <DialogDescription>
               Confirme a senha atual. Você poderá remover este acesso depois.
             </DialogDescription>
@@ -108,18 +147,38 @@ export function TrustedDeviceSection() {
           <form onSubmit={(event) => void submit(event)} className='space-y-4'>
             {!action?.revokeId ? (
               <div className='space-y-2'>
-                <Label htmlFor='trusted-device-label'>Nome do dispositivo</Label>
-                <Input id='trusted-device-label' maxLength={80} value={label}
-                  onChange={(event) => setLabel(event.target.value)} required />
+                <Label htmlFor='trusted-device-label'>
+                  Nome do dispositivo
+                </Label>
+                <Input
+                  id='trusted-device-label'
+                  maxLength={80}
+                  value={label}
+                  onChange={(event) => setLabel(event.target.value)}
+                  required
+                />
               </div>
             ) : null}
             <div className='space-y-2'>
               <Label htmlFor='trusted-device-password'>Senha atual</Label>
-              <Input id='trusted-device-password' type='password' autoComplete='current-password'
-                value={password} onChange={(event) => setPassword(event.target.value)} required />
+              <Input
+                id='trusted-device-password'
+                type='password'
+                autoComplete='current-password'
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+              />
             </div>
             <DialogFooter>
-              <Button type='button' variant='outline' onClick={close} disabled={busy}>Cancelar</Button>
+              <Button
+                type='button'
+                variant='outline'
+                onClick={close}
+                disabled={busy}
+              >
+                Cancelar
+              </Button>
               <Button type='submit' disabled={busy}>
                 {busy ? <Spinner data-icon='inline-start' /> : null}
                 {action?.revokeId ? 'Revogar' : 'Cadastrar'}

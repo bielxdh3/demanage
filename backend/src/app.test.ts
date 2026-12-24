@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 
 import { createApp } from './app';
+import { virkiResultUrl } from './routes/virki';
 
 async function withServer(
   run: (
@@ -47,6 +48,7 @@ test('Virki sign-in is hidden and cannot start when its environment is absent', 
       assert.deepEqual(await status.json(), {
         enabled: false,
         googleHintEnabled: false,
+        autoSignupEnabled: false,
       });
 
       const start = await request('/auth/virki/start', {
@@ -64,6 +66,43 @@ test('Virki sign-in is hidden and cannot start when its environment is absent', 
       else process.env[key] = value;
     });
   }
+});
+
+test('Google signup start fails closed unless both operator flags are enabled', async () => {
+  const values = {
+    VIRKI_ISSUER: 'https://virki.test',
+    VIRKI_CLIENT_ID: 'demanage-test-client',
+    VIRKI_CLIENT_SECRET: 'test-only-client-secret',
+    VIRKI_REDIRECT_URI: 'https://demanage.test/auth/virki/callback',
+    VIRKI_GOOGLE_HINT: 'true',
+    VIRKI_AUTO_SIGNUP: 'false',
+  };
+  const keys = Object.keys(values) as Array<keyof typeof values>;
+  const previous = keys.map((key) => process.env[key]);
+  Object.assign(process.env, values);
+
+  try {
+    await withServer(async (request) => {
+      const response = await request('/auth/virki/signup/start', json('{}'));
+      assert.equal(response.status, 404);
+      assert.deepEqual(await response.json(), {
+        error: 'Cadastro com Google indisponível',
+      });
+      assert.equal(response.headers.get('set-cookie'), null);
+    });
+  } finally {
+    keys.forEach((key, index) => {
+      const value = previous[index];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    });
+  }
+});
+
+test('a rejected Google signup has a distinct callback result', () => {
+  const target = new URL(virkiResultUrl({ kind: 'signup-rejected' }));
+
+  assert.equal(target.searchParams.get('virki'), 'cadastro-nao-confirmado');
 });
 
 test('createApp serves health without listening on its own', async () => {

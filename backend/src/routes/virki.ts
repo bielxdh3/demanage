@@ -35,14 +35,22 @@ function currentConfig() {
   return getVirkiOidcConfig();
 }
 
-function serviceFor(config: VirkiOidcConfig) {
-  const key = JSON.stringify(config);
+function googleSignupEnabled() {
+  return (
+    process.env.VIRKI_GOOGLE_HINT === 'true' &&
+    process.env.VIRKI_AUTO_SIGNUP === 'true'
+  );
+}
+
+function serviceFor(config: VirkiOidcConfig, autoSignup = false) {
+  const key = JSON.stringify({ config, autoSignup });
   if (cachedConfigKey !== key || !cachedService) {
     cachedConfigKey = key;
     cachedService = createVirkiOidcService({
       config,
       flows: createVirkiFlowStore(),
       users: createVirkiUserStore(),
+      autoSignup,
     });
   }
   return cachedService;
@@ -86,11 +94,15 @@ function redirectToLogin(res: Response, params: Record<string, string> = {}) {
 export function virkiResultUrl(
   result:
     | { kind: 'login' }
+    | { kind: 'signup-rejected' }
     | { kind: 'linked' }
     | { kind: 'unlinked'; emailMatch: boolean },
 ) {
   if (result.kind === 'linked') {
     return frontEndUrl('/perfil', { virki: 'vinculada' });
+  }
+  if (result.kind === 'signup-rejected') {
+    return frontEndUrl('/login', { virki: 'cadastro-nao-confirmado' });
   }
   if (result.kind === 'login') {
     // A tela de login libera o bloqueio de um logout local anterior.
@@ -127,16 +139,23 @@ function callbackMatchesRequest(req: Request, config: VirkiOidcConfig) {
 virkiRoutes.get('/auth/virki/status', (_req, res) => {
   try {
     const enabled = Boolean(currentConfig());
+    const googleHintEnabled =
+      enabled && process.env.VIRKI_GOOGLE_HINT === 'true';
     res.json({
       enabled,
-      googleHintEnabled: enabled && process.env.VIRKI_GOOGLE_HINT === 'true',
+      googleHintEnabled,
+      autoSignupEnabled: googleHintEnabled && googleSignupEnabled(),
     });
   } catch {
-    res.json({ enabled: false, googleHintEnabled: false });
+    res.json({
+      enabled: false,
+      googleHintEnabled: false,
+      autoSignupEnabled: false,
+    });
   }
 });
 
-virkiRoutes.post('/auth/virki/start', async (req, res) => {
+async function startVirkiFlow(req: Request, res: Response, signup: boolean) {
   let config: VirkiOidcConfig | null;
   try {
     config = currentConfig();
@@ -146,14 +165,24 @@ virkiRoutes.post('/auth/virki/start', async (req, res) => {
   if (!config)
     return res.status(404).json({ error: 'Login com Virki indisponível' });
 
+  const body = bodyOf(req);
+  const autoSignup = googleSignupEnabled();
+  if (signup && !autoSignup) {
+    return res.status(404).json({ error: 'Cadastro com Google indisponível' });
+  }
+
   const idpHint =
+    !signup &&
     process.env.VIRKI_GOOGLE_HINT === 'true' &&
-    bodyOf(req).idpHint === 'google'
+    body.idpHint === 'google'
       ? 'google'
       : undefined;
   const binding = randomBytes(32).toString('base64url');
   try {
-    const flow = await serviceFor(config).beginLogin(binding, idpHint);
+    const service = serviceFor(config, autoSignup);
+    const flow = signup
+      ? await service.beginSignup(binding)
+      : await service.beginLogin(binding, idpHint);
     res.cookie(PREAUTH_COOKIE, binding, cookieOptions());
     return res.json({ authorizationUrl: flow.authorizationUrl });
   } catch {
@@ -161,6 +190,14 @@ virkiRoutes.post('/auth/virki/start', async (req, res) => {
       .status(503)
       .json({ error: 'Não foi possível iniciar o login pelo Virki' });
   }
+}
+
+virkiRoutes.post('/auth/virki/start', async (req, res) => {
+  return startVirkiFlow(req, res, false);
+});
+
+virkiRoutes.post('/auth/virki/signup/start', async (req, res) => {
+  return startVirkiFlow(req, res, true);
 });
 
 virkiRoutes.post(
@@ -220,10 +257,10 @@ virkiRoutes.get('/auth/virki/callback', async (req, res) => {
     // Caminho da URI cadastrada (com o prefixo do proxy), query do retorno.
     const callbackUrl = new URL(config.redirectUri);
     callbackUrl.search = new URL(req.originalUrl, callbackUrl).search;
-    const result = await serviceFor(config).completeCallback(
-      callbackUrl.href,
-      binding,
-    );
+    const result = await serviceFor(
+      config,
+      googleSignupEnabled(),
+    ).completeCallback(callbackUrl.href, binding);
     clearPreauthCookie(res);
 
     if (result.kind !== 'login') {

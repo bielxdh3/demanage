@@ -25,6 +25,13 @@ test('encrypts and decrypts PKCE and nonce state with the state hash as context'
   assert.notEqual(encrypted.ciphertext.toString('utf8'), JSON.stringify(flow));
 });
 
+test('encrypts and decrypts the explicit signup flow mode', () => {
+  const signupFlow: VirkiFlowData = { ...flow, mode: 'signup' };
+  const encrypted = encryptVirkiFlow(stateHash, signupFlow, secret);
+
+  assert.deepEqual(decryptVirkiFlow(stateHash, encrypted, secret), signupFlow);
+});
+
 test('rejects modified encrypted state and a different JWT secret', () => {
   const encrypted = encryptVirkiFlow(stateHash, flow, secret);
   const modified: EncryptedVirkiFlow = {

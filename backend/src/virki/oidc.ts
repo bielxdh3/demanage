@@ -19,7 +19,7 @@ export type VirkiAccount = {
 export type VirkiFlowData = {
   nonce: string;
   codeVerifier: string;
-  mode: 'login' | 'link';
+  mode: 'login' | 'signup' | 'link';
   userId?: string;
   sessionVersion?: number;
 };
@@ -35,6 +35,12 @@ export interface VirkiUserStore {
     subject: string,
   ): Promise<VirkiAccount | null>;
   hasVerifiedEmailMatch(email: string): Promise<boolean>;
+  createPasswordlessAccount(input: {
+    name: string;
+    email: string;
+    issuer: string;
+    subject: string;
+  }): Promise<VirkiAccount | null>;
   linkVirkiIdentity(
     userId: string,
     sessionVersion: number,
@@ -46,6 +52,7 @@ export interface VirkiUserStore {
 export type VirkiCallbackResult =
   | { kind: 'login'; user: VirkiAccount }
   | { kind: 'unlinked'; emailMatch: boolean }
+  | { kind: 'signup-rejected' }
   | { kind: 'linked'; user: VirkiAccount };
 
 export class VirkiOidcError extends Error {
@@ -56,6 +63,7 @@ export class VirkiOidcError extends Error {
 }
 
 type VirkiOidcDependencies = {
+  autoSignup?: boolean;
   config: VirkiOidcConfig;
   fetch?: typeof globalThis.fetch;
   flows: VirkiFlowStore;
@@ -135,6 +143,7 @@ function verifiedIdentity(
   config: VirkiOidcConfig,
   flow: VirkiFlowData,
 ) {
+  const virkiIdp = (claims as oidc.IDToken & { virki_idp?: unknown }).virki_idp;
   const audience = claims.aud;
   const audiences = Array.isArray(audience) ? audience : [audience];
   const now = Math.floor(Date.now() / 1000);
@@ -153,6 +162,9 @@ function verifiedIdentity(
 
   return {
     subject: claims.sub,
+    virkiIdp: typeof virkiIdp === 'string' ? virkiIdp : null,
+    name:
+      typeof claims.name === 'string' ? claims.name.trim().slice(0, 100) : '',
     email:
       claims.email_verified === true &&
       typeof claims.email === 'string' &&
@@ -205,7 +217,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
   }
 
   async function beginFlow(
-    mode: 'login' | 'link',
+    mode: 'login' | 'signup' | 'link',
     binding: string,
     linkContext?: { userId: string; sessionVersion: number },
     idpHint?: 'google',
@@ -233,6 +245,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
       ...(idpHint ? { idp_hint: idpHint } : {}),
+      ...(mode === 'signup' ? { prompt: 'login' } : {}),
     });
     return { state, authorizationUrl: authorizationUrl.href };
   }
@@ -240,6 +253,10 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
   return {
     beginLogin(binding: string, idpHint?: 'google') {
       return beginFlow('login', binding, undefined, idpHint);
+    },
+
+    beginSignup(binding: string) {
+      return beginFlow('signup', binding, undefined, 'google');
     },
 
     beginLink(userId: string, sessionVersion: number, binding: string) {
@@ -313,11 +330,36 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
         identity.subject,
       );
       if (user) return { kind: 'login', user };
+      const emailMatch = identity.email
+        ? await deps.users.hasVerifiedEmailMatch(identity.email)
+        : false;
+      if (emailMatch) {
+        const linkedUser = await deps.users.findByVirkiIdentity(
+          deps.config.issuer,
+          identity.subject,
+        );
+        if (linkedUser) return { kind: 'login', user: linkedUser };
+        return { kind: 'unlinked', emailMatch };
+      }
+      if (flow.mode !== 'signup') {
+        return { kind: 'unlinked', emailMatch: false };
+      }
+      if (!deps.autoSignup || identity.virkiIdp !== 'google' || !identity.email)
+        return { kind: 'signup-rejected' };
+
+      const created = await deps.users.createPasswordlessAccount({
+        name:
+          identity.name ||
+          identity.email.slice(0, identity.email.indexOf('@')) ||
+          identity.email,
+        email: identity.email,
+        issuer: deps.config.issuer,
+        subject: identity.subject,
+      });
+      if (created) return { kind: 'login', user: created };
       return {
         kind: 'unlinked',
-        emailMatch: identity.email
-          ? await deps.users.hasVerifiedEmailMatch(identity.email)
-          : false,
+        emailMatch: true,
       };
     },
   };

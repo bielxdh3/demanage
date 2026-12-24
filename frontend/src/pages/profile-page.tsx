@@ -47,7 +47,10 @@ export function ProfilePage() {
         <CardsSection cards={cards} isLoading={isLoading} isError={isError} />
       </div>
 
-      <RecoverySection hasRecoveryCode={Boolean(user?.hasRecoveryCode)} />
+      <RecoverySection
+        hasLocalPassword={Boolean(user?.hasLocalPassword)}
+        hasRecoveryCode={Boolean(user?.hasRecoveryCode)}
+      />
 
       {new URLSearchParams(location.search).get('virki') === 'vinculada' ? (
         <p role='status' className='text-sm text-emerald-400'>

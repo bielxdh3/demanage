@@ -1,0 +1,142 @@
+/* eslint-disable simple-import-sort/imports -- db-env must load before Prisma. */
+import '@/test-support/db-env';
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { Prisma } from '@/generated/prisma/client';
+
+import { createVirkiUserStore } from './user-store';
+import type { VirkiAccount } from './oidc';
+
+type PasswordlessUserStore = ReturnType<typeof createVirkiUserStore> & {
+  createPasswordlessAccount(input: {
+    name: string;
+    email: string;
+    issuer: string;
+    subject: string;
+  }): Promise<VirkiAccount | null>;
+};
+
+test('persists a passwordless account with its issuer and subject', async () => {
+  const created: Array<Record<string, unknown>> = [];
+  const userDelegate = {
+    async create({ data }: { data: Record<string, unknown> }) {
+      created.push(data);
+      return {
+        id: 'virki-user',
+        email: String(data.email),
+        name: String(data.name),
+        sessionVersion: 0,
+        virkiIssuer: String(data.virkiIssuer),
+        virkiSubject: String(data.virkiSubject),
+      };
+    },
+    async findUnique() {
+      return null;
+    },
+    async updateMany() {
+      return { count: 0 };
+    },
+  };
+  const createStore = createVirkiUserStore as unknown as (database: {
+    user: typeof userDelegate;
+  }) => PasswordlessUserStore;
+  const store = createStore({ user: userDelegate });
+
+  const user = await store.createPasswordlessAccount({
+    name: 'Nova Pessoa',
+    email: 'nova@example.test',
+    issuer: 'https://virki.test',
+    subject: 'new-subject',
+  });
+
+  assert.equal(user?.id, 'virki-user');
+  assert.deepEqual(created, [
+    {
+      name: 'Nova Pessoa',
+      email: 'nova@example.test',
+      passwordHash: null,
+      virkiIssuer: 'https://virki.test',
+      virkiSubject: 'new-subject',
+    },
+  ]);
+});
+
+test('returns the identity created by a concurrent Virki callback', async () => {
+  const uniqueViolation = new Prisma.PrismaClientKnownRequestError(
+    'unique constraint',
+    { code: 'P2002', clientVersion: '7.10.1' },
+  );
+  const identity = {
+    id: 'created-by-first-callback',
+    name: 'Nova Pessoa',
+    email: 'nova@example.test',
+    sessionVersion: 0,
+    virkiIssuer: 'https://virki.test',
+    virkiSubject: 'new-subject',
+  };
+  let lookups = 0;
+  const userDelegate = {
+    async create() {
+      throw uniqueViolation;
+    },
+    async findUnique() {
+      lookups += 1;
+      return identity;
+    },
+    async updateMany() {
+      return { count: 0 };
+    },
+  };
+  const createStore = createVirkiUserStore as unknown as (database: {
+    user: typeof userDelegate;
+  }) => PasswordlessUserStore;
+  const store = createStore({ user: userDelegate });
+
+  const user = await store.createPasswordlessAccount({
+    name: identity.name,
+    email: identity.email,
+    issuer: identity.virkiIssuer,
+    subject: identity.virkiSubject,
+  });
+
+  assert.equal(user?.id, identity.id);
+  assert.equal(lookups, 1);
+});
+
+test('does not link a concurrent signup to an account that claimed the email', async () => {
+  const uniqueViolation = new Prisma.PrismaClientKnownRequestError(
+    'unique constraint',
+    { code: 'P2002', clientVersion: '7.10.1' },
+  );
+  const lookups: Array<Record<string, unknown>> = [];
+  const userDelegate = {
+    async create() {
+      throw uniqueViolation;
+    },
+    async findUnique({ where }: { where: Record<string, unknown> }) {
+      lookups.push(where);
+      return 'email' in where ? { id: 'local-account' } : null;
+    },
+    async updateMany() {
+      return { count: 0 };
+    },
+  };
+  const createStore = createVirkiUserStore as unknown as (database: {
+    user: typeof userDelegate;
+  }) => PasswordlessUserStore;
+  const store = createStore({ user: userDelegate });
+
+  const user = await store.createPasswordlessAccount({
+    name: 'Nova Pessoa',
+    email: 'nova@example.test',
+    issuer: 'https://virki.test',
+    subject: 'new-subject',
+  });
+
+  assert.equal(user, null);
+  assert.equal(lookups.length, 2);
+  assert.equal('virkiIssuer_virkiSubject' in lookups[0]!, true);
+  assert.equal('email' in lookups[1]!, true);
+});

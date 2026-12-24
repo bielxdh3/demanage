@@ -11,6 +11,7 @@ import test from 'node:test';
 
 import { api } from '@/lib/api';
 import { LoginPage } from '@/pages/login-page';
+import { RegisterPage } from '@/pages/register-page';
 import { useAuthStore } from '@/stores/auth-store';
 
 test('the Google-via-Virki login option is gated and requests only the Google hint', async () => {
@@ -46,9 +47,17 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
   }
 
   const originalAdapter = api.defaults.adapter;
-  const originalAssign = Object.getOwnPropertyDescriptor(browser.location, 'assign');
+  const originalAssign = Object.getOwnPropertyDescriptor(
+    browser.location,
+    'assign',
+  );
   const startBodies: unknown[] = [];
-  let status = { enabled: false, googleHintEnabled: true };
+  const startPaths: string[] = [];
+  let status = {
+    enabled: false,
+    googleHintEnabled: true,
+    autoSignupEnabled: false,
+  };
   let redirectedTo: string | undefined;
   let delayNextStart = false;
   let releasePendingStart: (() => void) | undefined;
@@ -79,6 +88,7 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
     }
     if (config.url === '/auth/virki/status') return response(status);
     if (config.url === '/auth/virki/start') {
+      startPaths.push(String(config.url));
       startBodies.push(
         typeof config.data === 'string' ? JSON.parse(config.data) : config.data,
       );
@@ -95,8 +105,16 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         });
       }
       return response({
-        authorizationUrl:
-          'https://virki.test/authorize?state=synthetic-state',
+        authorizationUrl: 'https://virki.test/authorize?state=synthetic-state',
+      });
+    }
+    if (config.url === '/auth/virki/signup/start') {
+      startPaths.push(String(config.url));
+      startBodies.push(
+        typeof config.data === 'string' ? JSON.parse(config.data) : config.data,
+      );
+      return response({
+        authorizationUrl: 'https://virki.test/authorize?state=synthetic-state',
       });
     }
     return response({});
@@ -107,19 +125,71 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
   try {
     const scenarios = [
       {
-        status: { enabled: false, googleHintEnabled: true },
+        status: {
+          enabled: false,
+          googleHintEnabled: true,
+          autoSignupEnabled: false,
+        },
+        path: '/login',
         virkiButton: false,
         googleButton: false,
+        expectManualLink: false,
       },
       {
-        status: { enabled: true, googleHintEnabled: false },
+        status: {
+          enabled: true,
+          googleHintEnabled: false,
+          autoSignupEnabled: false,
+        },
+        path: '/login',
         virkiButton: true,
         googleButton: false,
+        expectManualLink: false,
       },
       {
-        status: { enabled: true, googleHintEnabled: true },
+        status: {
+          enabled: true,
+          googleHintEnabled: true,
+          autoSignupEnabled: true,
+        },
+        path: '/login',
         virkiButton: true,
         googleButton: true,
+        expectManualLink: false,
+      },
+      {
+        status: {
+          enabled: true,
+          googleHintEnabled: false,
+          autoSignupEnabled: false,
+        },
+        path: '/login?virki=nao-vinculada',
+        virkiButton: true,
+        googleButton: false,
+        expectManualLink: true,
+      },
+      {
+        status: {
+          enabled: true,
+          googleHintEnabled: false,
+          autoSignupEnabled: false,
+        },
+        path: '/login?virki=nao-vinculada&sugestao=conta-existente',
+        virkiButton: true,
+        googleButton: false,
+        expectManualLink: true,
+      },
+      {
+        status: {
+          enabled: true,
+          googleHintEnabled: true,
+          autoSignupEnabled: true,
+        },
+        path: '/login?virki=cadastro-nao-confirmado',
+        virkiButton: true,
+        googleButton: true,
+        expectManualLink: false,
+        expectSignupRejected: true,
       },
     ];
 
@@ -136,7 +206,7 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         root!.render(
           createElement(
             MemoryRouter,
-            null,
+            { initialEntries: [scenario.path] },
             createElement(LoginPage),
           ),
         );
@@ -146,15 +216,36 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
       const buttonLabels = [...host.querySelectorAll('button')].map((button) =>
         button.textContent?.trim(),
       );
-      assert.equal(buttonLabels.includes('Entrar com Virki'), scenario.virkiButton);
+      assert.equal(
+        buttonLabels.includes('Entrar com Virki'),
+        scenario.virkiButton,
+      );
       assert.equal(
         buttonLabels.includes('Entrar com Google (via Virki)'),
         scenario.googleButton,
       );
+      if (scenario.virkiButton) {
+        assert.match(
+          host.textContent ?? '',
+          scenario.status.autoSignupEnabled
+            ? /Cadastrar com Google na tela Criar conta/i
+            : /login com Virki não cria/i,
+        );
+      }
+      if (scenario.expectManualLink) {
+        assert.match(host.textContent ?? '', /senha local/i);
+        assert.match(host.textContent ?? '', /vínculo em Perfil/i);
+      }
+      if (scenario.expectSignupRejected) {
+        assert.match(host.textContent ?? '', /nenhuma conta foi criada/i);
+        assert.match(host.textContent ?? '', /e-mail e senha/i);
+        assert.match(host.textContent ?? '', /google.*virki|virki.*google/i);
+      }
 
       if (scenario.googleButton) {
         const googleButton = [...host.querySelectorAll('button')].find(
-          (button) => button.textContent?.trim() === 'Entrar com Google (via Virki)',
+          (button) =>
+            button.textContent?.trim() === 'Entrar com Google (via Virki)',
         );
         const virkiButton = [...host.querySelectorAll('button')].find(
           (button) => button.textContent?.trim() === 'Entrar com Virki',
@@ -194,14 +285,68 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         };
 
         await clickAndResolve(googleButton, virkiButton);
-        assert.deepEqual(startBodies, [{ idpHint: 'google' }]);
+        assert.deepEqual(startBodies.slice(-1), [{ idpHint: 'google' }]);
+        assert.equal(startPaths.at(-1), '/auth/virki/start');
+        assert.doesNotMatch(
+          host.textContent ?? '',
+          /e-mail verificado novo cria uma conta/i,
+        );
         assert.equal(
           redirectedTo,
           'https://virki.test/authorize?state=synthetic-state',
         );
 
         await clickAndResolve(virkiButton, googleButton);
-        assert.deepEqual(startBodies, [{ idpHint: 'google' }, {}]);
+        assert.deepEqual(startBodies.slice(-2), [{ idpHint: 'google' }, {}]);
+      }
+
+      await act(async () => root!.unmount());
+      root = undefined;
+      host.remove();
+      host = undefined;
+    }
+
+    for (const signupEnabled of [false, true]) {
+      status = {
+        enabled: true,
+        googleHintEnabled: signupEnabled,
+        autoSignupEnabled: signupEnabled,
+      };
+      useAuthStore.getState().setUser(null);
+      host = browser.document.createElement('div') as unknown as HTMLDivElement;
+      browser.document.body.appendChild(
+        host as unknown as InstanceType<typeof browser.HTMLElement>,
+      );
+      const { createRoot } = await import('react-dom/client');
+      root = createRoot(host);
+      await act(async () => {
+        root!.render(
+          createElement(
+            MemoryRouter,
+            { initialEntries: ['/register'] },
+            createElement(RegisterPage),
+          ),
+        );
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      });
+
+      const signupButton = [...host.querySelectorAll('button')].find(
+        (button) =>
+          button.textContent?.trim() === 'Cadastrar com Google (via Virki)',
+      );
+      assert.equal(Boolean(signupButton), signupEnabled);
+      if (signupButton) {
+        assert.equal(signupButton.type, 'button');
+        await act(async () => {
+          signupButton.click();
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        });
+        assert.deepEqual(startBodies.at(-1), {});
+        assert.equal(startPaths.at(-1), '/auth/virki/signup/start');
+        assert.equal(
+          redirectedTo,
+          'https://virki.test/authorize?state=synthetic-state',
+        );
       }
 
       await act(async () => root!.unmount());

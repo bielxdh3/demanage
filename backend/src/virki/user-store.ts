@@ -12,10 +12,12 @@ const ACCOUNT_FIELDS = {
   virkiSubject: true,
 } as const;
 
-export function createVirkiUserStore(): VirkiUserStore {
+export function createVirkiUserStore(
+  database: Pick<typeof prisma, 'user'> = prisma,
+): VirkiUserStore {
   return {
     findByVirkiIdentity(issuer, subject) {
-      return prisma.user.findUnique({
+      return database.user.findUnique({
         where: {
           virkiIssuer_virkiSubject: {
             virkiIssuer: issuer,
@@ -28,16 +30,49 @@ export function createVirkiUserStore(): VirkiUserStore {
 
     async hasVerifiedEmailMatch(email) {
       return Boolean(
-        await prisma.user.findUnique({
+        await database.user.findUnique({
           where: { email },
           select: { id: true },
         }),
       );
     },
 
+    async createPasswordlessAccount({ name, email, issuer, subject }) {
+      try {
+        return await database.user.create({
+          data: {
+            name,
+            email,
+            passwordHash: null,
+            virkiIssuer: issuer,
+            virkiSubject: subject,
+          },
+          select: ACCOUNT_FIELDS,
+        });
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+        const linked = await database.user.findUnique({
+          where: {
+            virkiIssuer_virkiSubject: {
+              virkiIssuer: issuer,
+              virkiSubject: subject,
+            },
+          },
+          select: ACCOUNT_FIELDS,
+        });
+        if (linked) return linked;
+        const emailMatch = await database.user.findUnique({
+          where: { email },
+          select: { id: true },
+        });
+        if (emailMatch) return null;
+        throw error;
+      }
+    },
+
     async linkVirkiIdentity(userId, sessionVersion, issuer, subject) {
       try {
-        const result = await prisma.user.updateMany({
+        const result = await database.user.updateMany({
           where: {
             id: userId,
             sessionVersion,
@@ -51,7 +86,7 @@ export function createVirkiUserStore(): VirkiUserStore {
         throw error;
       }
 
-      const user: VirkiAccount | null = await prisma.user.findUnique({
+      const user: VirkiAccount | null = await database.user.findUnique({
         where: {
           virkiIssuer_virkiSubject: {
             virkiIssuer: issuer,

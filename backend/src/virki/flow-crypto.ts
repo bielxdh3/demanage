@@ -63,6 +63,7 @@ export function decryptVirkiFlow(
     typeof (value as VirkiFlowData).nonce !== 'string' ||
     typeof (value as VirkiFlowData).codeVerifier !== 'string' ||
     ((value as VirkiFlowData).mode !== 'login' &&
+      (value as VirkiFlowData).mode !== 'signup' &&
       (value as VirkiFlowData).mode !== 'link')
   ) {
     throw new Error('Invalid encrypted Virki flow');
