@@ -375,7 +375,7 @@ export function createPluggyClient(config: PluggyClientConfig) {
     const knownConsentExpiresAt = options.knownConsentExpiresAt
       ? Date.parse(options.knownConsentExpiresAt)
       : Number.NaN;
-    const knownConsentExpired =
+    const knownConsentExpired = () =>
       Number.isFinite(knownConsentExpiresAt) && knownConsentExpiresAt <= now();
     // Metadata outages only block reads after an expired consent was confirmed.
     let item: PluggyItemState | null;
@@ -383,10 +383,10 @@ export function createPluggyClient(config: PluggyClientConfig) {
       item = await getItem(options.shouldContinue);
     } catch (error) {
       if (error instanceof PluggyRequestCancelledError) throw error;
-      if (knownConsentExpired) throw error;
+      if (knownConsentExpired()) throw error;
       item = null;
     }
-    if (knownConsentExpired && !item?.consentExpiresAt) {
+    if (knownConsentExpired() && !item?.consentExpiresAt) {
       throw new PluggyApiError('Pluggy consent renewal could not be confirmed');
     }
     if (

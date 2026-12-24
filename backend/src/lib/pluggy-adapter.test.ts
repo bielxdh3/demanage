@@ -14,6 +14,7 @@ function fakeProvider(
   routes: Record<string, Reply[]>,
   afterRequest?: (path: string) => void,
   now: () => number = Date.now,
+  advanceNow?: (ms: number) => void,
 ) {
   const calls: string[] = [];
   const waits: number[] = [];
@@ -25,6 +26,7 @@ function fakeProvider(
     now,
     sleep: async (ms) => {
       waits.push(ms);
+      advanceNow?.(ms);
     },
     fetcher: async (input) => {
       const url = new URL(String(input));
@@ -232,6 +234,36 @@ test('a stored expired consent blocks financial reads until renewal is confirmed
   const renewed = await provider.client.getSnapshot(knownOptions);
   assert.equal(renewed.accounts.length, 2);
   assert.ok(provider.calls.some((path) => path.startsWith('/accounts?')));
+});
+
+test('a consent expiring during metadata retries blocks the financial fallback', async () => {
+  let currentTime = Date.parse('2026-12-24T11:59:59.000Z');
+  const provider = fakeProvider(
+    {
+      '/items/synthetic-item': [{ status: 503 }],
+      '/accounts': [accounts],
+      '/v2/transactions': [noTransactions],
+      '/bills': [{ body: { totalPages: 0, results: [] } }],
+    },
+    undefined,
+    () => currentTime,
+    (ms) => {
+      currentTime += ms;
+    },
+  );
+
+  await assert.rejects(
+    provider.client.getSnapshot({
+      knownConsentExpiresAt: '2026-12-24T12:00:00.000Z',
+    }),
+    PluggyApiError,
+  );
+  assert.deepEqual(provider.waits, [1000, 2000]);
+  assert.deepEqual(provider.calls, [
+    '/items/synthetic-item',
+    '/items/synthetic-item',
+    '/items/synthetic-item',
+  ]);
 });
 
 test('a connector without bills keeps balances and transactions', async () => {
