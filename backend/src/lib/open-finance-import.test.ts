@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import * as openFinanceImport from '@/lib/open-finance-import';
-import { normalizeProviderTransaction } from '@/lib/open-finance-import';
+import {
+  type ExistingLedgerRecord,
+  normalizeProviderTransaction,
+  reconcileProviderTransaction,
+} from '@/lib/open-finance-import';
 
 const syntheticProviderPages = [
   [
@@ -283,7 +287,10 @@ test('Pluggy API failures do not expose response bodies or server credentials', 
       const url = new URL(String(input));
       return url.pathname === '/auth'
         ? Response.json({ apiKey: 'synthetic-api-key' })
-        : Response.json({ message: 'synthetic-client-secret' }, { status: 401 });
+        : Response.json(
+            { message: 'synthetic-client-secret' },
+            { status: 401 },
+          );
     },
   });
 
@@ -601,4 +608,487 @@ test('provider item access is scoped to the server-configured user', () => {
     }),
     true,
   );
+});
+
+function posted(
+  direction: 'credit' | 'debit',
+  amountMagnitude = '100.00',
+  transactionId = 'tx-1',
+  date = '2026-12-10',
+) {
+  return normalizeProviderTransaction({
+    provider: 'pluggy',
+    accountId: 'account-1',
+    transactionId,
+    direction,
+    amountMagnitude,
+    date,
+    currency: 'BRL',
+    status: 'POSTED',
+  });
+}
+
+function ledger(
+  overrides: Partial<ExistingLedgerRecord> = {},
+): ExistingLedgerRecord {
+  return {
+    id: 'record-1',
+    kind: 'expense',
+    amountCents: 10_000,
+    date: '2026-12-10',
+    frequency: 'unica',
+    cardId: null,
+    ...overrides,
+  };
+}
+
+const bank = { accountType: 'BANK' as const, cardId: null };
+
+test('a record already linked to another provider movement is never suggested again', () => {
+  const result = reconcileProviderTransaction(posted('debit'), {
+    ...bank,
+    existing: [ledger({ providerImportKey: 'pluggy:other' })],
+  });
+  assert.deepEqual(result, { status: 'new', candidates: [] });
+});
+
+test('a single 100% card allocation does not hold an independent equal purchase', () => {
+  const secondPurchase = posted('debit', '100.00', 'tx-second');
+  const firstPurchase = ledger({
+    cardId: 'card-1',
+    providerImportKey: 'pluggy:tx-first',
+    hasPaymentSplits: true,
+    splitParts: [{ amountCents: 10_000, cardId: 'card-1' }],
+  });
+
+  for (const cardId of ['card-1', 'card-2']) {
+    const result = reconcileProviderTransaction(secondPurchase, {
+      accountType: 'CREDIT',
+      cardId,
+      existing: [firstPurchase],
+    });
+    assert.equal(result.status, 'new', `card ${cardId}`);
+  }
+});
+
+test('full card allocations link while real split parts stay held only by their payment account', () => {
+  const allocation = ledger({
+    cardId: 'card-1',
+    hasPaymentSplits: true,
+    splitParts: [{ amountCents: 10_000, cardId: 'card-1' }],
+  });
+  const realSplit = ledger({
+    hasPaymentSplits: true,
+    splitParts: [
+      { amountCents: 7000, cardId: 'card-1' },
+      { amountCents: 3000, cardId: null },
+    ],
+  });
+  const cases = [
+    {
+      name: 'one 100% card allocation matches the same card and amount',
+      amount: '100.00',
+      accountType: 'CREDIT',
+      cardId: 'card-1',
+      existing: [allocation],
+      expectedStatus: 'review_match',
+      expectedCandidateIds: ['record-1'],
+    },
+    {
+      name: 'one 100% allocation on another card cannot consume an equal purchase',
+      amount: '100.00',
+      accountType: 'CREDIT',
+      cardId: 'card-2',
+      existing: [
+        {
+          ...allocation,
+          providerImportKey: 'pluggy:tx-first',
+        },
+      ],
+      expectedStatus: 'new',
+      expectedCandidateIds: [],
+    },
+    {
+      name: 'a card split part is retained on its card',
+      amount: '70.00',
+      accountType: 'CREDIT',
+      cardId: 'card-1',
+      existing: [realSplit],
+      expectedStatus: 'review_recurring',
+      expectedCandidateIds: ['record-1'],
+    },
+    {
+      name: 'a PIX split part is retained on a bank account',
+      amount: '30.00',
+      accountType: 'BANK',
+      cardId: null,
+      existing: [realSplit],
+      expectedStatus: 'review_recurring',
+      expectedCandidateIds: ['record-1'],
+    },
+    {
+      name: 'a card split part is not retained on another card',
+      amount: '70.00',
+      accountType: 'CREDIT',
+      cardId: 'card-2',
+      existing: [realSplit],
+      expectedStatus: 'new',
+      expectedCandidateIds: [],
+    },
+    {
+      name: 'a card split part is not retained on a bank account',
+      amount: '70.00',
+      accountType: 'BANK',
+      cardId: null,
+      existing: [realSplit],
+      expectedStatus: 'new',
+      expectedCandidateIds: [],
+    },
+    {
+      name: 'a PIX split part is not retained on a card account',
+      amount: '30.00',
+      accountType: 'CREDIT',
+      cardId: 'card-1',
+      existing: [realSplit],
+      expectedStatus: 'new',
+      expectedCandidateIds: [],
+    },
+  ] as const;
+
+  for (const [index, testCase] of cases.entries()) {
+    const result = reconcileProviderTransaction(
+      posted('debit', testCase.amount, `tx-matrix-${index}`),
+      {
+        accountType: testCase.accountType,
+        cardId: testCase.cardId,
+        existing: [...testCase.existing],
+      },
+    );
+
+    assert.equal(result.status, testCase.expectedStatus, testCase.name);
+    assert.deepEqual(
+      result.candidates.map(({ id }) => id),
+      testCase.expectedCandidateIds,
+      testCase.name,
+    );
+  }
+});
+
+test('a movement the bank changed after import goes back to review', () => {
+  const transaction = posted('debit');
+  const result = reconcileProviderTransaction(transaction, {
+    ...bank,
+    existing: [
+      ledger({
+        providerImportKey: transaction.providerImportKey,
+        providerFingerprint: 'f'.repeat(64),
+      }),
+    ],
+  });
+  assert.equal(result.status, 'review_changed');
+});
+
+test('a posted credit stays held while its matching one-off entry awaits receipt confirmation', () => {
+  const waitingEntry = {
+    ...ledger({ kind: 'entry' }),
+    receiptRecorded: false,
+  };
+  const result = reconcileProviderTransaction(posted('credit'), {
+    ...bank,
+    existing: [waitingEntry],
+  });
+
+  assert.deepEqual(result, {
+    status: 'review_pending_receipt',
+    candidates: [{ id: 'record-1', kind: 'entry' }],
+  });
+  assert.equal(
+    reconcileProviderTransaction(posted('credit'), {
+      ...bank,
+      existing: [{ ...waitingEntry, receiptRecorded: true }],
+    }).status,
+    'review_match',
+    'manual receipt confirmation makes the existing entry linkable',
+  );
+});
+
+test('a value that matches a recurring record or a split part is not importable as new', () => {
+  const salary = reconcileProviderTransaction(posted('credit'), {
+    ...bank,
+    existing: [ledger({ kind: 'entry', frequency: 'mensal', date: '' })],
+  });
+  assert.equal(salary.status, 'review_recurring');
+  const pixPart = reconcileProviderTransaction(posted('debit', '30.00'), {
+    ...bank,
+    existing: [
+      ledger({
+        hasPaymentSplits: true,
+        splitParts: [
+          { amountCents: 3000, cardId: null },
+          { amountCents: 7000, cardId: 'card-1' },
+        ],
+      }),
+    ],
+  });
+  assert.equal(pixPart.status, 'review_recurring');
+});
+
+test('a monthly salary receipt is retained by its actual date across competence months', () => {
+  const salary = ledger({
+    kind: 'entry',
+    amountCents: 400_000,
+    frequency: 'mensal',
+    date: '',
+    receiptAmountsByMonth: [
+      {
+        month: '2026-11',
+        amountCents: 300_000,
+        receivedAt: new Date('2026-12-05T15:00:00.000Z'),
+      },
+    ],
+  });
+  const result = reconcileProviderTransaction(
+    posted('credit', '3000.00', 'late-salary', '2026-12-05'),
+    { ...bank, existing: [salary] },
+  );
+
+  assert.deepEqual(result, {
+    status: 'review_recurring',
+    candidates: [{ id: 'record-1', kind: 'entry' }],
+  });
+  assert.equal(
+    reconcileProviderTransaction(
+      posted('credit', '3000.00', 'different-date', '2026-12-06'),
+      { ...bank, existing: [salary] },
+    ).status,
+    'new',
+    'the receipt amount alone does not retain another date',
+  );
+});
+
+test('a real split is retained only for the payment account that owns its part', () => {
+  const splitExpense = ledger({
+    hasPaymentSplits: true,
+    splitParts: [
+      { amountCents: 7000, cardId: 'card-1' },
+      { amountCents: 3000, cardId: null },
+    ],
+  });
+  const status = (
+    amount: string,
+    accountType: 'BANK' | 'CREDIT',
+    cardId: string | null,
+  ) =>
+    reconcileProviderTransaction(posted('debit', amount, `tx-${amount}`), {
+      accountType,
+      cardId,
+      existing: [splitExpense],
+    }).status;
+
+  assert.equal(status('70.00', 'CREDIT', 'card-1'), 'review_recurring');
+  assert.equal(status('30.00', 'BANK', null), 'review_recurring');
+  assert.equal(status('70.00', 'CREDIT', 'card-2'), 'new');
+  assert.equal(status('70.00', 'BANK', null), 'new');
+});
+
+test('a recurring single-card allocation remains held on its scheduled date', () => {
+  const recurringCardCharge = ledger({
+    date: '',
+    frequency: 'mensal',
+    cardId: 'card-1',
+    dueDay: 10,
+    startsAt: new Date('2026-10-01T12:00:00.000Z'),
+    createdAt: new Date('2026-10-01T12:00:00.000Z'),
+    hasPaymentSplits: true,
+    splitParts: [{ amountCents: 10_000, cardId: 'card-1' }],
+  });
+
+  const result = reconcileProviderTransaction(
+    posted('debit', '100.00', 'monthly-card-charge', '2026-12-10'),
+    {
+      accountType: 'CREDIT',
+      cardId: 'card-1',
+      existing: [recurringCardCharge],
+    },
+  );
+
+  assert.deepEqual(result, {
+    status: 'review_recurring',
+    candidates: [{ id: 'record-1', kind: 'expense' }],
+  });
+});
+
+test('a recurring split uses the occurrence and allocation effective on the movement date', () => {
+  const monthlySplit = Object.assign(
+    ledger({
+      amountCents: 10_000,
+      date: '',
+      frequency: 'mensal',
+      hasPaymentSplits: true,
+      splitParts: [
+        { amountCents: 3000, cardId: null },
+        { amountCents: 7000, cardId: 'card-1' },
+      ],
+    }),
+    {
+      createdAt: new Date('2026-10-01T12:00:00.000Z'),
+      startsAt: new Date('2026-10-01T12:00:00.000Z'),
+      endsAt: null,
+      dueDay: 10,
+      splitVersions: [
+        {
+          effectiveMonth: '2026-10',
+          sequence: 1,
+          splitParts: [
+            { amountCents: 2000, cardId: null },
+            { amountCents: 8000, cardId: 'card-1' },
+          ],
+        },
+        {
+          effectiveMonth: '2026-12',
+          sequence: 2,
+          splitParts: [
+            { amountCents: 3000, cardId: null },
+            { amountCents: 7000, cardId: 'card-1' },
+          ],
+        },
+      ],
+    },
+  );
+  const status = (
+    date: string,
+    amount: string,
+    accountType: 'BANK' | 'CREDIT',
+    cardId: string | null,
+  ) =>
+    reconcileProviderTransaction(
+      posted('debit', amount, `tx-${date}-${amount}`, date),
+      { accountType, cardId, existing: [monthlySplit] },
+    ).status;
+
+  assert.equal(status('2026-11-10', '20.00', 'BANK', null), 'review_recurring');
+  assert.equal(status('2026-11-10', '30.00', 'BANK', null), 'new');
+  assert.equal(
+    status('2026-11-10', '80.00', 'CREDIT', 'card-1'),
+    'review_recurring',
+  );
+  assert.equal(status('2026-11-10', '80.00', 'CREDIT', 'card-2'), 'new');
+  assert.equal(status('2026-12-10', '30.00', 'BANK', null), 'review_recurring');
+  assert.equal(status('2026-12-09', '30.00', 'BANK', null), 'new');
+});
+
+test('a full recurring cash payment is retained by its paid amount and date after a raise', () => {
+  const recurringExpense = ledger({
+    amountCents: 12_000,
+    date: '',
+    frequency: 'mensal',
+    payments: [
+      {
+        month: '2026-12',
+        amountCents: 10_000,
+        paidAt: new Date('2026-12-13T02:30:00.000Z'),
+      },
+    ],
+  });
+  const result = reconcileProviderTransaction(
+    posted('debit', '100.00', 'paid-full-recurring', '2026-12-12'),
+    { ...bank, existing: [recurringExpense] },
+  );
+
+  assert.deepEqual(result, {
+    status: 'review_recurring',
+    candidates: [{ id: 'record-1', kind: 'expense' }],
+  });
+  assert.equal(
+    reconcileProviderTransaction(
+      posted('debit', '100.00', 'same-amount-other-date', '2026-12-13'),
+      { ...bank, existing: [recurringExpense] },
+    ).status,
+    'new',
+  );
+  assert.equal(
+    reconcileProviderTransaction(
+      posted('debit', '110.00', 'other-amount-same-date', '2026-12-12'),
+      { ...bank, existing: [recurringExpense] },
+    ).status,
+    'new',
+  );
+});
+
+test('a bank debit equal to a provider bill is held for confirmation', () => {
+  const result = reconcileProviderTransaction(posted('debit'), {
+    ...bank,
+    existing: [],
+    billAmountsCents: [10_000],
+  });
+  assert.equal(result.status, 'review_possible_bill');
+});
+
+test('a match candidate identifies the ledger record shown to the user', async () => {
+  const { normalizeProviderTransaction, reconcileProviderTransaction } =
+    await import('@/lib/open-finance-import');
+  const debit = normalizeProviderTransaction({
+    provider: 'pluggy',
+    accountId: 'synthetic-account',
+    transactionId: 'synthetic-debit',
+    direction: 'debit',
+    amountMagnitude: '10.00',
+    date: '2026-12-10',
+    currency: 'BRL',
+    status: 'POSTED',
+  });
+
+  const { candidates } = reconcileProviderTransaction(debit, {
+    accountType: 'BANK',
+    cardId: null,
+    existing: [
+      {
+        id: 'synthetic-expense',
+        kind: 'expense',
+        name: 'Farmácia sintética',
+        amountCents: 1000,
+        date: '2026-12-10',
+        frequency: 'unica',
+        cardId: null,
+      },
+    ],
+  });
+
+  assert.deepEqual(candidates, [
+    {
+      id: 'synthetic-expense',
+      kind: 'expense',
+      name: 'Farmácia sintética',
+      date: '2026-12-10',
+    },
+  ]);
+});
+
+test('a lone invoice hint stays importable after review, a named invoice payment does not', async () => {
+  const { normalizeProviderTransaction, reconcileProviderTransaction } =
+    await import('@/lib/open-finance-import');
+  const status = (description: string, billAmountsCents: number[] = []) =>
+    reconcileProviderTransaction(
+      normalizeProviderTransaction({
+        provider: 'pluggy',
+        accountId: 'synthetic-account',
+        transactionId: 'synthetic-debit',
+        direction: 'debit',
+        amountMagnitude: '100.00',
+        date: '2026-12-10',
+        currency: 'BRL',
+        status: 'POSTED',
+        description,
+      }),
+      { accountType: 'BANK', cardId: null, existing: [], billAmountsCents },
+    ).status;
+
+  assert.equal(status('Supermercado', [10_000]), 'review_possible_bill');
+  assert.equal(status('Compra cartão débito'), 'review_possible_bill');
+  assert.equal(status('Fatura de energia'), 'review_possible_bill');
+  assert.equal(
+    status('Pagamento de fatura do cartão'),
+    'review_invoice_payment',
+  );
+  assert.equal(status('Supermercado'), 'new');
 });

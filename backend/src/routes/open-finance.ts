@@ -10,6 +10,8 @@ import {
 } from '@/services/open-finance';
 import {
   getPluggyProviderPreview,
+  getPluggyProviderStatus,
+  importPluggyTransaction,
   mapPluggyAccountToCard,
 } from '@/services/open-finance-provider';
 
@@ -32,8 +34,21 @@ router.delete('/credentials', async (req, res) => {
   res.json(await disconnectOpenFinance(requireUserId(req)));
 });
 
+router.get('/provider', (req, res) => {
+  res.json(getPluggyProviderStatus(requireUserId(req)));
+});
+
+router.post('/provider/import', async (req, res) => {
+  res.json(await importPluggyTransaction(requireUserId(req), bodyOf(req)));
+});
+
 router.get('/provider/preview', async (req, res) => {
-  res.json(await getPluggyProviderPreview(requireUserId(req)));
+  res.json(
+    await getPluggyProviderPreview(
+      requireUserId(req),
+      req.query.refresh === 'true',
+    ),
+  );
 });
 
 router.put('/provider/accounts/:accountId/card', async (req, res) => {

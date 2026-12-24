@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
-import { dayKeyInSaoPaulo, parseDayKey } from '@/lib/civil-date';
+import { chargeOccurrences } from '@/lib/billing/charges';
+import { addDaysToKey, dayKeyInSaoPaulo, parseDayKey } from '@/lib/civil-date';
 
 export {
   createPluggyClient,
@@ -145,11 +146,30 @@ export function normalizePluggyTransaction(
 export type ExistingLedgerRecord = {
   id: string;
   kind: 'expense' | 'entry';
+  name?: string;
   amountCents: number;
   date: string;
   frequency: 'unica' | 'mensal' | 'semanal';
   cardId: string | null;
+  dueDay?: number | null;
+  startsAt?: Date | null;
+  endsAt?: Date | null;
+  createdAt?: Date;
   providerImportKey?: string | null;
+  providerFingerprint?: string | null;
+  receiptRecorded?: boolean;
+  receiptAmountsByMonth?: Array<{
+    month: string;
+    amountCents: number;
+    receivedAt: Date;
+  }>;
+  payments?: Array<{ month: string; amountCents: number; paidAt: Date }>;
+  splitParts?: Array<{ amountCents: number; cardId: string | null }>;
+  splitVersions?: Array<{
+    effectiveMonth: string;
+    sequence: number;
+    splitParts: Array<{ amountCents: number; cardId: string | null }>;
+  }>;
   isInvoice?: boolean;
   hasPaymentSplits?: boolean;
   archivedAt?: string | null;
@@ -162,24 +182,188 @@ export type ReconciliationStatus =
   | 'needs_card'
   | 'review'
   | 'review_invoice_payment'
+  | 'review_possible_bill'
   | 'review_match'
+  | 'review_changed'
+  | 'review_recurring'
+  | 'review_pending_receipt'
   | 'ambiguous'
   | 'new';
 
-type ReconciliationCandidate = Pick<ExistingLedgerRecord, 'id' | 'kind'>;
+type ReconciliationCandidate = Pick<ExistingLedgerRecord, 'id' | 'kind'> &
+  Partial<Pick<ExistingLedgerRecord, 'name' | 'date'>>;
 
 function candidatesOf(
   records: ExistingLedgerRecord[],
 ): ReconciliationCandidate[] {
-  return records.map(({ id, kind }) => ({ id, kind }));
+  // Name and date let the user recognise the record before linking it.
+  return records.map(({ id, kind, name, date }) => ({
+    id,
+    kind,
+    ...(name === undefined ? {} : { name, date }),
+  }));
+}
+
+function hasRealPaymentSplits(record: ExistingLedgerRecord) {
+  return (
+    record.hasPaymentSplits === true && (record.splitParts?.length ?? 0) > 1
+  );
+}
+
+function recurringExpenseOccursOnDate(
+  record: ExistingLedgerRecord,
+  date: string,
+) {
+  if (record.frequency === 'unica' || !record.createdAt) return false;
+  if (!parseDayKey(date)) return false;
+
+  return (
+    chargeOccurrences(
+      {
+        amount: record.amountCents / 100,
+        cardId: record.cardId,
+        isInvoice: record.isInvoice === true,
+        frequency: record.frequency,
+        dueDay: record.dueDay,
+        startsAt: record.startsAt ?? null,
+        endsAt: record.endsAt ?? null,
+        occurredAt: null,
+        createdAt: record.createdAt,
+      },
+      {
+        periodStartKey: addDaysToKey(date, -1),
+        closingKey: date,
+        includePeriodStart: false,
+      },
+    ) > 0
+  );
+}
+
+function splitPartsForMonth(record: ExistingLedgerRecord, month: string) {
+  if (record.frequency === 'unica' || !record.splitVersions?.length) {
+    return record.splitParts ?? [];
+  }
+  return (
+    record.splitVersions
+      .filter((version) => version.effectiveMonth <= month)
+      .sort(
+        (left, right) =>
+          left.effectiveMonth.localeCompare(right.effectiveMonth) ||
+          left.sequence - right.sequence,
+      )
+      .at(-1)?.splitParts ?? []
+  );
+}
+
+function splitPartMatchesAccount(
+  record: ExistingLedgerRecord,
+  month: string,
+  amountCents: number,
+  accountType: 'BANK' | 'CREDIT',
+  cardId: string | null,
+) {
+  const splitParts = splitPartsForMonth(record, month);
+  return (
+    splitParts.length > 0 &&
+    splitParts.some(
+      (part) =>
+        part.amountCents === amountCents &&
+        (accountType === 'CREDIT'
+          ? part.cardId === cardId
+          : part.cardId === null),
+    )
+  );
+}
+
+function splitPartMatchesMovement(
+  record: ExistingLedgerRecord,
+  date: string,
+  amountCents: number,
+  accountType: 'BANK' | 'CREDIT',
+  cardId: string | null,
+) {
+  const occurrenceMatches =
+    record.frequency === 'unica'
+      ? record.date.slice(0, 10) === date
+      : recurringExpenseOccursOnDate(record, date);
+  if (
+    !occurrenceMatches ||
+    (record.frequency === 'unica' && !hasRealPaymentSplits(record))
+  ) {
+    return false;
+  }
+
+  return splitPartMatchesAccount(
+    record,
+    date.slice(0, 7),
+    amountCents,
+    accountType,
+    cardId,
+  );
+}
+
+function paidPaymentMatchesMovement(
+  record: ExistingLedgerRecord,
+  date: string,
+  amountCents: number,
+  accountType: 'BANK' | 'CREDIT',
+  cardId: string | null,
+) {
+  return (
+    record.frequency !== 'unica' &&
+    (record.payments ?? []).some((payment) => {
+      const paymentSplitParts = splitPartsForMonth(record, payment.month);
+      const accountMatches =
+        paymentSplitParts.length > 1
+          ? splitPartMatchesAccount(
+              record,
+              payment.month,
+              amountCents,
+              accountType,
+              cardId,
+            )
+          : accountType === 'BANK';
+
+      return (
+        payment.amountCents === amountCents &&
+        dayKeyInSaoPaulo(payment.paidAt) === date &&
+        accountMatches
+      );
+    })
+  );
+}
+
+function receiptMatchesMovement(
+  record: ExistingLedgerRecord,
+  date: string,
+  amountCents: number,
+) {
+  return (
+    record.receiptAmountsByMonth?.some(
+      (receipt) =>
+        receipt.amountCents === amountCents &&
+        dayKeyInSaoPaulo(receipt.receivedAt) === date,
+    ) ?? false
+  );
 }
 
 export function reconcileProviderTransaction(
-  transaction: ReturnType<typeof normalizeProviderTransaction>,
+  transaction: Pick<
+    ReturnType<typeof normalizeProviderTransaction>,
+    | 'providerImportKey'
+    | 'fingerprint'
+    | 'status'
+    | 'date'
+    | 'currency'
+    | 'direction'
+    | 'signedAmount'
+    | 'description'
+  >,
   context: {
     accountType: 'BANK' | 'CREDIT';
     cardId: string | null;
     existing: ExistingLedgerRecord[];
+    billAmountsCents?: number[];
   },
 ): { status: ReconciliationStatus; candidates: ReconciliationCandidate[] } {
   const identityMatches = context.existing
@@ -188,7 +372,15 @@ export function reconcileProviderTransaction(
     )
     .sort((left, right) => left.id.localeCompare(right.id));
   if (identityMatches.length > 0) {
-    return { status: 'duplicate', candidates: candidatesOf(identityMatches) };
+    const changed = identityMatches.some(
+      (record) =>
+        record.providerFingerprint &&
+        record.providerFingerprint !== transaction.fingerprint,
+    );
+    return {
+      status: changed ? 'review_changed' : 'duplicate',
+      candidates: candidatesOf(identityMatches),
+    };
   }
 
   if (transaction.status?.toUpperCase() === 'PENDING') {
@@ -223,7 +415,7 @@ export function reconcileProviderTransaction(
         (record) =>
           record.kind === 'expense' &&
           record.isInvoice === true &&
-          !record.hasPaymentSplits &&
+          !hasRealPaymentSplits(record) &&
           record.amountCents === amountCents &&
           record.date.slice(0, 10) === date &&
           !record.archivedAt &&
@@ -237,11 +429,13 @@ export function reconcileProviderTransaction(
       };
     }
   }
-  if (
-    context.accountType === 'BANK' &&
-    transaction.direction === 'debit' &&
-    /fatura|cart[aã]o/.test(description)
-  ) {
+  // Only wording that names the payment blocks it. A lone word or a bill total
+  // proves nothing, so the user decides (see the end of this function).
+  const bankDebit =
+    context.accountType === 'BANK' && transaction.direction === 'debit';
+  const namesInvoice = /fatura/.test(description);
+  const namesCard = /cart[aã]o/.test(description);
+  if (bankDebit && namesInvoice && namesCard) {
     return { status: 'review_invoice_payment', candidates: [] };
   }
   const expectedKind = transaction.direction === 'debit' ? 'expense' : 'entry';
@@ -251,11 +445,12 @@ export function reconcileProviderTransaction(
         record.kind === expectedKind &&
         record.frequency === 'unica' &&
         !record.isInvoice &&
-        !record.hasPaymentSplits &&
+        !hasRealPaymentSplits(record) &&
         record.amountCents === amountCents &&
         record.date.slice(0, 10) === date &&
         !record.archivedAt &&
         !record.voidedAt &&
+        !record.providerImportKey &&
         (context.accountType === 'CREDIT'
           ? record.kind === 'expense' && record.cardId === context.cardId
           : record.cardId === null),
@@ -264,7 +459,59 @@ export function reconcileProviderTransaction(
 
   if (candidates.length > 1)
     return { status: 'ambiguous', candidates: candidatesOf(candidates) };
+  if (
+    candidates.length === 1 &&
+    candidates[0].kind === 'entry' &&
+    !candidates[0].receiptRecorded
+  ) {
+    return {
+      status: 'review_pending_receipt',
+      candidates: candidatesOf(candidates),
+    };
+  }
   if (candidates.length === 1)
     return { status: 'review_match', candidates: candidatesOf(candidates) };
-  return { status: 'new', candidates: [] };
+
+  // A recurring record or one part of a split payment already counts this value
+  // in the balance; importing it again would duplicate it.
+  const alreadyCounted = context.existing.filter(
+    (record) =>
+      record.kind === expectedKind &&
+      !record.archivedAt &&
+      !record.voidedAt &&
+      ((record.frequency !== 'unica' &&
+        ((record.receiptAmountsByMonth?.find(
+          ({ month }) => month === date.slice(0, 7),
+        )?.amountCents ?? record.amountCents) === amountCents ||
+          receiptMatchesMovement(record, date, amountCents))) ||
+        splitPartMatchesMovement(
+          record,
+          date,
+          amountCents,
+          context.accountType,
+          context.cardId,
+        ) ||
+        paidPaymentMatchesMovement(
+          record,
+          date,
+          amountCents,
+          context.accountType,
+          context.cardId,
+        )),
+  );
+  if (alreadyCounted.length > 0) {
+    return {
+      status: 'review_recurring',
+      candidates: candidatesOf(alreadyCounted),
+    };
+  }
+  const possibleBill =
+    bankDebit &&
+    (namesInvoice ||
+      namesCard ||
+      context.billAmountsCents?.includes(amountCents));
+  return {
+    status: possibleBill ? 'review_possible_bill' : 'new',
+    candidates: [],
+  };
 }

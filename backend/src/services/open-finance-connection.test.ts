@@ -526,6 +526,9 @@ test('a transient provider failure stays retryable when its status cannot be rec
   };
   database.$transaction = async (run) =>
     run({
+      $queryRaw: async () => [{ id: userId }],
+      expense: { findMany: async () => [] },
+      entry: { findMany: async () => [] },
       openFinanceProviderItem: {
         upsert: async ({ update }: { update: Record<string, unknown> }) => {
           const { connectionRevision, ...fields } = update;
@@ -838,6 +841,9 @@ test('expired consent checks keep the original dateFrom through renewal', async 
   database.entry.findMany = async () => [];
   database.$transaction = async (run) =>
     run({
+      $queryRaw: async () => [{ id: userId }],
+      expense: { findMany: async () => [] },
+      entry: { findMany: async () => [] },
       openFinanceProviderItem: {
         updateMany: updateItem,
         update: async ({ data }: { data: Record<string, unknown> }) => {

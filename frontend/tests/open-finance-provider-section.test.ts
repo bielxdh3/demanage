@@ -1,0 +1,487 @@
+import { act, createElement } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { InternalAxiosRequestConfig } from 'axios';
+import { Window } from 'happy-dom';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { api } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
+
+test('row confirmations reuse the reviewed snapshot, distinguish equal card purchases, and invalidate changed ledger domains', async () => {
+  const browser = new Window({ url: 'http://localhost:5180/' });
+  const dom = browser.document as unknown as Document;
+  const globals = {
+    window: browser,
+    document: browser.document,
+    navigator: browser.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of Object.entries(globals)) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, {
+      value,
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  const originalAdapter = api.defaults.adapter;
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(queryKeys.expenses, []);
+  queryClient.setQueryData(queryKeys.entries, []);
+  let previewFails = false;
+  let importFails = false;
+  let previewCurrencyCode: string | null = 'USD';
+  let showEqualCreditPurchases = false;
+  let writes = 0;
+  let sent: unknown;
+  const previewRefreshes: boolean[] = [];
+  const importedKeys = new Set<string>();
+  api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+    const reply = (data: unknown) => ({
+      config,
+      data,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+    });
+    if (config.url === '/open-finance/provider')
+      return reply({ available: true });
+    if (config.url === '/cards')
+      return reply([
+        {
+          id: 'card-1',
+          name: 'Visa Azul',
+          limit: null,
+          closingDay: null,
+          expiresAt: null,
+          lastInvoicedOn: null,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          committed: 0,
+        },
+        {
+          id: 'card-2',
+          name: 'Mastercard Viagem',
+          limit: null,
+          closingDay: null,
+          expiresAt: null,
+          lastInvoicedOn: null,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          committed: 0,
+        },
+      ]);
+    if (config.url === '/open-finance/provider/import') {
+      if (importFails) throw new Error('rejected');
+      writes += 1;
+      const payload = JSON.parse(String(config.data)) as {
+        providerImportKey: string;
+      };
+      sent = payload;
+      importedKeys.add(payload.providerImportKey);
+      return reply({});
+    }
+    if (config.url === '/open-finance/provider/preview') {
+      previewRefreshes.push(
+        (config.params as { refresh?: unknown } | undefined)?.refresh === true,
+      );
+      if (previewFails) throw new Error('bank offline');
+      return reply({
+        syncedAt: '2026-12-20T12:00:00.000Z',
+        accounts: [
+          {
+            id: 'account-1',
+            type: 'BANK',
+            name: 'Conta fictícia',
+            balance: 123.45,
+            currencyCode: previewCurrencyCode,
+            cardId: null,
+          },
+          ...(showEqualCreditPurchases
+            ? [
+                {
+                  id: 'credit-account-1',
+                  type: 'CREDIT',
+                  name: 'Conta Banco Azul',
+                  balance: 0,
+                  currencyCode: previewCurrencyCode,
+                  cardId: 'card-1',
+                },
+                {
+                  id: 'credit-account-2',
+                  type: 'CREDIT',
+                  name: 'Conta Banco Viagem',
+                  balance: 0,
+                  currencyCode: previewCurrencyCode,
+                  cardId: 'card-2',
+                },
+              ]
+            : []),
+        ],
+        transactions: [
+          ...(showEqualCreditPurchases
+            ? [
+                {
+                  accountId: 'credit-account-1',
+                  date: '2026-12-19',
+                  description: 'Same purchase',
+                  amount: '-55.00',
+                  currencyCode: previewCurrencyCode,
+                  providerImportKey: 'key-credit-1',
+                  fingerprint: 'print-credit-1',
+                  reconciliation: 'new',
+                  candidates: [],
+                },
+                {
+                  accountId: 'credit-account-2',
+                  date: '2026-12-19',
+                  description: 'Same purchase',
+                  amount: '-55.00',
+                  currencyCode: previewCurrencyCode,
+                  providerImportKey: 'key-credit-2',
+                  fingerprint: 'print-credit-2',
+                  reconciliation: 'new',
+                  candidates: [],
+                },
+              ]
+            : []),
+          {
+            accountId: 'account-1',
+            date: '2026-12-19',
+            description: 'Mercado ficticio',
+            amount: '-10.00',
+            currencyCode: previewCurrencyCode,
+            providerImportKey: 'key-1',
+            fingerprint: 'print-1',
+            reconciliation: importedKeys.has('key-1') ? 'duplicate' : 'new',
+            candidates: [],
+          },
+          {
+            accountId: 'account-1',
+            date: '2026-12-18',
+            description: 'PIX ficticio',
+            amount: '-25.00',
+            currencyCode: previewCurrencyCode,
+            providerImportKey: 'key-2',
+            fingerprint: 'print-2',
+            reconciliation: importedKeys.has('key-2')
+              ? 'duplicate'
+              : 'review_match',
+            candidates: [
+              {
+                id: 'expense-1',
+                kind: 'expense',
+                name: 'Farmacia ficticia',
+                date: '2026-12-18',
+              },
+            ],
+          },
+          {
+            accountId: 'account-1',
+            date: '2026-12-17',
+            description: 'Reembolso ficticio',
+            amount: '25.00',
+            currencyCode: previewCurrencyCode,
+            providerImportKey: 'key-3',
+            fingerprint: 'print-3',
+            reconciliation: importedKeys.has('key-3') ? 'duplicate' : 'new',
+            candidates: [],
+          },
+          {
+            accountId: 'account-1',
+            date: '2026-12-10',
+            description: 'Crédito aguarda confirmação',
+            amount: '56.78',
+            currencyCode: previewCurrencyCode,
+            providerImportKey: 'key-4',
+            fingerprint: 'print-4',
+            reconciliation: 'review_pending_receipt',
+            candidates: [
+              {
+                id: 'entry-1',
+                kind: 'entry',
+                name: 'Entrada manual',
+                date: '2026-12-10',
+              },
+            ],
+          },
+        ],
+      });
+    }
+    return reply([]);
+  };
+
+  const { createRoot } = await import('react-dom/client');
+  const { OpenFinanceProviderSection } =
+    await import('@/components/integrations/open-finance-provider-section');
+  const host = dom.createElement('div');
+  dom.body.appendChild(host);
+  const root = createRoot(host);
+  const settle = () =>
+    act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    });
+  const button = (label: string) =>
+    [...dom.querySelectorAll('button')].find(
+      (item) => item.textContent?.trim() === label,
+    );
+  const click = async (label: string) => {
+    const target = button(label);
+    assert.ok(target, `button "${label}" not found`);
+    await act(async () => {
+      target.focus();
+      target.click();
+    });
+    await settle();
+  };
+  const clickInRow = async (description: string, label: string) => {
+    const row = [...dom.querySelectorAll('li')].find((item) =>
+      item.textContent?.includes(description),
+    );
+    const target = [...(row?.querySelectorAll('button') ?? [])].find(
+      (item) => item.textContent?.trim() === label,
+    );
+    assert.ok(target, `button "${label}" not found for "${description}"`);
+    await act(async () => {
+      target.focus();
+      target.click();
+    });
+    await settle();
+  };
+
+  try {
+    await act(async () => {
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(OpenFinanceProviderSection),
+        ),
+      );
+    });
+    await settle();
+    await click('Revisar importação');
+    assert.deepEqual(previewRefreshes, [true]);
+    const accounts = dom.querySelector(
+      'ul[aria-label="Contas conectadas"]',
+    )?.textContent;
+    const firstRow = [
+      ...dom.querySelectorAll('ul[aria-label="Movimentações do banco"] li'),
+    ].find((item) =>
+      item.textContent?.includes('Mercado ficticio'),
+    )?.textContent;
+    assert.match(accounts ?? '', /US\$/);
+    assert.match(accounts ?? '', /123,45/);
+    assert.doesNotMatch(accounts ?? '', /R\$/);
+    assert.match(firstRow ?? '', /US\$/);
+    assert.match(firstRow ?? '', /10,00/);
+    assert.doesNotMatch(firstRow ?? '', /R\$/);
+    const link = button('Vincular ao lançamento existente');
+    assert.ok(link);
+    assert.match(
+      link.closest('li')?.textContent ?? '',
+      /despesa “Farmacia ficticia”, de 18\/12\/2026/,
+      'the record to be linked is on screen before confirming',
+    );
+    assert.match(link.getAttribute('aria-label') ?? '', /Farmacia ficticia/);
+    const waitingRow = [
+      ...dom.querySelectorAll('ul[aria-label="Movimentações do banco"] li'),
+    ].find((item) => item.textContent?.includes('Crédito aguarda confirmação'));
+    assert.match(
+      waitingRow?.textContent ?? '',
+      /Entrada avulsa aguardando recebimento: confirme em Entradas e atualize a revisão antes de vincular/,
+    );
+    assert.match(
+      waitingRow?.textContent ?? '',
+      /entrada “Entrada manual”, de 10\/12\/2026/,
+    );
+    assert.equal(
+      waitingRow?.querySelector('button'),
+      null,
+      'a credit is not linked while its entry has no receipt recorded',
+    );
+    importFails = true;
+    await click('Importar');
+    const failed = dom.querySelector('[role="alert"]');
+    assert.ok(failed);
+    assert.ok(
+      failed.closest('li') === button('Importar')?.closest('li'),
+      'a row failure is shown on the row, not at the top of a long list',
+    );
+    assert.equal(
+      queryClient.getQueryState(queryKeys.expenses)?.isInvalidated,
+      false,
+    );
+    assert.equal(
+      queryClient.getQueryState(queryKeys.entries)?.isInvalidated,
+      false,
+    );
+    importFails = false;
+
+    await clickInRow('Mercado ficticio', 'Importar');
+    assert.equal(writes, 1);
+    assert.deepEqual(
+      sent,
+      {
+        providerImportKey: 'key-1',
+        fingerprint: 'print-1',
+        reconciliation: 'new',
+        candidateId: null,
+        cardId: null,
+      },
+      'the confirmation names the action that was on screen',
+    );
+    assert.deepEqual(previewRefreshes, [true, false]);
+    assert.equal(
+      dom.querySelector('[role="status"]')?.textContent,
+      'Movimentação registrada.',
+    );
+    assert.equal(
+      button('Importar')
+        ?.closest('li')
+        ?.textContent?.includes('Reembolso ficticio'),
+      true,
+    );
+    assert.equal(
+      queryClient.getQueryState(queryKeys.expenses)?.isInvalidated,
+      true,
+    );
+    assert.equal(
+      (dom.activeElement as HTMLElement | null)?.textContent?.trim(),
+      'Vincular ao lançamento existente',
+      'focus advances to the next actionable row after the preview updates',
+    );
+
+    await clickInRow('PIX ficticio', 'Vincular ao lançamento existente');
+    assert.equal(writes, 2);
+    assert.deepEqual(previewRefreshes, [true, false, false]);
+    assert.equal(button('Vincular ao lançamento existente'), undefined);
+    assert.equal(
+      (dom.activeElement as HTMLElement | null)
+        ?.closest('li')
+        ?.textContent?.includes('Reembolso ficticio'),
+      true,
+      'focus advances to the next actionable row after linking a candidate',
+    );
+
+    previewFails = true;
+    await clickInRow('Reembolso ficticio', 'Importar');
+    assert.equal(writes, 3);
+    assert.deepEqual(previewRefreshes, [true, false, false, false]);
+    assert.equal(
+      dom.querySelector('[role="status"]')?.textContent,
+      'Movimentação registrada.',
+    );
+    assert.match(
+      dom.querySelector('[role="alert"]')?.textContent ?? '',
+      /prévia não pôde ser atualizada/,
+    );
+    assert.equal(
+      button('Importar'),
+      undefined,
+      'stale row must not stay actionable',
+    );
+    assert.equal(
+      dom.activeElement,
+      button('Revisar importação'),
+      'focus moves to the persistent refresh action when the updated list is unavailable',
+    );
+    assert.equal(
+      queryClient.getQueryState(queryKeys.expenses)?.isInvalidated,
+      true,
+    );
+    assert.equal(
+      queryClient.getQueryState(queryKeys.entries)?.isInvalidated,
+      true,
+    );
+
+    previewFails = false;
+    previewCurrencyCode = null;
+    await click('Revisar importação');
+    assert.deepEqual(previewRefreshes, [true, false, false, false, true]);
+    assert.equal(dom.querySelector('[role="alert"]'), null);
+    assert.equal(button('Importar'), undefined);
+    assert.match(
+      dom.querySelector('ul[aria-label="Contas conectadas"]')?.textContent ??
+        '',
+      /moeda não informada/i,
+    );
+    assert.match(
+      [
+        ...dom.querySelectorAll('ul[aria-label="Movimentações do banco"] li'),
+      ].find((item) => item.textContent?.includes('Mercado ficticio'))
+        ?.textContent ?? '',
+      /moeda não informada/i,
+    );
+
+    importedKeys.clear();
+    await click('Revisar importação');
+    await clickInRow('Reembolso ficticio', 'Importar');
+    assert.equal(
+      dom.activeElement,
+      button('Revisar importação'),
+      'focus moves to the persistent refresh action after the last actionable row',
+    );
+
+    showEqualCreditPurchases = true;
+    previewCurrencyCode = 'BRL';
+    const reviewButton = [...dom.querySelectorAll('button')].find((item) =>
+      item.textContent?.startsWith('Revisar'),
+    );
+    assert.ok(reviewButton);
+    await act(async () => {
+      reviewButton.click();
+    });
+    await settle();
+    const equalCreditRows = [...dom.querySelectorAll('li')].filter((item) =>
+      item.textContent?.includes('Same purchase'),
+    );
+    assert.equal(equalCreditRows.length, 2);
+    assert.ok(
+      equalCreditRows.every(
+        (item) =>
+          item.textContent?.includes('19/12/2026') &&
+          item.textContent.includes('55,00'),
+      ),
+      'both purchases have the same date and amount',
+    );
+    assert.match(
+      equalCreditRows[0]?.textContent ?? '',
+      /Conta de origem: Conta Banco Azul.*Cart.o de destino no deManage: Visa Azul/s,
+    );
+    assert.match(
+      equalCreditRows[1]?.textContent ?? '',
+      /Conta de origem: Conta Banco Viagem.*Cart.o de destino no deManage: Mastercard Viagem/s,
+    );
+    const duplicatePurchaseActions = equalCreditRows.map((item) =>
+      item.querySelector('button')?.getAttribute('aria-label'),
+    );
+    assert.ok(duplicatePurchaseActions[0]);
+    assert.ok(duplicatePurchaseActions[1]);
+    assert.match(
+      duplicatePurchaseActions[0] ?? '',
+      /Conta Banco Azul.*Visa Azul/,
+    );
+    assert.match(
+      duplicatePurchaseActions[1] ?? '',
+      /Conta Banco Viagem.*Mastercard Viagem/,
+    );
+    assert.notEqual(
+      duplicatePurchaseActions[0],
+      duplicatePurchaseActions[1],
+      'the two identical purchases have distinct accessible confirmation names',
+    );
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    queryClient.clear();
+    api.defaults.adapter = originalAdapter;
+    await browser.happyDOM.close();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+  }
+});

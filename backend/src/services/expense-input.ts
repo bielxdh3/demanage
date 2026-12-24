@@ -19,6 +19,8 @@ import type { ScheduleBody } from './schedule';
 type CardFields = { cardId: unknown; splits: unknown };
 
 export type CreateExpenseInput = CardFields & {
+  /** Set only by the server-side Open Finance import, never parsed from a request. */
+  provider?: { providerImportKey: string; providerFingerprint: string };
   name: string;
   amount: number;
   category: ExpenseCategory;

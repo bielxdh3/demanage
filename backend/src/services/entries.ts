@@ -16,6 +16,7 @@ import {
 import { parseOptionalNote, parsePatchNote } from '@/http/request';
 import {
   dayKeyInSaoPaulo,
+  dayKeyOfDate,
   dayKeyToDate,
   monthKey,
   parseDayKey,
@@ -93,6 +94,8 @@ export function serializeEntry(entry: EntryRow) {
 // ---------------------------------------------------------------- parsing
 
 export type CreateEntryInput = {
+  /** Set only by the server-side Open Finance import, never parsed from a request. */
+  provider?: { providerImportKey: string; providerFingerprint: string };
   name: string;
   notes: string | null;
   statementImportKey: string | null;
@@ -279,7 +282,12 @@ export function listEntries(userId: string) {
   });
 }
 
-export async function createEntry(userId: string, input: CreateEntryInput) {
+export async function createEntry(
+  userId: string,
+  input: CreateEntryInput,
+  /** Caller's transaction, already holding the user write lock. */
+  transaction?: Prisma.TransactionClient,
+) {
   const schedule = resolveSchedule({
     kind: 'income',
     frequency: input.frequency,
@@ -340,6 +348,7 @@ export async function createEntry(userId: string, input: CreateEntryInput) {
         name: input.name,
         notes: input.notes,
         statementImportKey: input.statementImportKey,
+        ...input.provider,
         amount: input.amount,
         type: input.type,
         frequency: input.frequency,
@@ -353,6 +362,30 @@ export async function createEntry(userId: string, input: CreateEntryInput) {
     });
   };
 
+  const { provider } = input;
+  if (provider) {
+    // A posted bank credit confirmed by the user is money already received.
+    const receive = async (tx: Prisma.TransactionClient) => {
+      const entry = await create(tx);
+      const receivedOn = dayKeyOfDate(entry.date!);
+      const month = receivedOn.slice(0, 7);
+      const receivedAt = dayKeyToDate(receivedOn, 'noon');
+      await tx.entryReceipt.upsert({
+        where: { entryId_month: { entryId: entry.id, month } },
+        update: {},
+        create: { entryId: entry.id, month, amount: entry.amount, receivedAt },
+      });
+      return tx.entry.update({
+        where: { id: entry.id },
+        data: { receivedForMonth: month, receivedAt },
+        include: entryInclude,
+      });
+    };
+    return transaction
+      ? receive(transaction)
+      : withUserWriteLockTransaction(userId, receive);
+  }
+  if (transaction) return create(transaction);
   return input.statementImportKey
     ? withUserWriteLockTransaction(userId, create)
     : create(prisma);

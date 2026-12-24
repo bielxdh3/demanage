@@ -256,7 +256,12 @@ export function listExpenses(userId: string) {
   });
 }
 
-export async function createExpense(userId: string, input: CreateExpenseInput) {
+export async function createExpense(
+  userId: string,
+  input: CreateExpenseInput,
+  /** Caller's transaction, already holding the user write lock. */
+  transaction?: Prisma.TransactionClient,
+) {
   const schedule = resolveSchedule({
     kind: 'expense',
     frequency: input.frequency,
@@ -265,7 +270,7 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
   const uniqueDate = schedule.date ?? null;
   assertUniqueDateNotFuture(uniqueDate);
 
-  return withUserWriteLockTransaction(userId, async (tx) => {
+  const create = async (tx: Prisma.TransactionClient) => {
     if (input.statementImportKey) {
       const [existingExpense, existingEntry, existingPayment, existingReceipt] = await Promise.all([
         tx.expense.findFirst({
@@ -364,6 +369,7 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
         endsAt: schedule.endsAt ?? null,
         notes: input.notes,
         statementImportKey: input.statementImportKey,
+        ...input.provider,
         customTagId,
       },
     });
@@ -406,7 +412,10 @@ export async function createExpense(userId: string, input: CreateExpenseInput) {
       where: { id: created.id },
       include: expenseInclude,
     });
-  });
+  };
+  return transaction
+    ? create(transaction)
+    : withUserWriteLockTransaction(userId, create);
 }
 
 export async function updateExpense(

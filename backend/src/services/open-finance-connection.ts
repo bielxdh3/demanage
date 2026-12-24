@@ -8,8 +8,10 @@ import {
   type PluggySnapshot,
 } from '@/lib/pluggy-adapter';
 import { prisma } from '@/lib/prisma';
+import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
 import {
   createPluggyProviderPreview,
+  isPendingReview,
   isProviderConnectionVersionCurrent,
   type ProviderConnectionVersion,
   providerConsentExpired,
@@ -108,7 +110,8 @@ async function writeConnection(
         }
       : {}),
   };
-  await prisma.$transaction(async (tx) => {
+  // Same lock order as the preview and the import: user first, then the item.
+  await withUserWriteLockTransaction(userId, async (tx) => {
     const saved = await tx.openFinanceProviderItem.upsert({
       where: { providerItemId },
       create: { userId, providerItemId, ...data, connectionRevision: 1 },
@@ -303,7 +306,7 @@ export async function syncProviderConnection(
     const pendingCount = providerConsentExpired(snapshot.item)
       ? (item?.pendingCount ?? 0)
       : preview.transactions.filter(({ reconciliation }) =>
-          ['new', 'review_match', 'needs_card'].includes(reconciliation),
+          isPendingReview(reconciliation),
         ).length;
     return { status: 'synced' as const, pendingCount };
   } catch (error) {
