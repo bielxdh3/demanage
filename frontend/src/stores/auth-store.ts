@@ -41,8 +41,14 @@ type AuthState = {
   trustedDeviceLogin: (email: string, password: string) => Promise<AuthUser>;
   completeVirkiLogin: () => Promise<AuthUser | null>;
   listTrustedDevices: () => Promise<TrustedDevice[]>;
-  enrollTrustedDevice: (currentPassword: string, label: string) => Promise<void>;
-  revokeTrustedDevice: (deviceId: string, currentPassword: string) => Promise<void>;
+  enrollTrustedDevice: (
+    currentPassword: string,
+    label: string,
+  ) => Promise<void>;
+  revokeTrustedDevice: (
+    deviceId: string,
+    currentPassword: string,
+  ) => Promise<void>;
   register: (
     name: string,
     email: string,
@@ -55,9 +61,9 @@ type AuthState = {
   ) => Promise<string>;
   acknowledgeRecoveryCode: () => void;
   updateProfile: (input: UpdateProfileInput) => Promise<AuthUser>;
-  generateRecoveryCode: (currentPassword: string) => Promise<string>;
+  generateRecoveryCode: (currentPassword?: string) => Promise<string>;
   logout: () => Promise<void>;
-  deleteAccount: (currentPassword: string) => Promise<void>;
+  deleteAccount: (currentPassword?: string) => Promise<void>;
   externalSessionChanged: () => void;
 };
 
@@ -124,7 +130,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
     set((state) => ({
       user,
-      pendingRecoveryCode: newRecoveryCode ?? (sessionChanged ? null : state.pendingRecoveryCode),
+      pendingRecoveryCode:
+        newRecoveryCode ?? (sessionChanged ? null : state.pendingRecoveryCode),
       isAuthenticated: Boolean(user),
       isLoading: false,
       sessionRevision: state.sessionRevision + (sessionChanged ? 1 : 0),
@@ -198,11 +205,18 @@ export const useAuthStore = create<AuthState>((set, get) => {
       // The HttpOnly possession cookie is never read by JavaScript. Both
       // requests are origin-checked and the server burns the challenge once.
       const { data: challenge } = await api.post<{
-        challengeId: string; nonce: string;
+        challengeId: string;
+        nonce: string;
       }>('/auth/trusted-device/challenge', {});
-      const { data } = await api.post<{ user: AuthUser }>('/auth/trusted-device/login', {
-        email, password, challengeId: challenge.challengeId, nonce: challenge.nonce,
-      });
+      const { data } = await api.post<{ user: AuthUser }>(
+        '/auth/trusted-device/login',
+        {
+          email,
+          password,
+          challengeId: challenge.challengeId,
+          nonce: challenge.nonce,
+        },
+      );
       ++meRequestVersion;
       setLocalLogoutPending(false);
       setSessionUser(data.user, true);
@@ -211,14 +225,19 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     listTrustedDevices: async () => {
-      const { data } = await api.get<{ devices: TrustedDevice[] }>('/auth/trusted-device');
+      const { data } = await api.get<{ devices: TrustedDevice[] }>(
+        '/auth/trusted-device',
+      );
       return data.devices;
     },
     enrollTrustedDevice: async (currentPassword, label) => {
       await api.post('/auth/trusted-device/enroll', { currentPassword, label });
     },
     revokeTrustedDevice: async (deviceId, currentPassword) => {
-      await api.post('/auth/trusted-device/revoke', { deviceId, currentPassword });
+      await api.post('/auth/trusted-device/revoke', {
+        deviceId,
+        currentPassword,
+      });
     },
 
     register: async (name, email, password) => {
@@ -270,7 +289,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
       const revision = get().sessionRevision;
       const { data } = await api.post<{ recoveryCode: string }>(
         '/auth/recovery-code',
-        { currentPassword },
+        currentPassword ? { currentPassword } : {},
       );
       if (revision === get().sessionRevision) {
         set((state) => ({
@@ -293,7 +312,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
     deleteAccount: async (currentPassword) => {
       // The session stays intact until the server confirms the deletion, so
       // a wrong password (403) or network error keeps the user signed in.
-      await api.delete('/auth/me', { data: { currentPassword } });
+      await api.delete('/auth/me', {
+        data: currentPassword ? { currentPassword } : {},
+      });
       ++meRequestVersion;
       setSessionUser(null, true);
       publishAuthSessionChange();

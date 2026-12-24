@@ -22,6 +22,9 @@ const CONFIRMATION_WORD = 'EXCLUIR';
 
 export function DeleteAccountSection() {
   const deleteAccount = useAuthStore((state) => state.deleteAccount);
+  const hasLocalPassword = useAuthStore((state) =>
+    Boolean(state.user?.hasLocalPassword),
+  );
   const navigate = useNavigate();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -43,7 +46,7 @@ export function DeleteAccountSection() {
     setDeleting(true);
 
     try {
-      await deleteAccount(currentPassword);
+      await deleteAccount(hasLocalPassword ? currentPassword : undefined);
       toast.success('Sua conta e todos os dados foram excluídos.');
       navigate('/login', { replace: true });
     } catch (err) {
@@ -88,22 +91,25 @@ export function DeleteAccountSection() {
           <DialogHeader>
             <DialogTitle>Excluir conta definitivamente?</DialogTitle>
             <DialogDescription>
-              Todos os seus dados serão apagados e não poderão ser
-              recuperados, nem com o código de recuperação.
+              {hasLocalPassword
+                ? 'Todos os seus dados serão apagados e não poderão ser recuperados, nem com o código de recuperação.'
+                : 'Sua sessão autenticada pelo Virki confirma a ação. Todos os seus dados serão apagados e não poderão ser recuperados.'}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleDelete} className='space-y-4'>
-            <div className='space-y-2'>
-              <Label htmlFor='delete-account-password'>Senha atual</Label>
-              <Input
-                id='delete-account-password'
-                type='password'
-                autoComplete='current-password'
-                value={currentPassword}
-                onChange={(event) => setCurrentPassword(event.target.value)}
-                required
-              />
-            </div>
+            {hasLocalPassword ? (
+              <div className='space-y-2'>
+                <Label htmlFor='delete-account-password'>Senha atual</Label>
+                <Input
+                  id='delete-account-password'
+                  type='password'
+                  autoComplete='current-password'
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  required
+                />
+              </div>
+            ) : null}
             <div className='space-y-2'>
               <Label htmlFor='delete-account-confirmation'>
                 Digite {CONFIRMATION_WORD} para confirmar
@@ -128,7 +134,11 @@ export function DeleteAccountSection() {
               <Button
                 type='submit'
                 variant='destructive'
-                disabled={deleting || !confirmed || !currentPassword}
+                disabled={
+                  deleting ||
+                  !confirmed ||
+                  (hasLocalPassword && !currentPassword)
+                }
               >
                 {deleting ? <Spinner data-icon='inline-start' /> : null}
                 Excluir para sempre

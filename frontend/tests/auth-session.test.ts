@@ -15,6 +15,7 @@ function user(id: string): AuthUser {
     id,
     name: id,
     email: `${id}@example.com`,
+    hasLocalPassword: true,
     hasRecoveryCode: true,
     virkiLinked: false,
     salary: 0,
@@ -114,18 +115,32 @@ test('A02 failed offline/5xx logout clears UI immediately and refuses stale cook
           meRequests++;
           return response(config, { user: user('account-a') });
         }
-        if (config.url === '/auth/login') return response(config, { user: user('account-b') });
+        if (config.url === '/auth/login')
+          return response(config, { user: user('account-b') });
         throw new Error(`Unexpected ${config.url}`);
       };
       const pendingLogout = useAuthStore.getState().logout();
-      assert.equal(useAuthStore.getState().user, null, 'financial data must disappear before HTTP settles');
+      assert.equal(
+        useAuthStore.getState().user,
+        null,
+        'financial data must disappear before HTTP settles',
+      );
       assert.equal(useAuthStore.getState().isAuthenticated, false);
       assert.ok(useAuthStore.getState().sessionRevision > revision);
       await waitForAdapterStart(() => Boolean(rejectLogout));
-      rejectLogout!(failure({ url: '/auth/logout', headers: {} } as InternalAxiosRequestConfig, status));
+      rejectLogout!(
+        failure(
+          { url: '/auth/logout', headers: {} } as InternalAxiosRequestConfig,
+          status,
+        ),
+      );
       await assert.rejects(pendingLogout);
       assert.equal(await useAuthStore.getState().fetchMe(), null);
-      assert.equal(meRequests, 0, 'still-live server cookie must not reopen the local financial UI');
+      assert.equal(
+        meRequests,
+        0,
+        'still-live server cookie must not reopen the local financial UI',
+      );
       await useAuthStore.getState().login('b@example.invalid', 'secret');
       assert.equal(useAuthStore.getState().user?.id, 'account-b');
     } finally {
@@ -332,7 +347,8 @@ test('deleteAccount keeps the session when the password is rejected (403)', asyn
 
   try {
     api.defaults.adapter = async (config) => {
-      if (config.url === '/auth/login') return response(config, { user: user('a') });
+      if (config.url === '/auth/login')
+        return response(config, { user: user('a') });
       if (config.url === '/auth/me' && config.method === 'delete') {
         throw failure(config, 403);
       }
@@ -354,11 +370,14 @@ test('deleteAccount sends the password and ends the session on success', async (
 
   try {
     api.defaults.adapter = async (config) => {
-      if (config.url === '/auth/login') return response(config, { user: user('a') });
+      if (config.url === '/auth/login')
+        return response(config, { user: user('a') });
       if (config.url === '/auth/me' && config.method === 'delete') {
-        sentPassword = (JSON.parse(String(config.data)) as {
-          currentPassword: string;
-        }).currentPassword;
+        sentPassword = (
+          JSON.parse(String(config.data)) as {
+            currentPassword: string;
+          }
+        ).currentPassword;
         return response(config, { ok: true });
       }
       throw new Error(`Unexpected request: ${config.url}`);

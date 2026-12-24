@@ -463,8 +463,8 @@ test('creates and signs in a passwordless account only when auto-signup is enabl
 test('does not create an account when a new Virki subject has no verified email', async () => {
   for (const claims of [
     { email: 'nova@example.test', email_verified: false },
-    { email: 'nova@example.test' },
-    { email_verified: true },
+    { email: 'nova@example.test', email_verified: undefined },
+    { email: undefined, email_verified: true },
   ]) {
     const { issuer, service, userStore } = setup([], config, true);
     const flow = await startLogin(service);
@@ -523,7 +523,10 @@ test('links an identity only through the authenticated explicit link flow', asyn
   const { issuer, service } = setup([user]);
   const binding = 'current-local-session-jwt';
   const flow = await service.beginLink(user.id, user.sessionVersion, binding);
-  assert.equal(new URL(flow.authorizationUrl).searchParams.has('idp_hint'), false);
+  assert.equal(
+    new URL(flow.authorizationUrl).searchParams.has('idp_hint'),
+    false,
+  );
   issuer.issueCode(flow.authorizationUrl, 'confirmed-link-code', {
     sub: 'new-virki-subject',
     email: user.email,

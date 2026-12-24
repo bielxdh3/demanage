@@ -23,8 +23,8 @@ import { requireAuth } from '@/middlewares/require-auth';
 import {
   authenticate,
   deleteAccount,
-  parseCurrentPassword,
   parseLogin,
+  parseOptionalCurrentPassword,
   parseRecoverPassword,
   parseRegister,
   recoverPasswordWithSession,
@@ -48,20 +48,28 @@ authRoutes.use('/auth/trusted-device', (req, res, next) => {
   next();
 });
 
-authRoutes.post('/auth/trusted-device/enroll', requireAuth, async (req, res) => {
-  const { id, label, expiresAt, cookie } = await enrollTrustedDevice(req);
-  setTrustedDeviceCookie(res, cookie, req);
-  res.status(201).json({ id, label, expiresAt });
-});
+authRoutes.post(
+  '/auth/trusted-device/enroll',
+  requireAuth,
+  async (req, res) => {
+    const { id, label, expiresAt, cookie } = await enrollTrustedDevice(req);
+    setTrustedDeviceCookie(res, cookie, req);
+    res.status(201).json({ id, label, expiresAt });
+  },
+);
 
 authRoutes.get('/auth/trusted-device', requireAuth, async (req, res) => {
   res.json({ devices: await listTrustedDevices(requireUserId(req)) });
 });
 
-authRoutes.post('/auth/trusted-device/revoke', requireAuth, async (req, res) => {
-  if (await revokeTrustedDevice(req)) clearTrustedDeviceCookie(res, req);
-  res.json({ ok: true });
-});
+authRoutes.post(
+  '/auth/trusted-device/revoke',
+  requireAuth,
+  async (req, res) => {
+    if (await revokeTrustedDevice(req)) clearTrustedDeviceCookie(res, req);
+    res.json({ ok: true });
+  },
+);
 
 authRoutes.post('/auth/trusted-device/challenge', async (req, res) => {
   res.json(await beginTrustedDeviceChallenge(req));
@@ -70,7 +78,9 @@ authRoutes.post('/auth/trusted-device/challenge', async (req, res) => {
 authRoutes.post('/auth/trusted-device/login', async (req, res) => {
   const proof = await authenticateTrustedDevice(req);
   if (proof.kind !== 'ok') return denyTrustedLogin(proof.kind);
-  const user = await (await import('@/lib/prisma')).prisma.user.findUnique({
+  const user = await (
+    await import('@/lib/prisma')
+  ).prisma.user.findUnique({
     where: { id: proof.userId },
   });
   if (!user) return denyTrustedLogin('denied');
@@ -97,7 +107,7 @@ authRoutes.post('/auth/login', async (req, res) => {
 });
 
 authRoutes.post('/auth/recovery-code', requireAuth, async (req, res) => {
-  const currentPassword = parseCurrentPassword(bodyOf(req));
+  const currentPassword = parseOptionalCurrentPassword(bodyOf(req));
   const recoveryCode = await rotateRecoveryCode(
     requireUserId(req),
     currentPassword,
@@ -132,7 +142,7 @@ authRoutes.patch('/auth/me', requireAuth, async (req, res) => {
 });
 
 authRoutes.delete('/auth/me', requireAuth, async (req, res) => {
-  const currentPassword = parseCurrentPassword(bodyOf(req));
+  const currentPassword = parseOptionalCurrentPassword(bodyOf(req));
   await deleteAccount(requireUserId(req), currentPassword);
 
   clearAuthCookie(res, req);

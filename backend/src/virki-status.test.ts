@@ -15,8 +15,12 @@ const virkiEnv = {
   VIRKI_REDIRECT_URI: 'https://demanage.test/auth/virki/callback',
 };
 
-test('advertises the Google hint only when Virki is configured and the flag is exact true', async () => {
-  const keys = [...Object.keys(virkiEnv), 'VIRKI_GOOGLE_HINT', 'VIRKI_AUTO_SIGNUP'];
+test('advertises Virki opt-ins only for an enabled client and exact true flags', async () => {
+  const keys = [
+    ...Object.keys(virkiEnv),
+    'VIRKI_GOOGLE_HINT',
+    'VIRKI_AUTO_SIGNUP',
+  ];
   const previous = keys.map((key) => [key, process.env[key]] as const);
   Object.assign(process.env, virkiEnv, {
     VIRKI_GOOGLE_HINT: 'true',
@@ -32,6 +36,14 @@ test('advertises the Google hint only when Virki is configured and the flag is e
       enabled: true,
       googleHintEnabled: true,
       autoSignupEnabled: true,
+    });
+
+    delete process.env.VIRKI_AUTO_SIGNUP;
+    const defaultOff = await fetch(url);
+    assert.deepEqual(await defaultOff.json(), {
+      enabled: true,
+      googleHintEnabled: true,
+      autoSignupEnabled: false,
     });
 
     process.env.VIRKI_GOOGLE_HINT = 'TRUE';

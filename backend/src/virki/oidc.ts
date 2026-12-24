@@ -35,6 +35,12 @@ export interface VirkiUserStore {
     subject: string,
   ): Promise<VirkiAccount | null>;
   hasVerifiedEmailMatch(email: string): Promise<boolean>;
+  createPasswordlessAccount(input: {
+    name: string;
+    email: string;
+    issuer: string;
+    subject: string;
+  }): Promise<VirkiAccount | null>;
   linkVirkiIdentity(
     userId: string,
     sessionVersion: number,
@@ -56,6 +62,7 @@ export class VirkiOidcError extends Error {
 }
 
 type VirkiOidcDependencies = {
+  autoSignup?: boolean;
   config: VirkiOidcConfig;
   fetch?: typeof globalThis.fetch;
   flows: VirkiFlowStore;
@@ -153,6 +160,8 @@ function verifiedIdentity(
 
   return {
     subject: claims.sub,
+    name:
+      typeof claims.name === 'string' ? claims.name.trim().slice(0, 100) : '',
     email:
       claims.email_verified === true &&
       typeof claims.email === 'string' &&
@@ -313,11 +322,26 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
         identity.subject,
       );
       if (user) return { kind: 'login', user };
+      const emailMatch = identity.email
+        ? await deps.users.hasVerifiedEmailMatch(identity.email)
+        : false;
+      if (!deps.autoSignup || !identity.email || emailMatch) {
+        return { kind: 'unlinked', emailMatch };
+      }
+
+      const created = await deps.users.createPasswordlessAccount({
+        name:
+          identity.name ||
+          identity.email.slice(0, identity.email.indexOf('@')) ||
+          identity.email,
+        email: identity.email,
+        issuer: deps.config.issuer,
+        subject: identity.subject,
+      });
+      if (created) return { kind: 'login', user: created };
       return {
         kind: 'unlinked',
-        emailMatch: identity.email
-          ? await deps.users.hasVerifiedEmailMatch(identity.email)
-          : false,
+        emailMatch: true,
       };
     },
   };

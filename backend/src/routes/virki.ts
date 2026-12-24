@@ -35,14 +35,15 @@ function currentConfig() {
   return getVirkiOidcConfig();
 }
 
-function serviceFor(config: VirkiOidcConfig) {
-  const key = JSON.stringify(config);
+function serviceFor(config: VirkiOidcConfig, autoSignup = false) {
+  const key = JSON.stringify({ config, autoSignup });
   if (cachedConfigKey !== key || !cachedService) {
     cachedConfigKey = key;
     cachedService = createVirkiOidcService({
       config,
       flows: createVirkiFlowStore(),
       users: createVirkiUserStore(),
+      autoSignup,
     });
   }
   return cachedService;
@@ -130,9 +131,14 @@ virkiRoutes.get('/auth/virki/status', (_req, res) => {
     res.json({
       enabled,
       googleHintEnabled: enabled && process.env.VIRKI_GOOGLE_HINT === 'true',
+      autoSignupEnabled: enabled && process.env.VIRKI_AUTO_SIGNUP === 'true',
     });
   } catch {
-    res.json({ enabled: false, googleHintEnabled: false });
+    res.json({
+      enabled: false,
+      googleHintEnabled: false,
+      autoSignupEnabled: false,
+    });
   }
 });
 
@@ -147,13 +153,15 @@ virkiRoutes.post('/auth/virki/start', async (req, res) => {
     return res.status(404).json({ error: 'Login com Virki indisponível' });
 
   const idpHint =
-    process.env.VIRKI_GOOGLE_HINT === 'true' &&
-    bodyOf(req).idpHint === 'google'
+    process.env.VIRKI_GOOGLE_HINT === 'true' && bodyOf(req).idpHint === 'google'
       ? 'google'
       : undefined;
   const binding = randomBytes(32).toString('base64url');
   try {
-    const flow = await serviceFor(config).beginLogin(binding, idpHint);
+    const flow = await serviceFor(
+      config,
+      process.env.VIRKI_AUTO_SIGNUP === 'true',
+    ).beginLogin(binding, idpHint);
     res.cookie(PREAUTH_COOKIE, binding, cookieOptions());
     return res.json({ authorizationUrl: flow.authorizationUrl });
   } catch {
@@ -220,10 +228,10 @@ virkiRoutes.get('/auth/virki/callback', async (req, res) => {
     // Caminho da URI cadastrada (com o prefixo do proxy), query do retorno.
     const callbackUrl = new URL(config.redirectUri);
     callbackUrl.search = new URL(req.originalUrl, callbackUrl).search;
-    const result = await serviceFor(config).completeCallback(
-      callbackUrl.href,
-      binding,
-    );
+    const result = await serviceFor(
+      config,
+      process.env.VIRKI_AUTO_SIGNUP === 'true',
+    ).completeCallback(callbackUrl.href, binding);
     clearPreauthCookie(res);
 
     if (result.kind !== 'login') {

@@ -276,3 +276,30 @@ test('passwordless Virki accounts can create a recovery code from their authenti
   assert.equal(state.sessionVersion, 10);
   assert.ok(state.recoveryCodeCreatedAt instanceof Date);
 });
+
+test('local accounts still require their current password to rotate a recovery code', async () => {
+  let updated = false;
+  const store = {
+    async findUnique() {
+      return {
+        passwordHash: 'existing-local-password-hash',
+        recoveryCodeHash: hashRecoveryCode(initialCode),
+        sessionVersion: 10,
+      };
+    },
+    async updateMany() {
+      updated = true;
+      return { count: 1 };
+    },
+  } as unknown as Parameters<typeof rotateRecoveryCodeInTransaction>[2];
+
+  await assert.rejects(
+    rotateRecoveryCodeInTransaction(userId, undefined, store),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.status, 401);
+      return true;
+    },
+  );
+  assert.equal(updated, false);
+});

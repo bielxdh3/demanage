@@ -8,7 +8,11 @@ import { AppError } from '@/http/errors';
 import { comparePassword } from '@/lib/auth';
 import { hashRecoveryCode } from '@/lib/recovery-code';
 
-import { recoverPassword } from './auth';
+import {
+  deleteAccountInTransaction,
+  recoverPassword,
+  recoverPasswordWithSession,
+} from './auth';
 
 const initialCode = '23456-789AB-CDEFG-HJKLM';
 const email = 'recovery-test@example.invalid';
@@ -84,8 +88,13 @@ function recoveryStore(waitForBothReads = false) {
           },
         },
         oAuthArtifact: {
-          async deleteMany({ where }: { where: { OR: [{ grantId: { in: string[] } }] } }) {
-            for (const grantId of where.OR[0].grantId.in) state.deletedGrants.add(grantId);
+          async deleteMany({
+            where,
+          }: {
+            where: { OR: [{ grantId: { in: string[] } }] };
+          }) {
+            for (const grantId of where.OR[0].grantId.in)
+              state.deletedGrants.add(grantId);
             return { count: state.deletedGrants.size };
           },
         },
@@ -165,4 +174,183 @@ test('valid recovery rotates the code and revokes previous sessions', async () =
   );
   assert.equal(state.sessionVersion, 1);
   assert.equal(state.activeGrants.size, 0);
+});
+
+test('recovery from a passwordless Virki account keeps the verified identity linked', async () => {
+  const state = {
+    id: 'passwordless-user',
+    email: 'passwordless@example.invalid',
+    name: 'Passwordless user',
+    passwordHash: null as string | null,
+    recoveryCodeHash: hashRecoveryCode(initialCode),
+    recoveryCodeCreatedAt: null as Date | null,
+    sessionVersion: 2,
+    trustedDeviceVersion: 0,
+    virkiIssuer: 'https://virki.test' as string | null,
+    virkiSubject: 'verified-subject' as string | null,
+  };
+  const tx = {
+    user: {
+      async updateMany({
+        where,
+        data,
+      }: {
+        where: { id: string; recoveryCodeHash: string; sessionVersion: number };
+        data: Record<string, unknown>;
+      }) {
+        if (
+          where.id !== state.id ||
+          where.recoveryCodeHash !== state.recoveryCodeHash ||
+          where.sessionVersion !== state.sessionVersion
+        )
+          return { count: 0 };
+        state.passwordHash = data.passwordHash as string;
+        state.recoveryCodeHash = data.recoveryCodeHash as string;
+        state.recoveryCodeCreatedAt = data.recoveryCodeCreatedAt as Date;
+        state.sessionVersion += (
+          data.sessionVersion as { increment: number }
+        ).increment;
+        if ('virkiIssuer' in data)
+          state.virkiIssuer = data.virkiIssuer as string | null;
+        if ('virkiSubject' in data)
+          state.virkiSubject = data.virkiSubject as string | null;
+        return { count: 1 };
+      },
+    },
+    trustedLoginDevice: {
+      async updateMany() {
+        return { count: 0 };
+      },
+    },
+    oAuthConnection: {
+      async findMany() {
+        return [];
+      },
+      async updateMany() {
+        return { count: 0 };
+      },
+    },
+    oAuthArtifact: {
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
+  };
+  const database = {
+    user: {
+      async findUnique() {
+        return { ...state };
+      },
+    },
+    async $transaction(operation: (value: unknown) => Promise<unknown>) {
+      return operation(tx);
+    },
+  } as unknown as NonNullable<Parameters<typeof recoverPasswordWithSession>[1]>;
+
+  const result = await recoverPasswordWithSession(
+    {
+      email: state.email,
+      recoveryCode: initialCode,
+      newPassword: 'RecoveredPassword123!',
+    },
+    database,
+  );
+
+  assert.equal(
+    state.passwordHash &&
+      (await comparePassword('RecoveredPassword123!', state.passwordHash)),
+    true,
+  );
+  assert.equal(state.virkiIssuer, 'https://virki.test');
+  assert.equal(state.virkiSubject, 'verified-subject');
+  assert.equal(result.user.virkiIssuer, 'https://virki.test');
+});
+
+test('an authenticated passwordless account can be deleted without a nonexistent local password', async () => {
+  let deleted = false;
+  const tx = {
+    user: {
+      async findUnique() {
+        return { passwordHash: null, sessionVersion: 3 };
+      },
+      async updateMany() {
+        return { count: 1 };
+      },
+      async delete() {
+        deleted = true;
+        return {};
+      },
+    },
+    oAuthConnection: {
+      async findMany() {
+        return [];
+      },
+    },
+    oAuthArtifact: {
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
+    piggyTransaction: {
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
+    assetTransaction: {
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
+    entryReceipt: {
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
+    salaryVersion: {
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
+    salaryHold: {
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
+    expensePayment: {
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
+    expenseSplit: {
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
+  } as unknown as Parameters<typeof deleteAccountInTransaction>[2];
+
+  await deleteAccountInTransaction('passwordless-user', '', tx);
+
+  assert.equal(deleted, true);
+});
+
+test('a local account still needs its current password before deletion', async () => {
+  const tx = {
+    user: {
+      async findUnique() {
+        return {
+          passwordHash: 'existing-local-password-hash',
+          sessionVersion: 3,
+        };
+      },
+    },
+  } as unknown as Parameters<typeof deleteAccountInTransaction>[2];
+
+  await assert.rejects(
+    deleteAccountInTransaction('local-user', undefined, tx),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.status, 403);
+      return true;
+    },
+  );
 });

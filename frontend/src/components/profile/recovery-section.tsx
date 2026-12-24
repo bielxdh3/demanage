@@ -20,10 +20,14 @@ import { getApiErrorMessage } from '@/lib/api-error';
 import { useAuthStore } from '@/stores/auth-store';
 
 type RecoverySectionProps = {
+  hasLocalPassword: boolean;
   hasRecoveryCode: boolean;
 };
 
-export function RecoverySection({ hasRecoveryCode }: RecoverySectionProps) {
+export function RecoverySection({
+  hasLocalPassword,
+  hasRecoveryCode,
+}: RecoverySectionProps) {
   const generateRecoveryCode = useAuthStore(
     (state) => state.generateRecoveryCode,
   );
@@ -42,7 +46,9 @@ export function RecoverySection({ hasRecoveryCode }: RecoverySectionProps) {
     setGenerating(true);
 
     try {
-      const code = await generateRecoveryCode(currentPassword);
+      const code = await generateRecoveryCode(
+        hasLocalPassword ? currentPassword : undefined,
+      );
       setRecoveryCode(code);
       closeDialog();
       toast.success(
@@ -69,8 +75,12 @@ export function RecoverySection({ hasRecoveryCode }: RecoverySectionProps) {
               <h2 className='text-lg font-medium'>Recuperação de senha</h2>
               <p className='text-sm text-muted-foreground'>
                 {hasRecoveryCode
-                  ? 'Você já possui um código offline. Gere outro apenas se perdeu o atual.'
-                  : 'Gere um código offline para recuperar sua conta sem e-mail ou SMS.'}
+                  ? hasLocalPassword
+                    ? 'Você já possui um código offline. Gere outro apenas se perdeu o atual.'
+                    : 'Use o código na tela Esqueci minha senha para definir uma senha local depois.'
+                  : hasLocalPassword
+                    ? 'Gere um código offline para recuperar sua conta sem e-mail ou SMS.'
+                    : 'Gere um código offline para recuperar sua conta ou definir uma senha local depois.'}
               </p>
             </div>
           </div>
@@ -102,23 +112,31 @@ export function RecoverySection({ hasRecoveryCode }: RecoverySectionProps) {
       >
         <DialogContent className='rounded-xl sm:max-w-sm'>
           <DialogHeader>
-            <DialogTitle>Confirme sua senha</DialogTitle>
+            <DialogTitle>
+              {hasLocalPassword
+                ? 'Confirme sua senha'
+                : 'Gerar código de recuperação'}
+            </DialogTitle>
             <DialogDescription>
-              Digite sua senha atual para gerar um novo código de recuperação.
+              {hasLocalPassword
+                ? 'Digite sua senha atual para gerar um novo código de recuperação.'
+                : 'Sua sessão autenticada pelo Virki confirma esta ação.'}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleGenerate} className='space-y-4'>
-            <div className='space-y-2'>
-              <Label htmlFor='recovery-current-password'>Senha atual</Label>
-              <Input
-                id='recovery-current-password'
-                type='password'
-                autoComplete='current-password'
-                value={currentPassword}
-                onChange={(event) => setCurrentPassword(event.target.value)}
-                required
-              />
-            </div>
+            {hasLocalPassword ? (
+              <div className='space-y-2'>
+                <Label htmlFor='recovery-current-password'>Senha atual</Label>
+                <Input
+                  id='recovery-current-password'
+                  type='password'
+                  autoComplete='current-password'
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  required
+                />
+              </div>
+            ) : null}
             <DialogFooter>
               <Button
                 type='button'
@@ -128,7 +146,10 @@ export function RecoverySection({ hasRecoveryCode }: RecoverySectionProps) {
               >
                 Cancelar
               </Button>
-              <Button type='submit' disabled={generating}>
+              <Button
+                type='submit'
+                disabled={generating || (hasLocalPassword && !currentPassword)}
+              >
                 {generating ? <Spinner data-icon='inline-start' /> : null}
                 Gerar código
               </Button>

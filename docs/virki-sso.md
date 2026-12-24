@@ -22,6 +22,10 @@ VIRKI_REDIRECT_URI="https://api.example.test/auth/virki/callback"
 # Opcional: exibe a opção Google somente com o cliente OIDC acima completo.
 # Habilite depois de configurar o Google no Virki.
 # VIRKI_GOOGLE_HINT=true
+
+# Opcional: cria contas para identidades Virki novas com e-mail verificado.
+# Desligado por padrão; somente o valor exato "true" habilita o cadastro.
+# VIRKI_AUTO_SIGNUP=true
 ```
 
 No Hub do Virki, registre uma conexão confidencial para o deManage, com a
@@ -34,8 +38,16 @@ login também mostra **Entrar com Google (via Virki)**. Esse botão inicia o
 mesmo fluxo OIDC e acrescenta `idp_hint=google` à solicitação de autorização;
 **Entrar com Virki** continua iniciando o login normal. O hint apenas pede ao
 Virki que escolha o Google: os fatores exigidos pelo Virki, a concessão de
-acesso e o vínculo da conta no Perfil continuam obrigatórios. Um e-mail
-coincidente não cria vínculo automaticamente.
+acesso e o vínculo da conta no Perfil continuam obrigatórios para contas já
+cadastradas. O cadastro automático de contas novas é controlado separadamente
+por `VIRKI_AUTO_SIGNUP`.
+
+Com `VIRKI_AUTO_SIGNUP` ausente ou diferente de `true`, um `sub` novo não cria
+conta. Quando o operador define exatamente `VIRKI_AUTO_SIGNUP=true`, o callback
+cria uma conta sem senha local somente se o ID token tiver e-mail verificado e
+esse e-mail ainda não existir no deManage. O cadastro grava o par `iss` + `sub`
+validado e entra na conta criada. O Google continua sendo escolhido pelo Virki;
+o deManage não se conecta diretamente ao Google.
 
 Se o Google estiver desligado no Virki, o hint não for reconhecido ou houver
 erro, o Virki apresenta o login normal e preserva o retorno da interação OIDC.
@@ -55,18 +67,27 @@ tokens que não usem ES256 e emissores que não anunciem PKCE S256.
 
 O identificador de conta é o par `iss` + `sub` validado pelo Virki. Um par já
 vinculado entra na conta correspondente e recebe o mesmo cookie JWT httpOnly do
-login por senha. Um `sub` igual vindo de outro issuer não autentica a conta. O
-deManage não cria contas novas durante o callback.
+login por senha. Um `sub` igual vindo de outro issuer não autentica a conta.
+Contas novas criadas pelo cadastro automático começam sem senha local.
 
 Um `sub` desconhecido não autentica nem altera uma conta, mesmo quando o Virki
-retorna um e-mail verificado que coincide com um cadastro. Nesse caso a tela
-pode sugerir a conta existente; a pessoa deve entrar com a senha local e
+retorna um e-mail verificado que já coincide com um cadastro. Nesse caso a
+tela sugere a conta existente; a pessoa deve entrar com a senha local e
 confirmar o vínculo em Perfil, informando novamente a senha atual. O vínculo é
 gravado somente se o `sub` ainda estiver livre e a sessão local não tiver sido
-revogada.
+revogada. E-mail do Virki nunca vincula automaticamente uma conta existente.
 
-Recuperar a senha com o código de recuperação remove o vínculo com o Virki,
-junto com as sessões e autorizações anteriores. Vincule novamente em Perfil.
+Uma conta sem senha local pode gerar um código de recuperação pela sessão
+autenticada do Virki. Na tela **Esqueci minha senha**, esse código permite
+definir a primeira senha local; esse primeiro uso mantém o vínculo verificado
+com o Virki. A conta então pode usar login por senha e cadastrar dispositivos
+confiáveis. Para contas que já tinham senha, recuperar a senha remove o vínculo
+com o Virki, junto com as sessões e autorizações anteriores; vincule novamente
+em Perfil.
+
+A exclusão de uma conta sem senha local pede uma sessão autenticada do Virki e
+a confirmação digitando `EXCLUIR`. Dispositivos confiáveis continuam exigindo
+uma senha local e não podem ser cadastrados antes de defini-la.
 
 ## Estado, PKCE e tokens
 
