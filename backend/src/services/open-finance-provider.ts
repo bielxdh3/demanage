@@ -48,7 +48,12 @@ type EvaluatedProviderTransaction = {
 const REVIEW_TTL_MS = 10 * 60 * 1000;
 const reviewedSnapshots = new Map<
   string,
-  { snapshot: PluggySnapshot; syncedAt: Date; expiresAt: number }
+  {
+    snapshot: PluggySnapshot;
+    syncedAt: Date;
+    expiresAt: number;
+    queryGeneration: number;
+  }
 >();
 const snapshotQueryGenerations = new Map<string, number>();
 
@@ -218,6 +223,7 @@ export async function getPluggyProviderPreview(
   let snapshotQueryGeneration: number | undefined;
   if (validReviewed) {
     ({ snapshot, syncedAt } = validReviewed);
+    snapshotQueryGeneration = validReviewed.queryGeneration;
   } else {
     let client: ReturnType<typeof pluggyClientFromEnv>;
     try {
@@ -260,13 +266,20 @@ export async function getPluggyProviderPreview(
           snapshot,
           syncedAt,
           expiresAt: syncedAt.getTime() + REVIEW_TTL_MS,
+          queryGeneration: snapshotQueryGeneration,
         });
       },
       {},
       database,
     );
   }
-  return createPluggyProviderPreview(userId, snapshot, database, syncedAt);
+  return createPluggyProviderPreview(
+    userId,
+    snapshot,
+    database,
+    syncedAt,
+    snapshotQueryGeneration,
+  );
 }
 
 export function getPluggyProviderStatus(userId: string) {
@@ -435,6 +448,7 @@ export async function createPluggyProviderPreview(
   database: typeof prisma = prisma,
   /** When the bank was queried; a held snapshot keeps its original time. */
   syncedAt = new Date(),
+  snapshotQueryGeneration?: number,
 ) {
   const billAmountsCents = billAmountsOf(
     snapshot.bills.flatMap(({ records }) => records),
@@ -454,6 +468,11 @@ export async function createPluggyProviderPreview(
         if (currentItem && currentItem.userId !== userId) {
           throw conflict('Este item já está vinculado a outro usuário');
         }
+        // A cached preview can finish after a newer query became current.
+        const isCurrentSnapshot =
+          snapshotQueryGeneration === undefined ||
+          reviewedSnapshots.get(userId)?.queryGeneration ===
+            snapshotQueryGeneration;
         await tx.openFinanceProviderItem.upsert({
           where: { providerItemId: snapshot.itemId },
           create: {
@@ -461,7 +480,7 @@ export async function createPluggyProviderPreview(
             providerItemId: snapshot.itemId,
             lastSyncedAt: syncedAt,
           },
-          update: { lastSyncedAt: syncedAt },
+          update: isCurrentSnapshot ? { lastSyncedAt: syncedAt } : {},
         });
         for (const account of snapshot.accounts) {
           const mapping = await tx.openFinanceProviderAccount.upsert({
@@ -477,7 +496,7 @@ export async function createPluggyProviderPreview(
               providerAccountId: account.id,
               accountType: account.type,
             },
-            update: { accountType: account.type },
+            update: isCurrentSnapshot ? { accountType: account.type } : {},
             select: {
               userId: true,
               providerItemId: true,
@@ -755,6 +774,7 @@ export async function importPluggyTransaction(
     reviewedForConfirmation.snapshot,
     prisma,
     reviewedForConfirmation.syncedAt,
+    reviewedForConfirmation.queryGeneration,
   );
   const transaction = preview.transactions.find(
     (row) => row.providerImportKey === providerImportKey,

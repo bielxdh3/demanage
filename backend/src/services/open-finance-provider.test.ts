@@ -150,6 +150,22 @@ function fakeDatabase(
   const auditIds = new Set<string>();
   const events: string[] = [];
   let insertNumber = 0;
+  let providerItem: {
+    userId: string;
+    providerItemId: string;
+    lastSyncedAt: Date;
+  } | null = null;
+  const providerAccounts = new Map<
+    string,
+    {
+      userId: string;
+      providerItemId: string;
+      providerAccountId: string;
+      accountType: string;
+      cardId: string | null;
+    }
+  >();
+  const findProviderItem = async () => providerItem;
   const selected = (args: unknown, kind: LedgerRow['kind']) => {
     const where = (args as { where: Record<string, unknown> }).where;
     const clauses = Array.isArray(where.OR) ? where.OR : [];
@@ -265,24 +281,42 @@ function fakeDatabase(
     expense: { findMany: (args: unknown) => selected(args, 'expense') },
     entry: { findMany: (args: unknown) => selected(args, 'entry') },
     openFinanceProviderItem: {
-      findUnique: async () => null,
-      upsert: async () => ({}),
+      findUnique: findProviderItem,
+      upsert: async (args: {
+        create: {
+          userId: string;
+          providerItemId: string;
+          lastSyncedAt: Date;
+        };
+        update: { lastSyncedAt?: Date };
+      }) => {
+        providerItem ??= { ...args.create };
+        Object.assign(providerItem, args.update);
+        return providerItem;
+      },
     },
     openFinanceProviderAccount: {
       upsert: async (args: {
-        create: { accountType: string; providerAccountId: string };
+        create: {
+          accountType: string;
+          providerAccountId: string;
+          providerItemId: string;
+          userId: string;
+        };
+        update: { accountType?: string };
       }) => {
         events.push('provider-account-write');
-        return {
-          userId: 'synthetic-user',
-          providerItemId: 'synthetic-item',
-          providerAccountId: args.create.providerAccountId,
-          accountType: args.create.accountType,
+        const accountId = args.create.providerAccountId;
+        const mapping = providerAccounts.get(accountId) ?? {
+          ...args.create,
           cardId:
             cardId !== null && typeof cardId === 'object'
-              ? (cardId[args.create.providerAccountId] ?? null)
+              ? (cardId[accountId] ?? null)
               : cardId,
         };
+        Object.assign(mapping, args.update);
+        providerAccounts.set(accountId, mapping);
+        return mapping;
       },
     },
     openFinanceImportAudit: {
@@ -307,10 +341,14 @@ function fakeDatabase(
   return {
     auditIds,
     events,
+    get providerItem() {
+      return providerItem;
+    },
+    providerAccounts,
     database: {
       expense: { findMany: (args: unknown) => selected(args, 'expense') },
       entry: { findMany: (args: unknown) => selected(args, 'entry') },
-      openFinanceProviderItem: { findUnique: async () => null },
+      openFinanceProviderItem: { findUnique: findProviderItem },
       $transaction: (run: (client: typeof tx) => Promise<unknown>) => run(tx),
     } as never,
   };
@@ -862,6 +900,7 @@ test(
           refresh?: boolean,
           database?: unknown,
         ) => Promise<{
+          syncedAt: string;
           transactions: Array<{ id: string; amount: string }>;
         }>;
       };
@@ -872,6 +911,7 @@ test(
     const userId = 'synthetic-user';
     const itemId = 'synthetic-item';
     let amount = 12.34;
+    let accountTypes: string[] = [];
     let holdTransactions = false;
     let blockedTransactions = 0;
     const deferred = () => {
@@ -881,7 +921,7 @@ test(
       });
       return { promise, resolve };
     };
-    let transactionGate = deferred();
+    let transactionGates: Array<ReturnType<typeof deferred>> = [];
     let firstBlockedTransaction = deferred();
     let secondBlockedTransaction = deferred();
     let responseAmounts: number[] = [];
@@ -898,13 +938,16 @@ test(
           blockedTransactions += 1;
           if (blockedTransactions === 1) firstBlockedTransaction.resolve();
           if (blockedTransactions === 2) secondBlockedTransaction.resolve();
-          await transactionGate.promise;
+          await transactionGates[blockedTransactions - 1]?.promise;
         }
         return baseDatabase.$transaction(run);
       },
     };
     let refreshRequest:
-      | Promise<{ transactions: Array<{ id: string; amount: string }> }>
+      | Promise<{
+          syncedAt: string;
+          transactions: Array<{ id: string; amount: string }>;
+        }>
       | undefined;
     let previewDuringRefresh:
       | Promise<{ transactions: Array<{ id: string; amount: string }> }>
@@ -927,9 +970,17 @@ test(
           return Response.json({ apiKey: 'synthetic-key' });
         if (pathname === '/accounts') {
           return Response.json({
-            results: [{ id: 'synthetic-account', type: 'BANK' }],
+            results: [
+              {
+                id: 'synthetic-account',
+                type: accountTypes.shift() ?? 'BANK',
+              },
+            ],
             totalPages: 1,
           });
+        }
+        if (pathname === '/bills') {
+          return Response.json({ results: [], totalPages: 1 });
         }
         const snapshotAmount = responseAmounts.shift() ?? amount;
         return Response.json({
@@ -951,8 +1002,15 @@ test(
       const initial = await getPreview(userId, false, database);
       assert.equal(initial.transactions[0]?.amount, '-12.34');
 
+      const initialSyncedAt = fake.providerItem?.lastSyncedAt;
+      assert.ok(initialSyncedAt);
+      await new Promise((resolve) => setTimeout(resolve, 5));
       amount = 15.99;
+      accountTypes = ['CREDIT'];
       holdTransactions = true;
+      const refreshCacheGate = deferred();
+      const cachedPreviewGate = deferred();
+      transactionGates = [refreshCacheGate, cachedPreviewGate];
       refreshRequest = getPreview(userId, true, database);
       await firstBlockedTransaction.promise;
 
@@ -960,21 +1018,41 @@ test(
       await secondBlockedTransaction.promise;
 
       holdTransactions = false;
-      transactionGate.resolve();
-      const [refreshed, duringRefresh] = await Promise.all([
-        refreshRequest,
-        previewDuringRefresh,
-      ]);
+      refreshCacheGate.resolve();
+      const refreshed = await refreshRequest;
+      assert.ok(fake.providerItem?.lastSyncedAt);
+      assert.ok(fake.providerItem.lastSyncedAt > initialSyncedAt);
+      assert.equal(
+        fake.providerItem.lastSyncedAt.toISOString(),
+        refreshed.syncedAt,
+      );
+      assert.equal(
+        fake.providerAccounts.get('synthetic-account')?.accountType,
+        'CREDIT',
+      );
+
+      cachedPreviewGate.resolve();
+      assert.ok(previewDuringRefresh);
+      const duringRefresh = await previewDuringRefresh;
       assert.equal(
         duringRefresh.transactions[0]?.amount,
         '-12.34',
         'a provider response waiting for the user lock is not yet the reviewed snapshot',
       );
       assert.equal(refreshed.transactions[0]?.amount, '-15.99');
+      assert.equal(
+        fake.providerItem.lastSyncedAt.toISOString(),
+        refreshed.syncedAt,
+      );
+      assert.equal(
+        fake.providerAccounts.get('synthetic-account')?.accountType,
+        'CREDIT',
+      );
 
       responseAmounts = [12.34, 18.76];
+      accountTypes = [];
       blockedTransactions = 0;
-      transactionGate = deferred();
+      transactionGates = [deferred()];
       firstBlockedTransaction = deferred();
       secondBlockedTransaction = deferred();
       holdTransactions = true;
@@ -984,7 +1062,7 @@ test(
       holdTransactions = false;
       const newerRefresh = await getPreview(userId, true, database);
       assert.equal(newerRefresh.transactions[0]?.amount, '-18.76');
-      transactionGate.resolve();
+      transactionGates[0]?.resolve();
       assert.ok(olderRefreshRequest);
       await assert.rejects(olderRefreshRequest, /consulta mais recente/);
 
@@ -996,7 +1074,7 @@ test(
       );
     } finally {
       holdTransactions = false;
-      transactionGate.resolve();
+      transactionGates.forEach(({ resolve }) => resolve());
       await Promise.allSettled(
         [refreshRequest, previewDuringRefresh, olderRefreshRequest].filter(
           (request): request is NonNullable<typeof request> => Boolean(request),
