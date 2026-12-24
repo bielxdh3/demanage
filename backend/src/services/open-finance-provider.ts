@@ -154,8 +154,12 @@ function itemFields(item: PluggySnapshot['item']) {
       ? { consentExpiresAt: new Date(item.consentExpiresAt) }
       : {}),
     consentCheckedAt: new Date(item.checkedAt),
-    resourcesPendingAuthorization:
-      item.hasResourcesPendingAuthorization ?? null,
+    // Null means the provider has not listed the resources: keep what it last said.
+    ...(typeof item.hasResourcesPendingAuthorization === 'boolean'
+      ? {
+          resourcesPendingAuthorization: item.hasResourcesPendingAuthorization,
+        }
+      : {}),
   };
 }
 

@@ -976,6 +976,7 @@ test('expired consent checks keep the original dateFrom through renewal', async 
     const confirmedExpiry = new Date(clock + 5_000).toISOString();
     let itemsDown = false;
     let financialCalls = 0;
+    let pendingFlag: boolean | undefined = true;
     const flaky = createPluggyClient({
       clientId: 'synthetic-client',
       clientSecret: 'synthetic-secret',
@@ -989,7 +990,7 @@ test('expired consent checks keep the original dateFrom through renewal', async 
           return Response.json({
             status: 'UPDATED',
             consentExpiresAt: confirmedExpiry,
-            hasResourcesPendingAuthorization: true,
+            hasResourcesPendingAuthorization: pendingFlag,
           });
         }
         if (!pathname.startsWith('/items/')) financialCalls += 1;
@@ -1016,6 +1017,24 @@ test('expired consent checks keep the original dateFrom through renewal', async 
     );
     assert.equal(item.lastSyncedAt?.getTime(), cursor);
     assert.equal(item.pendingCount, 1);
+
+    item.lastAttemptAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    item.lastError = null;
+    pendingFlag = undefined;
+    assert.deepEqual(await readFlaky(), failed);
+    assert.equal(
+      (await getProviderConnection(userId)).hasResourcesPendingAuthorization,
+      true,
+    );
+
+    item.lastAttemptAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    item.lastError = null;
+    pendingFlag = false;
+    assert.deepEqual(await readFlaky(), failed);
+    assert.equal(
+      (await getProviderConnection(userId)).hasResourcesPendingAuthorization,
+      false,
+    );
 
     item.lastAttemptAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
     item.lastError = null;
