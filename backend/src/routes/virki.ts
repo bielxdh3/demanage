@@ -94,11 +94,15 @@ function redirectToLogin(res: Response, params: Record<string, string> = {}) {
 export function virkiResultUrl(
   result:
     | { kind: 'login' }
+    | { kind: 'signup-rejected' }
     | { kind: 'linked' }
     | { kind: 'unlinked'; emailMatch: boolean },
 ) {
   if (result.kind === 'linked') {
     return frontEndUrl('/perfil', { virki: 'vinculada' });
+  }
+  if (result.kind === 'signup-rejected') {
+    return frontEndUrl('/login', { virki: 'cadastro-nao-confirmado' });
   }
   if (result.kind === 'login') {
     // A tela de login libera o bloqueio de um logout local anterior.

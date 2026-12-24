@@ -63,6 +63,8 @@ export function LoginPage() {
         : virkiAutoSignupEnabled
           ? 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova pelo Google, use Cadastrar com Google na tela Criar conta.'
           : 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova, use Criar conta.'
+      : virkiResult === 'cadastro-nao-confirmado'
+        ? 'O Virki não confirmou um login com Google e um e-mail verificado. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha, ou confirme o Google no Virki antes de tentar novamente.'
       : virkiResult === 'erro'
         ? 'Não foi possível concluir a entrada com Virki. Tente novamente ou use e-mail e senha.'
         : null;

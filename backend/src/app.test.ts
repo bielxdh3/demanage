@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 
 import { createApp } from './app';
+import { virkiResultUrl } from './routes/virki';
 
 async function withServer(
   run: (
@@ -96,6 +97,12 @@ test('Google signup start fails closed unless both operator flags are enabled', 
       else process.env[key] = value;
     });
   }
+});
+
+test('a rejected Google signup has a distinct callback result', () => {
+  const target = new URL(virkiResultUrl({ kind: 'signup-rejected' }));
+
+  assert.equal(target.searchParams.get('virki'), 'cadastro-nao-confirmado');
 });
 
 test('createApp serves health without listening on its own', async () => {

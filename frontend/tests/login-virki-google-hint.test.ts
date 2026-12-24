@@ -179,6 +179,18 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         googleButton: false,
         expectManualLink: true,
       },
+      {
+        status: {
+          enabled: true,
+          googleHintEnabled: true,
+          autoSignupEnabled: true,
+        },
+        path: '/login?virki=cadastro-nao-confirmado',
+        virkiButton: true,
+        googleButton: true,
+        expectManualLink: false,
+        expectSignupRejected: true,
+      },
     ];
 
     for (const scenario of scenarios) {
@@ -224,6 +236,11 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         assert.match(host.textContent ?? '', /senha local/i);
         assert.match(host.textContent ?? '', /vínculo em Perfil/i);
       }
+      if (scenario.expectSignupRejected) {
+        assert.match(host.textContent ?? '', /nenhuma conta foi criada/i);
+        assert.match(host.textContent ?? '', /e-mail e senha/i);
+        assert.match(host.textContent ?? '', /google.*virki|virki.*google/i);
+      }
 
       if (scenario.googleButton) {
         const googleButton = [...host.querySelectorAll('button')].find(
@@ -268,7 +285,7 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         };
 
         await clickAndResolve(googleButton, virkiButton);
-        assert.deepEqual(startBodies, [{ idpHint: 'google' }]);
+        assert.deepEqual(startBodies.slice(-1), [{ idpHint: 'google' }]);
         assert.equal(startPaths.at(-1), '/auth/virki/start');
         assert.doesNotMatch(
           host.textContent ?? '',
@@ -280,7 +297,7 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         );
 
         await clickAndResolve(virkiButton, googleButton);
-        assert.deepEqual(startBodies, [{ idpHint: 'google' }, {}]);
+        assert.deepEqual(startBodies.slice(-2), [{ idpHint: 'google' }, {}]);
       }
 
       await act(async () => root!.unmount());

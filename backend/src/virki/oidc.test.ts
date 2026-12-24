@@ -492,7 +492,7 @@ test('does not create an account when a new Virki subject has no verified email'
       flow.binding,
     );
 
-    assert.deepEqual(result, { kind: 'unlinked', emailMatch: false });
+    assert.deepEqual(result, { kind: 'signup-rejected' });
     assert.equal(userStore.createdAccounts.length, 0);
   }
 });
@@ -510,7 +510,7 @@ test('keeps signup disabled by default for a verified Google identity', async ()
     flow.binding,
   );
 
-  assert.deepEqual(result, { kind: 'unlinked', emailMatch: false });
+  assert.deepEqual(result, { kind: 'signup-rejected' });
   assert.equal(userStore.createdAccounts.length, 0);
 });
 
@@ -532,10 +532,22 @@ test('a normal Virki login cannot create an account even when the signed IdP is 
 });
 
 test('signup requires the signed virki_idp claim to be exactly google', async (t) => {
-  const cases: Array<{ name: string; virkiIdp?: string; creates: boolean }> = [
-    { name: 'claim absent', creates: false },
-    { name: 'another identity provider', virkiIdp: 'virki', creates: false },
-    { name: 'Google identity provider', virkiIdp: 'google', creates: true },
+  const cases: Array<{
+    name: string;
+    virkiIdp?: string;
+    expectedKind: 'signup-rejected' | 'login';
+  }> = [
+    { name: 'claim absent', expectedKind: 'signup-rejected' },
+    {
+      name: 'another identity provider',
+      virkiIdp: 'virki',
+      expectedKind: 'signup-rejected',
+    },
+    {
+      name: 'Google identity provider',
+      virkiIdp: 'google',
+      expectedKind: 'login',
+    },
   ];
 
   for (const scenario of cases) {
@@ -553,8 +565,11 @@ test('signup requires the signed virki_idp claim to be exactly google', async (t
         flow.binding,
       );
 
-      assert.equal(result.kind === 'login', scenario.creates);
-      assert.equal(userStore.createdAccounts.length, scenario.creates ? 1 : 0);
+      assert.equal(result.kind, scenario.expectedKind);
+      assert.equal(
+        userStore.createdAccounts.length,
+        scenario.expectedKind === 'login' ? 1 : 0,
+      );
     });
   }
 });

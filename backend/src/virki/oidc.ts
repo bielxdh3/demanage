@@ -52,6 +52,7 @@ export interface VirkiUserStore {
 export type VirkiCallbackResult =
   | { kind: 'login'; user: VirkiAccount }
   | { kind: 'unlinked'; emailMatch: boolean }
+  | { kind: 'signup-rejected' }
   | { kind: 'linked'; user: VirkiAccount };
 
 export class VirkiOidcError extends Error {
@@ -339,14 +340,11 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
         if (linkedUser) return { kind: 'login', user: linkedUser };
         return { kind: 'unlinked', emailMatch };
       }
-      if (
-        flow.mode !== 'signup' ||
-        !deps.autoSignup ||
-        identity.virkiIdp !== 'google' ||
-        !identity.email
-      ) {
+      if (flow.mode !== 'signup') {
         return { kind: 'unlinked', emailMatch: false };
       }
+      if (!deps.autoSignup || identity.virkiIdp !== 'google' || !identity.email)
+        return { kind: 'signup-rejected' };
 
       const created = await deps.users.createPasswordlessAccount({
         name:
