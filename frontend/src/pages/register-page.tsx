@@ -16,13 +16,16 @@ import {
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
+import { api } from '@/lib/api';
 import { getApiErrorMessage, getApiErrorStatus } from '@/lib/api-error';
-import { useAuthStore } from '@/stores/auth-store';
+import { markVirkiLoginStarted, useAuthStore } from '@/stores/auth-store';
 
 export function RegisterPage() {
   const navigate = useNavigate();
   const register = useAuthStore((state) => state.register);
-  const acknowledgeRecoveryCode = useAuthStore((state) => state.acknowledgeRecoveryCode);
+  const acknowledgeRecoveryCode = useAuthStore(
+    (state) => state.acknowledgeRecoveryCode,
+  );
   const fetchMe = useAuthStore((state) => state.fetchMe);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const isLoading = useAuthStore((state) => state.isLoading);
@@ -32,6 +35,8 @@ export function RegisterPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [virkiSignupEnabled, setVirkiSignupEnabled] = useState(false);
+  const [virkiStarting, setVirkiStarting] = useState(false);
   const recoveryCode = useAuthStore((state) => state.pendingRecoveryCode);
   const [error, setError] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -42,6 +47,29 @@ export function RegisterPage() {
   useEffect(() => {
     void fetchMe();
   }, [fetchMe]);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .get<{
+        enabled: boolean;
+        googleHintEnabled: boolean;
+        autoSignupEnabled: boolean;
+      }>('/auth/virki/status')
+      .then(({ data }) => {
+        if (active) {
+          setVirkiSignupEnabled(
+            data.enabled && data.googleHintEnabled && data.autoSignupEnabled,
+          );
+        }
+      })
+      .catch(() => {
+        if (active) setVirkiSignupEnabled(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   if (isLoading) return <AuthLoading />;
 
@@ -82,6 +110,28 @@ export function RegisterPage() {
       toast.error(message);
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleVirkiSignup() {
+    setError(null);
+    setVirkiStarting(true);
+    try {
+      const { data } = await api.post<{ authorizationUrl: string }>(
+        '/auth/virki/signup/start',
+        {},
+      );
+      markVirkiLoginStarted();
+      window.location.assign(data.authorizationUrl);
+    } catch (err) {
+      const message = getApiErrorMessage(
+        err,
+        'Não foi possível iniciar o cadastro com Google',
+      );
+      setError(message);
+      toast.error(message);
+    } finally {
+      setVirkiStarting(false);
     }
   }
 
@@ -127,6 +177,25 @@ export function RegisterPage() {
     >
       <form onSubmit={handleSubmit}>
         <FieldGroup>
+          {virkiSignupEnabled ? (
+            <>
+              <Button
+                type='button'
+                variant='outline'
+                className='w-full'
+                disabled={submitting || virkiStarting}
+                aria-busy={virkiStarting}
+                onClick={() => void handleVirkiSignup()}
+              >
+                {virkiStarting ? <Spinner data-icon='inline-start' /> : null}
+                Cadastrar com Google (via Virki)
+              </Button>
+              <FieldDescription>
+                Use um e-mail verificado no Google; o Virki precisa confirmar a
+                origem do login.
+              </FieldDescription>
+            </>
+          ) : null}
           {error ? (
             <p role='alert' className='text-sm text-destructive'>
               {error}
@@ -176,7 +245,11 @@ export function RegisterPage() {
               setConfirmPasswordError(null);
             }}
           />
-          <Button type='submit' className='w-full' disabled={submitting}>
+          <Button
+            type='submit'
+            className='w-full'
+            disabled={submitting || virkiStarting}
+          >
             {submitting ? <Spinner data-icon='inline-start' /> : null}
             Criar conta
           </Button>

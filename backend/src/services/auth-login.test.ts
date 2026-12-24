@@ -59,3 +59,24 @@ test('missing and existing-email wrong passwords both run comparable bcrypt work
   );
   assert.equal(user.id, 'unit-user');
 });
+
+test('an account without a local password cannot use password login', async () => {
+  const store = {
+    findUnique: async () => ({
+      id: 'virki-only-user',
+      email: 'virki-only@example.invalid',
+      passwordHash: null,
+      sessionVersion: 0,
+    }),
+  } as unknown as Parameters<typeof authenticate>[2];
+
+  await assert.rejects(
+    authenticate('virki-only@example.invalid', 'AnyPassword123!', store),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.status, 401);
+      assert.equal(error.message, 'E-mail ou senha inválidos');
+      return true;
+    },
+  );
+});

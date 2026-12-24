@@ -35,6 +35,8 @@ type TokenClaims = {
   sub?: string;
   email?: string;
   email_verified?: boolean;
+  name?: string;
+  virki_idp?: string;
   nonce?: string;
   iss?: string;
   aud?: string | string[];
@@ -184,6 +186,13 @@ class MemoryFlowStore implements VirkiFlowStore {
 }
 
 class MemoryUserStore implements VirkiUserStore {
+  readonly createdAccounts: Array<{
+    name: string;
+    email: string;
+    issuer: string;
+    subject: string;
+  }> = [];
+
   constructor(readonly users: VirkiAccount[]) {}
 
   async findByVirkiIdentity(issuer: string, subject: string) {
@@ -198,6 +207,24 @@ class MemoryUserStore implements VirkiUserStore {
     return this.users.some(
       (user) => user.email.toLowerCase() === email.toLowerCase(),
     );
+  }
+
+  async createPasswordlessAccount(input: {
+    name: string;
+    email: string;
+    issuer: string;
+    subject: string;
+  }) {
+    this.createdAccounts.push(input);
+    const user = account({
+      id: `created-user-${this.createdAccounts.length}`,
+      name: input.name,
+      email: input.email,
+      virkiIssuer: input.issuer,
+      virkiSubject: input.subject,
+    });
+    this.users.push(user);
+    return user;
   }
 
   async linkVirkiIdentity(
@@ -235,22 +262,33 @@ function account(overrides: Partial<VirkiAccount> = {}): VirkiAccount {
   };
 }
 
-function setup(users: VirkiAccount[] = [], issuerConfig = config) {
+function setup(
+  users: VirkiAccount[] = [],
+  issuerConfig = config,
+  autoSignup = false,
+) {
   const issuer = new SimulatedVirkiIssuer(issuerConfig);
   const store = new MemoryFlowStore();
   const userStore = new MemoryUserStore(users);
-  const service = createVirkiOidcService({
+  const dependencies = {
     config: issuerConfig,
     fetch: issuer.fetch,
     flows: store,
     users: userStore,
-  });
+    autoSignup,
+  };
+  const service = createVirkiOidcService(dependencies);
   return { issuer, service, userStore };
 }
 
 async function startLogin(service: ReturnType<typeof createVirkiOidcService>) {
   const binding = 'browser-preauth-value';
   return { ...(await service.beginLogin(binding)), binding };
+}
+
+async function startSignup(service: ReturnType<typeof createVirkiOidcService>) {
+  const binding = 'browser-preauth-value';
+  return { ...(await service.beginSignup(binding)), binding };
 }
 
 function callbackFor(state: string, code: string) {
@@ -383,7 +421,7 @@ test('rejects a reused authorization code even when a new state is valid', async
 
 test('does not auto-link an unlinked Virki subject to an email match', async () => {
   const user = account();
-  const { issuer, service } = setup([user]);
+  const { issuer, service, userStore } = setup([user], config, true);
   const flow = await startLogin(service);
   issuer.issueCode(flow.authorizationUrl, 'unlinked-code', {
     sub: 'new-virki-subject',
@@ -398,6 +436,264 @@ test('does not auto-link an unlinked Virki subject to an email match', async () 
 
   assert.deepEqual(result, { kind: 'unlinked', emailMatch: true });
   assert.equal(user.virkiSubject, null);
+  assert.equal(userStore.createdAccounts.length, 0);
+});
+
+test('creates an account only from the explicit signup flow with a signed Google IdP claim', async () => {
+  const { issuer, service, userStore } = setup([], config, true);
+  const flow = await startSignup(service);
+  issuer.issueCode(flow.authorizationUrl, 'auto-signup-code', {
+    sub: 'new-virki-subject',
+    email: '  nova@example.test  ',
+    email_verified: true,
+    name: 'Nova Pessoa',
+    virki_idp: 'google',
+  });
+
+  assert.equal(
+    new URL(flow.authorizationUrl).searchParams.get('idp_hint'),
+    'google',
+  );
+
+  const result = await service.completeCallback(
+    callbackFor(flow.state, 'auto-signup-code'),
+    flow.binding,
+  );
+
+  assert.equal(result.kind, 'login');
+  assert.equal(userStore.createdAccounts.length, 1);
+  assert.deepEqual(userStore.createdAccounts[0], {
+    name: 'Nova Pessoa',
+    email: 'nova@example.test',
+    issuer: config.issuer,
+    subject: 'new-virki-subject',
+  });
+  assert.equal(userStore.users[0]?.virkiIssuer, config.issuer);
+  assert.equal(userStore.users[0]?.virkiSubject, 'new-virki-subject');
+});
+
+test('requests Google reauthentication when signup starts with an existing password session', async () => {
+  const { issuer, service, userStore } = setup([], config, true);
+  const passwordSession = await startSignup(service);
+  const passwordSessionAuthorization = new URL(
+    passwordSession.authorizationUrl,
+  );
+
+  assert.equal(
+    passwordSessionAuthorization.searchParams.get('idp_hint'),
+    'google',
+  );
+  assert.equal(
+    passwordSessionAuthorization.searchParams.get('prompt'),
+    'login',
+  );
+
+  issuer.issueCode(passwordSession.authorizationUrl, 'password-session-code', {
+    sub: 'password-session-subject',
+    email: 'new-user@example.test',
+    email_verified: true,
+    virki_idp: 'password',
+  });
+  const passwordSessionResult = await service.completeCallback(
+    callbackFor(passwordSession.state, 'password-session-code'),
+    passwordSession.binding,
+  );
+
+  assert.deepEqual(passwordSessionResult, { kind: 'signup-rejected' });
+  assert.equal(userStore.createdAccounts.length, 0);
+
+  const googleReauthentication = await startSignup(service);
+  issuer.issueCode(
+    googleReauthentication.authorizationUrl,
+    'google-reauthentication-code',
+    {
+      sub: 'google-reauthenticated-subject',
+      email: 'new-user@example.test',
+      email_verified: true,
+      virki_idp: 'google',
+    },
+  );
+  const googleResult = await service.completeCallback(
+    callbackFor(googleReauthentication.state, 'google-reauthentication-code'),
+    googleReauthentication.binding,
+  );
+
+  assert.equal(googleResult.kind, 'login');
+  assert.equal(userStore.createdAccounts.length, 1);
+});
+
+test('does not create an account when a new Virki subject has no verified email', async () => {
+  for (const claims of [
+    { email: 'nova@example.test', email_verified: false },
+    { email: 'nova@example.test', email_verified: undefined },
+    { email: undefined, email_verified: true },
+  ]) {
+    const { issuer, service, userStore } = setup([], config, true);
+    const flow = await startSignup(service);
+    const code = `unverified-${userStore.createdAccounts.length}-${Math.random()}`;
+    issuer.issueCode(flow.authorizationUrl, code, {
+      sub: 'new-virki-subject',
+      virki_idp: 'google',
+      ...claims,
+    });
+
+    const result = await service.completeCallback(
+      callbackFor(flow.state, code),
+      flow.binding,
+    );
+
+    assert.deepEqual(result, { kind: 'signup-rejected' });
+    assert.equal(userStore.createdAccounts.length, 0);
+  }
+});
+
+test('keeps signup disabled by default for a verified Google identity', async () => {
+  const { issuer, service, userStore } = setup();
+  const flow = await startSignup(service);
+  issuer.issueCode(flow.authorizationUrl, 'auto-signup-disabled-code', {
+    sub: 'new-virki-subject',
+    virki_idp: 'google',
+  });
+
+  const result = await service.completeCallback(
+    callbackFor(flow.state, 'auto-signup-disabled-code'),
+    flow.binding,
+  );
+
+  assert.deepEqual(result, { kind: 'signup-rejected' });
+  assert.equal(userStore.createdAccounts.length, 0);
+});
+
+test('a normal Virki login cannot create an account even when the signed IdP is Google', async () => {
+  const { issuer, service, userStore } = setup([], config, true);
+  const flow = await startLogin(service);
+  issuer.issueCode(flow.authorizationUrl, 'login-with-google-claim', {
+    sub: 'new-virki-subject',
+    virki_idp: 'google',
+  });
+
+  const result = await service.completeCallback(
+    callbackFor(flow.state, 'login-with-google-claim'),
+    flow.binding,
+  );
+
+  assert.deepEqual(result, { kind: 'unlinked', emailMatch: false });
+  assert.equal(userStore.createdAccounts.length, 0);
+});
+
+test('signup requires the signed virki_idp claim to be exactly google', async (t) => {
+  const cases: Array<{
+    name: string;
+    virkiIdp?: string;
+    expectedKind: 'signup-rejected' | 'login';
+  }> = [
+    { name: 'claim absent', expectedKind: 'signup-rejected' },
+    {
+      name: 'another identity provider',
+      virkiIdp: 'virki',
+      expectedKind: 'signup-rejected',
+    },
+    {
+      name: 'Google identity provider',
+      virkiIdp: 'google',
+      expectedKind: 'login',
+    },
+  ];
+
+  for (const scenario of cases) {
+    await t.test(scenario.name, async () => {
+      const { issuer, service, userStore } = setup([], config, true);
+      const flow = await startSignup(service);
+      const code = `provider-${scenario.name}`;
+      issuer.issueCode(flow.authorizationUrl, code, {
+        sub: 'new-virki-subject',
+        ...(scenario.virkiIdp ? { virki_idp: scenario.virkiIdp } : {}),
+      });
+
+      const result = await service.completeCallback(
+        callbackFor(flow.state, code),
+        flow.binding,
+      );
+
+      assert.equal(result.kind, scenario.expectedKind);
+      assert.equal(
+        userStore.createdAccounts.length,
+        scenario.expectedKind === 'login' ? 1 : 0,
+      );
+    });
+  }
+});
+
+test('rechecks a matching email identity after another callback creates it', async () => {
+  const { issuer, service, userStore } = setup([], config, true);
+  const first = await startSignup(service);
+  const second = await startSignup(service);
+  issuer.issueCode(first.authorizationUrl, 'first-racing-code', {
+    sub: 'shared-virki-subject',
+    email: 'race@example.test',
+    email_verified: true,
+    virki_idp: 'google',
+  });
+  issuer.issueCode(second.authorizationUrl, 'second-racing-code', {
+    sub: 'shared-virki-subject',
+    email: 'race@example.test',
+    email_verified: true,
+    virki_idp: 'google',
+  });
+
+  let releaseInitialLookups!: () => void;
+  const bothInitialLookups = new Promise<void>((resolve) => {
+    releaseInitialLookups = resolve;
+  });
+  const findByVirkiIdentity = userStore.findByVirkiIdentity.bind(userStore);
+  let identityLookups = 0;
+  userStore.findByVirkiIdentity = async (issuer, subject) => {
+    identityLookups += 1;
+    if (identityLookups <= 2) {
+      if (identityLookups === 2) releaseInitialLookups();
+      await bothInitialLookups;
+      return null;
+    }
+    return findByVirkiIdentity(issuer, subject);
+  };
+
+  let releaseAccountCreated!: () => void;
+  const accountCreated = new Promise<void>((resolve) => {
+    releaseAccountCreated = resolve;
+  });
+  const hasVerifiedEmailMatch = userStore.hasVerifiedEmailMatch.bind(userStore);
+  let emailChecks = 0;
+  userStore.hasVerifiedEmailMatch = async (email) => {
+    emailChecks += 1;
+    if (emailChecks === 1) return false;
+    await accountCreated;
+    return hasVerifiedEmailMatch(email);
+  };
+  const createPasswordlessAccount =
+    userStore.createPasswordlessAccount.bind(userStore);
+  userStore.createPasswordlessAccount = async (input) => {
+    const user = await createPasswordlessAccount(input);
+    releaseAccountCreated();
+    return user;
+  };
+
+  const results = await Promise.all([
+    service.completeCallback(
+      callbackFor(first.state, 'first-racing-code'),
+      first.binding,
+    ),
+    service.completeCallback(
+      callbackFor(second.state, 'second-racing-code'),
+      second.binding,
+    ),
+  ]);
+
+  assert.deepEqual(
+    results.map((result) => result.kind),
+    ['login', 'login'],
+  );
+  assert.equal(userStore.createdAccounts.length, 1);
+  assert.equal(identityLookups, 3);
 });
 
 test('does not authenticate a subject from a different OIDC issuer', async () => {
@@ -423,7 +719,10 @@ test('links an identity only through the authenticated explicit link flow', asyn
   const { issuer, service } = setup([user]);
   const binding = 'current-local-session-jwt';
   const flow = await service.beginLink(user.id, user.sessionVersion, binding);
-  assert.equal(new URL(flow.authorizationUrl).searchParams.has('idp_hint'), false);
+  assert.equal(
+    new URL(flow.authorizationUrl).searchParams.has('idp_hint'),
+    false,
+  );
   issuer.issueCode(flow.authorizationUrl, 'confirmed-link-code', {
     sub: 'new-virki-subject',
     email: user.email,

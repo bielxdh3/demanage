@@ -17,7 +17,7 @@ const originalPassword = 'ValidOldPassword123!';
 const resetPassword = 'ValidResetPassword123!';
 
 type State = {
-  passwordHash: string;
+  passwordHash: string | null;
   recoveryCodeHash: string | null;
   recoveryCodeCreatedAt: Date | null;
   sessionVersion: number;
@@ -25,13 +25,13 @@ type State = {
 
 type Conditions = {
   id: string;
-  passwordHash?: string;
+  passwordHash?: string | null;
   recoveryCodeHash?: string | null;
   sessionVersion?: number;
 };
 
 type Changes = {
-  passwordHash?: string;
+  passwordHash?: string | null;
   recoveryCodeHash?: string;
   recoveryCodeCreatedAt?: Date;
   sessionVersion?: { increment: number };
@@ -250,4 +250,56 @@ test('S01: valid current password rotates exactly once without revoking the sess
   assert.equal(state.recoveryCodeHash, hashRecoveryCode(code));
   assert.equal(state.sessionVersion, 10);
   assert.ok(state.recoveryCodeCreatedAt instanceof Date);
+});
+
+test('passwordless Virki accounts can create a recovery code from their authenticated session', async () => {
+  const state: State = {
+    passwordHash: null,
+    recoveryCodeHash: null,
+    recoveryCodeCreatedAt: null,
+    sessionVersion: 10,
+  };
+  const store = {
+    async findUnique() {
+      return { id: userId, ...state };
+    },
+    async updateMany({ where, data }: { where: Conditions; data: Changes }) {
+      return applyConditionalUpdate(state, where, data);
+    },
+  } as unknown as Parameters<typeof rotateRecoveryCodeInTransaction>[2];
+
+  const code = await rotateRecoveryCodeInTransaction(userId, '', store);
+
+  assert.match(code, /^[A-Z0-9-]+$/);
+  assert.equal(state.passwordHash, null);
+  assert.equal(state.recoveryCodeHash, hashRecoveryCode(code));
+  assert.equal(state.sessionVersion, 10);
+  assert.ok(state.recoveryCodeCreatedAt instanceof Date);
+});
+
+test('local accounts still require their current password to rotate a recovery code', async () => {
+  let updated = false;
+  const store = {
+    async findUnique() {
+      return {
+        passwordHash: 'existing-local-password-hash',
+        recoveryCodeHash: hashRecoveryCode(initialCode),
+        sessionVersion: 10,
+      };
+    },
+    async updateMany() {
+      updated = true;
+      return { count: 1 };
+    },
+  } as unknown as Parameters<typeof rotateRecoveryCodeInTransaction>[2];
+
+  await assert.rejects(
+    rotateRecoveryCodeInTransaction(userId, undefined, store),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.status, 401);
+      return true;
+    },
+  );
+  assert.equal(updated, false);
 });

@@ -107,7 +107,7 @@ export async function authenticate(
     password,
     user?.passwordHash ?? DUMMY_LOGIN_PASSWORD_HASH,
   );
-  if (!user || !matches) {
+  if (!user?.passwordHash || !matches) {
     throw unauthorized('E-mail ou senha inválidos');
   }
   return user;
@@ -121,6 +121,23 @@ export function parseCurrentPassword(body: Record<string, unknown>) {
   return password;
 }
 
+export function parseOptionalCurrentPassword(body: Record<string, unknown>) {
+  return typeof body.currentPassword === 'string' && body.currentPassword
+    ? body.currentPassword
+    : undefined;
+}
+
+export function parseDeleteAccount(body: Record<string, unknown>) {
+  if (
+    typeof body.confirmation !== 'string' ||
+    body.confirmation.trim().toUpperCase() !== 'EXCLUIR'
+  ) {
+    throw badRequest('Digite EXCLUIR para confirmar a exclusão');
+  }
+
+  return parseOptionalCurrentPassword(body);
+}
+
 /**
  * Validate and publish one recovery-code rotation against the same credential
  * snapshot. A password reset or session revocation between read and write
@@ -128,7 +145,7 @@ export function parseCurrentPassword(body: Record<string, unknown>) {
  */
 export async function rotateRecoveryCodeInTransaction(
   userId: string,
-  currentPassword: string,
+  currentPassword: string | undefined,
   userStore: Pick<typeof prisma.user, 'findUnique' | 'updateMany'>,
 ) {
   const user = await userStore.findUnique({
@@ -139,7 +156,12 @@ export async function rotateRecoveryCodeInTransaction(
       recoveryCodeHash: true,
     },
   });
-  if (!user || !(await comparePassword(currentPassword, user.passwordHash))) {
+  if (
+    !user ||
+    (user.passwordHash !== null &&
+      (!currentPassword ||
+        !(await comparePassword(currentPassword, user.passwordHash))))
+  ) {
     throw unauthorized('Senha atual inválida');
   }
 
@@ -165,7 +187,7 @@ export async function rotateRecoveryCodeInTransaction(
 
 export async function rotateRecoveryCode(
   userId: string,
-  currentPassword: string,
+  currentPassword: string | undefined,
 ) {
   const recoveryCode = await prisma.$transaction(
     (tx) => rotateRecoveryCodeInTransaction(userId, currentPassword, tx.user),
@@ -201,7 +223,7 @@ type AccountDeletionTx = Pick<
  */
 export async function deleteAccountInTransaction(
   userId: string,
-  currentPassword: string,
+  currentPassword: string | undefined,
   tx: AccountDeletionTx,
 ) {
   const user = await tx.user.findUnique({
@@ -210,7 +232,11 @@ export async function deleteAccountInTransaction(
   });
   if (!user) throw unauthorized();
   // 403, not 401: a typo must not look like an expired session to the client.
-  if (!(await comparePassword(currentPassword, user.passwordHash))) {
+  if (
+    user.passwordHash !== null &&
+    (!currentPassword ||
+      !(await comparePassword(currentPassword, user.passwordHash)))
+  ) {
     throw forbidden('Senha atual inválida', 'INVALID_PASSWORD');
   }
 
@@ -252,7 +278,10 @@ export async function deleteAccountInTransaction(
   await tx.user.delete({ where: { id: userId } });
 }
 
-export async function deleteAccount(userId: string, currentPassword: string) {
+export async function deleteAccount(
+  userId: string,
+  currentPassword: string | undefined,
+) {
   await prisma.$transaction(
     (tx) => deleteAccountInTransaction(userId, currentPassword, tx),
     { maxWait: 10_000, timeout: 30_000 },
@@ -302,7 +331,9 @@ export async function recoverPasswordWithSession(
   input: RecoverPasswordInput,
   database: Pick<typeof prisma, 'user' | '$transaction'> = prisma,
 ) {
-  const user = await database.user.findUnique({ where: { email: input.email } });
+  const user = await database.user.findUnique({
+    where: { email: input.email },
+  });
   if (
     !user?.recoveryCodeHash ||
     !verifyRecoveryCode(input.recoveryCode, user.recoveryCodeHash)
@@ -310,6 +341,7 @@ export async function recoverPasswordWithSession(
     throw unauthorized(INVALID_RECOVERY_MESSAGE);
   }
 
+  const hadLocalPassword = Boolean(user.passwordHash);
   const passwordHash = await hashPassword(input.newPassword);
   const nextRecoveryCode = generateRecoveryCode();
   const nextSessionVersion = user.sessionVersion + 1;
@@ -330,9 +362,8 @@ export async function recoverPasswordWithSession(
         trustedDeviceVersion: { increment: 1 },
         trustedProofFailures: 0,
         trustedProofWindowAt: null,
-        // Um vínculo criado com a senha comprometida não pode continuar valendo.
-        virkiIssuer: null,
-        virkiSubject: null,
+        // Setting the first local password does not invalidate the Virki identity.
+        ...(hadLocalPassword ? { virkiIssuer: null, virkiSubject: null } : {}),
       },
     });
     if (count !== 1) throw unauthorized(INVALID_RECOVERY_MESSAGE);
@@ -340,7 +371,8 @@ export async function recoverPasswordWithSession(
     // Password recovery revokes the independent possession factor atomically
     // with the session epoch and OAuth grants. Routine logout does not.
     await tx.trustedLoginDevice.updateMany({
-      where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() },
+      where: { userId: user.id, revokedAt: null },
+      data: { revokedAt: new Date() },
     });
 
     const connections = await tx.oAuthConnection.findMany({
@@ -356,16 +388,24 @@ export async function recoverPasswordWithSession(
       // Access, refresh and authorization-code objects all carry grantId.
       // The Grant object itself uses the ID as primary key.
       await tx.oAuthArtifact.deleteMany({
-        where: { OR: [
-          { grantId: { in: grantIds } },
-          { model: 'Grant', id: { in: grantIds } },
-        ] },
+        where: {
+          OR: [
+            { grantId: { in: grantIds } },
+            { model: 'Grant', id: { in: grantIds } },
+          ],
+        },
       });
     }
   });
   return {
     recoveryCode: nextRecoveryCode,
-    user: { ...user, sessionVersion: nextSessionVersion },
+    user: {
+      ...user,
+      passwordHash,
+      sessionVersion: nextSessionVersion,
+      virkiIssuer: hadLocalPassword ? null : user.virkiIssuer,
+      virkiSubject: hadLocalPassword ? null : user.virkiSubject,
+    },
   };
 }
 

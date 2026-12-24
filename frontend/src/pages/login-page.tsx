@@ -48,6 +48,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [virkiEnabled, setVirkiEnabled] = useState(false);
   const [virkiGoogleHintEnabled, setVirkiGoogleHintEnabled] = useState(false);
+  const [virkiAutoSignupEnabled, setVirkiAutoSignupEnabled] = useState(false);
   const [virkiStarting, setVirkiStarting] = useState<'virki' | 'google' | null>(
     null,
   );
@@ -56,9 +57,14 @@ export function LoginPage() {
   const virkiResult = new URLSearchParams(location.search).get('virki');
   const virkiMessage =
     virkiResult === 'nao-vinculada'
-      ? new URLSearchParams(location.search).get('sugestao') === 'conta-existente'
+      ? new URLSearchParams(location.search).get('sugestao') ===
+        'conta-existente'
         ? 'O e-mail verificado sugere uma conta existente. Entre com a senha local e confirme o vínculo em Perfil.'
-        : 'Esta conta ainda não está vinculada. Entre com sua senha e confirme o vínculo em Perfil.'
+        : virkiAutoSignupEnabled
+          ? 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova pelo Google, use Cadastrar com Google na tela Criar conta.'
+          : 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova, use Criar conta.'
+      : virkiResult === 'cadastro-nao-confirmado'
+        ? 'O Virki não confirmou um login com Google e um e-mail verificado. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha, ou confirme o Google no Virki antes de tentar novamente.'
       : virkiResult === 'erro'
         ? 'Não foi possível concluir a entrada com Virki. Tente novamente ou use e-mail e senha.'
         : null;
@@ -71,19 +77,23 @@ export function LoginPage() {
   useEffect(() => {
     let active = true;
     void api
-      .get<{ enabled: boolean; googleHintEnabled: boolean }>(
-        '/auth/virki/status',
-      )
+      .get<{
+        enabled: boolean;
+        googleHintEnabled: boolean;
+        autoSignupEnabled: boolean;
+      }>('/auth/virki/status')
       .then(({ data }) => {
         if (active) {
           setVirkiEnabled(data.enabled);
           setVirkiGoogleHintEnabled(data.enabled && data.googleHintEnabled);
+          setVirkiAutoSignupEnabled(data.enabled && data.autoSignupEnabled);
         }
       })
       .catch(() => {
         if (active) {
           setVirkiEnabled(false);
           setVirkiGoogleHintEnabled(false);
+          setVirkiAutoSignupEnabled(false);
         }
       });
     return () => {
@@ -129,7 +139,10 @@ export function LoginPage() {
     } catch (err) {
       const message = isTransientFailure(err)
         ? TRANSIENT_MESSAGE
-        : getApiErrorMessage(err, 'Dispositivo não cadastrado ou credenciais inválidas');
+        : getApiErrorMessage(
+            err,
+            'Dispositivo não cadastrado ou credenciais inválidas',
+          );
       setError(message);
       toast.error(message);
     } finally {
@@ -150,7 +163,10 @@ export function LoginPage() {
     } catch (err) {
       const message = isTransientFailure(err)
         ? TRANSIENT_MESSAGE
-        : getApiErrorMessage(err, 'Não foi possível iniciar a entrada com Virki');
+        : getApiErrorMessage(
+            err,
+            'Não foi possível iniciar a entrada com Virki',
+          );
       setError(message);
       toast.error(message);
     } finally {
@@ -245,7 +261,9 @@ export function LoginPage() {
                 </Button>
               ) : null}
               <FieldDescription>
-                A conta só é vinculada após confirmação com sua senha local.
+                {virkiAutoSignupEnabled
+                  ? 'Para criar uma conta nova pelo Google, use Cadastrar com Google na tela Criar conta. E-mails já cadastrados exigem senha e vínculo confirmado em Perfil.'
+                  : 'O login com Virki não cria contas novas. Use Criar conta para registrar uma conta local; e-mails já cadastrados exigem senha e vínculo confirmado em Perfil.'}
               </FieldDescription>
             </>
           ) : null}
@@ -257,15 +275,21 @@ export function LoginPage() {
             {submitting ? <Spinner data-icon='inline-start' /> : null}
             Entrar
           </Button>
-          <Button type='button' variant='outline' className='w-full'
-            disabled={submitting || virkiStarting !== null || !email.trim() || !password}
-            onClick={() => void handleTrustedDeviceLogin()}>
+          <Button
+            type='button'
+            variant='outline'
+            className='w-full'
+            disabled={
+              submitting || virkiStarting !== null || !email.trim() || !password
+            }
+            onClick={() => void handleTrustedDeviceLogin()}
+          >
             Entrar usando dispositivo confiável
           </Button>
           <FieldDescription>
-            Disponível somente neste navegador após cadastro no Perfil.
-            Continua exigindo sua senha e funciona mesmo quando o limite de
-            falhas por e-mail foi esgotado.
+            Disponível somente neste navegador após cadastro no Perfil. Continua
+            exigindo sua senha e funciona mesmo quando o limite de falhas por
+            e-mail foi esgotado.
           </FieldDescription>
         </FieldGroup>
       </form>

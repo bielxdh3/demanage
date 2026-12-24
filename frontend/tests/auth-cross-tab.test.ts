@@ -12,6 +12,7 @@ function user(id: string): AuthUser {
     id,
     name: id,
     email: `${id}@example.com`,
+    hasLocalPassword: true,
     hasRecoveryCode: true,
     virkiLinked: false,
     salary: 0,

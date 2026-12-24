@@ -25,7 +25,11 @@ export async function hashPassword(password: string) {
   return bcrypt.hash(password, 10);
 }
 
-export async function comparePassword(password: string, passwordHash: string) {
+export async function comparePassword(
+  password: string,
+  passwordHash: string | null | undefined,
+) {
+  if (!passwordHash) return false;
   return bcrypt.compare(password, passwordHash);
 }
 
@@ -143,6 +147,7 @@ export function toPublicUser(
     id: user.id,
     name: user.name,
     email: user.email,
+    hasLocalPassword: Boolean(user.passwordHash),
     hasRecoveryCode: Boolean(user.recoveryCodeHash),
     virkiLinked: Boolean(user.virkiIssuer && user.virkiSubject),
     salary: Number(user.salary),

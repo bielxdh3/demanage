@@ -2,6 +2,7 @@ export type PublicUser = {
   id: string;
   name: string;
   email: string;
+  hasLocalPassword: boolean;
   hasRecoveryCode: boolean;
   virkiLinked: boolean;
   salary: number;

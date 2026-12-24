@@ -15,6 +15,7 @@ const user: AuthUser = {
   id: 'a',
   name: 'a',
   email: 'a@example.invalid',
+  hasLocalPassword: true,
   hasRecoveryCode: true,
   virkiLinked: false,
   salary: 0,

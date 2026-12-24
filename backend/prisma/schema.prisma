@@ -93,7 +93,7 @@ model User {
   id                    String             @id @default(uuid())
   name                  String
   email                 String             @unique
-  passwordHash          String
+  passwordHash          String?
   recoveryCodeHash      String?
   recoveryCodeCreatedAt DateTime?
   sessionVersion        Int                @default(0)
