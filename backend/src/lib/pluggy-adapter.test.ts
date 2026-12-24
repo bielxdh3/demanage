@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-  createPluggyClient,
-  PluggyApiError,
-  PluggyRequestCancelledError,
-} from '@/lib/pluggy-adapter';
+import { createPluggyClient, PluggyApiError } from '@/lib/pluggy-adapter';
 
 type Reply = {
   status?: number;
@@ -282,10 +278,7 @@ test('a financial retry stops when consent expires during provider backoff', asy
           },
         },
       ],
-      '/accounts': [
-        { status: 429, headers: { 'retry-after': '1' } },
-        accounts,
-      ],
+      '/accounts': [{ status: 429, headers: { 'retry-after': '1' } }, accounts],
       '/v2/transactions': [noTransactions],
       '/bills': [{ body: { totalPages: 0, results: [] } }],
     },
@@ -296,10 +289,13 @@ test('a financial retry stops when consent expires during provider backoff', asy
     },
   );
 
-  await assert.rejects(
-    provider.client.getSnapshot({ shouldContinue: () => true }),
-    PluggyRequestCancelledError,
-  );
+  const snapshot = await provider.client.getSnapshot({
+    shouldContinue: () => true,
+  });
+  assert.deepEqual(snapshot.accounts, []);
+  assert.deepEqual(snapshot.transactions, []);
+  assert.equal(snapshot.item?.consentExpiresAt, '2026-12-24T12:00:00.000Z');
+  assert.equal(snapshot.item?.checkedAt, '2026-12-24T12:00:00.000Z');
   assert.deepEqual(provider.waits, [1000]);
   assert.deepEqual(provider.calls, [
     '/items/synthetic-item',

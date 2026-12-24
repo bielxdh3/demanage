@@ -389,18 +389,19 @@ export function createPluggyClient(config: PluggyClientConfig) {
     if (knownConsentExpired() && !item?.consentExpiresAt) {
       throw new PluggyApiError('Pluggy consent renewal could not be confirmed');
     }
+    const expiredSnapshot = (expired: PluggyItemState): PluggySnapshot => ({
+      itemId: config.itemId,
+      accounts: [],
+      transactions: [],
+      bills: [],
+      item: expired,
+      billsUnavailable: [],
+    });
     if (
       item?.consentExpiresAt &&
       Date.parse(item.consentExpiresAt) <= Date.parse(item.checkedAt)
     ) {
-      return {
-        itemId: config.itemId,
-        accounts: [],
-        transactions: [],
-        bills: [],
-        item,
-        billsUnavailable: [],
-      };
+      return expiredSnapshot(item);
     }
     const effectiveConsentExpiresAt = item?.consentExpiresAt
       ? Date.parse(item.consentExpiresAt)
@@ -414,49 +415,68 @@ export function createPluggyClient(config: PluggyClientConfig) {
         effectiveConsentExpiresAt > now()
       );
     };
-    const accounts = await getAccounts(shouldContinueFinancialRead);
-    const transactions: PluggyAccountRecords<PluggyRecord>[] = [];
-    const bills: PluggyAccountRecords<PluggyRecord>[] = [];
-    const billsUnavailable: string[] = [];
+    try {
+      const accounts = await getAccounts(shouldContinueFinancialRead);
+      const transactions: PluggyAccountRecords<PluggyRecord>[] = [];
+      const bills: PluggyAccountRecords<PluggyRecord>[] = [];
+      const billsUnavailable: string[] = [];
 
-    for (const account of accounts) {
-      transactions.push({
-        accountId: account.id,
-        records: await getTransactions(
-          account.id,
-          options.since,
-          shouldContinueFinancialRead,
-        ),
-      });
-      if (account.type === 'CREDIT') {
-        try {
-          bills.push({
-            accountId: account.id,
-            records: await getBills(account.id, shouldContinueFinancialRead),
-          });
-        } catch (error) {
-          if (
-            !(error instanceof PluggyApiError) ||
-            !NO_BILLS_STATUSES.includes(error.status ?? 0)
-          )
-            throw error;
-          billsUnavailable.push(account.id);
+      for (const account of accounts) {
+        transactions.push({
+          accountId: account.id,
+          records: await getTransactions(
+            account.id,
+            options.since,
+            shouldContinueFinancialRead,
+          ),
+        });
+        if (account.type === 'CREDIT') {
+          try {
+            bills.push({
+              accountId: account.id,
+              records: await getBills(account.id, shouldContinueFinancialRead),
+            });
+          } catch (error) {
+            if (
+              !(error instanceof PluggyApiError) ||
+              !NO_BILLS_STATUSES.includes(error.status ?? 0)
+            )
+              throw error;
+            billsUnavailable.push(account.id);
+          }
         }
       }
-    }
 
-    if (!(await shouldContinueFinancialRead())) {
-      throw new PluggyRequestCancelledError();
-    }
+      if (!(await shouldContinueFinancialRead())) {
+        throw new PluggyRequestCancelledError();
+      }
 
-    return {
-      itemId: config.itemId,
-      accounts,
-      transactions,
-      bills,
-      item,
-      billsUnavailable,
-    };
+      return {
+        itemId: config.itemId,
+        accounts,
+        transactions,
+        bills,
+        item,
+        billsUnavailable,
+      };
+    } catch (error) {
+      // Consent that lapses mid-read is a result to record, not a connection
+      // change: report it like a consent that was already expired.
+      if (
+        !(error instanceof PluggyRequestCancelledError) ||
+        !(effectiveConsentExpiresAt <= now()) ||
+        (options.shouldContinue && !(await options.shouldContinue()))
+      ) {
+        throw error;
+      }
+      if (!item?.consentExpiresAt) {
+        throw new PluggyApiError('Pluggy consent expired during the read');
+      }
+      return expiredSnapshot({
+        ...item,
+        checkedAt: new Date(now()).toISOString(),
+      });
+    }
   }
 
   return { getAccounts, getTransactions, getBills, getSnapshot };

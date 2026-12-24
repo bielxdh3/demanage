@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  createPluggyClient,
   PluggyApiError,
   PluggyRequestCancelledError,
   type PluggySnapshot,
@@ -930,6 +931,42 @@ test('expired consent checks keep the original dateFrom through renewal', async 
     assert.deepEqual(renewed, { status: 'synced', pendingCount: 1 });
     assert.equal(windows.at(-1), '2026-12-03');
     assert.equal(renewalConsentExpiresAt, storedExpiredConsent);
+
+    // Consent first reported by /items and expiring during a /accounts backoff.
+    item.lastAttemptAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    let clock = Date.now() - 10_000;
+    const expiresAt = new Date(clock + 500).toISOString();
+    const client = createPluggyClient({
+      clientId: 'synthetic-client',
+      clientSecret: 'synthetic-secret',
+      itemId,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      fetcher: async (input) => {
+        const { pathname } = new URL(String(input));
+        if (pathname === '/auth') return Response.json({ apiKey: 'key' });
+        if (pathname === '/accounts') {
+          return new Response('{}', {
+            status: 429,
+            headers: { 'retry-after': '1' },
+          });
+        }
+        return Response.json({
+          status: 'UPDATED',
+          consentExpiresAt: expiresAt,
+        });
+      },
+    });
+    const lapsed = await syncProviderConnection(
+      userId,
+      (since, shouldContinue) =>
+        client.getSnapshot({ since, shouldContinue: shouldContinue! }),
+    );
+    assert.deepEqual(lapsed, { status: 'synced', pendingCount: 1 });
+    assert.equal(item.consentExpiresAt?.toISOString(), expiresAt);
+    assert.equal((await getProviderConnection(userId)).consentExpired, true);
   } finally {
     delegate.findUnique = originalFindUnique;
     delegate.updateMany = originalUpdateMany;
