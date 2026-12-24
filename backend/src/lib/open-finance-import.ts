@@ -286,7 +286,12 @@ function splitPartMatchesMovement(
     record.frequency === 'unica'
       ? record.date.slice(0, 10) === date
       : recurringExpenseOccursOnDate(record, date);
-  if (!occurrenceMatches) return false;
+  if (
+    !occurrenceMatches ||
+    (record.frequency === 'unica' && !hasRealPaymentSplits(record))
+  ) {
+    return false;
+  }
 
   return splitPartMatchesAccount(
     record,

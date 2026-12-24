@@ -658,7 +658,7 @@ test('a single 100% card allocation does not hold an independent equal purchase'
     cardId: 'card-1',
     providerImportKey: 'pluggy:tx-first',
     hasPaymentSplits: true,
-    splitParts: [],
+    splitParts: [{ amountCents: 10_000, cardId: 'card-1' }],
   });
 
   for (const cardId of ['card-1', 'card-2']) {
@@ -889,6 +889,33 @@ test('a real split is retained only for the payment account that owns its part',
   assert.equal(status('30.00', 'BANK', null), 'review_recurring');
   assert.equal(status('70.00', 'CREDIT', 'card-2'), 'new');
   assert.equal(status('70.00', 'BANK', null), 'new');
+});
+
+test('a recurring single-card allocation remains held on its scheduled date', () => {
+  const recurringCardCharge = ledger({
+    date: '',
+    frequency: 'mensal',
+    cardId: 'card-1',
+    dueDay: 10,
+    startsAt: new Date('2026-10-01T12:00:00.000Z'),
+    createdAt: new Date('2026-10-01T12:00:00.000Z'),
+    hasPaymentSplits: true,
+    splitParts: [{ amountCents: 10_000, cardId: 'card-1' }],
+  });
+
+  const result = reconcileProviderTransaction(
+    posted('debit', '100.00', 'monthly-card-charge', '2026-12-10'),
+    {
+      accountType: 'CREDIT',
+      cardId: 'card-1',
+      existing: [recurringCardCharge],
+    },
+  );
+
+  assert.deepEqual(result, {
+    status: 'review_recurring',
+    candidates: [{ id: 'record-1', kind: 'expense' }],
+  });
 });
 
 test('a recurring split uses the occurrence and allocation effective on the movement date', () => {

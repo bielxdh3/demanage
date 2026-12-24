@@ -492,7 +492,7 @@ test('a recurring PIX split paid after its due date is held and cannot be import
   }, providerRecords);
 });
 
-test('equal purchases on separate cards stay importable after the first confirmation', async () => {
+test('equal purchases remain importable on the same card and independent on another card', async () => {
   await withSyntheticOwner(
     async (owner) => {
       const [firstCard, secondCard] = await Promise.all([
@@ -517,16 +517,43 @@ test('equal purchases on separate cards stay importable after the first confirma
       let preview = await getPluggyProviderPreview(owner.id);
 
       const first = preview.transactions.find(({ id }) => id === 'purchase-1');
-      const second = preview.transactions.find(({ id }) => id === 'purchase-2');
+      const sameCardSecond = preview.transactions.find(
+        ({ id }) => id === 'purchase-2',
+      );
+      const otherCardPurchase = preview.transactions.find(
+        ({ id }) => id === 'purchase-3',
+      );
       assert.ok(first);
-      assert.ok(second);
-      assert.notEqual(first.providerImportKey, second.providerImportKey);
+      assert.ok(sameCardSecond);
+      assert.ok(otherCardPurchase);
+      assert.notEqual(
+        first.providerImportKey,
+        sameCardSecond.providerImportKey,
+      );
+      assert.notEqual(
+        first.providerImportKey,
+        otherCardPurchase.providerImportKey,
+      );
+      assert.equal(sameCardSecond.accountId, first.accountId);
+      assert.notEqual(otherCardPurchase.accountId, first.accountId);
       assert.equal(first.reconciliation, 'new');
-      assert.equal(second.reconciliation, 'new');
+      assert.equal(sameCardSecond.reconciliation, 'new');
+      assert.equal(otherCardPurchase.reconciliation, 'new');
       assert.equal(
         (await importPluggyTransaction(owner.id, confirmation(preview, first)))
           .result,
         'imported',
+      );
+      const firstPersisted = await prisma.expense.findFirstOrThrow({
+        where: { userId: owner.id, providerImportKey: first.providerImportKey },
+        include: { splits: true },
+      });
+      assert.deepEqual(
+        firstPersisted.splits.map(({ amount, cardId }) => [
+          Number(amount),
+          cardId,
+        ]),
+        [[55, firstCard.id]],
       );
 
       preview = await getPluggyProviderPreview(owner.id);
@@ -534,19 +561,50 @@ test('equal purchases on separate cards stay importable after the first confirma
         ({ providerImportKey }) =>
           providerImportKey === first.providerImportKey,
       );
-      const secondAfterConfirmation = preview.transactions.find(
+      const sameCardSecondAfterConfirmation = preview.transactions.find(
         ({ providerImportKey }) =>
-          providerImportKey === second.providerImportKey,
+          providerImportKey === sameCardSecond.providerImportKey,
+      );
+      const otherCardAfterConfirmation = preview.transactions.find(
+        ({ providerImportKey }) =>
+          providerImportKey === otherCardPurchase.providerImportKey,
       );
       assert.ok(firstAfterConfirmation);
-      assert.ok(secondAfterConfirmation);
+      assert.ok(sameCardSecondAfterConfirmation);
+      assert.ok(otherCardAfterConfirmation);
       assert.equal(firstAfterConfirmation?.reconciliation, 'duplicate');
-      assert.equal(secondAfterConfirmation?.reconciliation, 'new');
+      assert.equal(sameCardSecondAfterConfirmation?.reconciliation, 'new');
+      assert.equal(otherCardAfterConfirmation?.reconciliation, 'new');
       assert.equal(
         (
           await importPluggyTransaction(
             owner.id,
-            confirmation(preview, secondAfterConfirmation),
+            confirmation(preview, sameCardSecondAfterConfirmation),
+          )
+        ).result,
+        'imported',
+      );
+
+      preview = await getPluggyProviderPreview(owner.id);
+      const sameCardSecondAfterSecondConfirmation = preview.transactions.find(
+        ({ providerImportKey }) =>
+          providerImportKey === sameCardSecond.providerImportKey,
+      );
+      const otherCardAfterSecondConfirmation = preview.transactions.find(
+        ({ providerImportKey }) =>
+          providerImportKey === otherCardPurchase.providerImportKey,
+      );
+      assert.equal(
+        sameCardSecondAfterSecondConfirmation?.reconciliation,
+        'duplicate',
+      );
+      assert.ok(otherCardAfterSecondConfirmation);
+      assert.equal(otherCardAfterSecondConfirmation?.reconciliation, 'new');
+      assert.equal(
+        (
+          await importPluggyTransaction(
+            owner.id,
+            confirmation(preview, otherCardAfterSecondConfirmation),
           )
         ).result,
         'imported',
@@ -560,13 +618,18 @@ test('equal purchases on separate cards stay importable after the first confirma
         ({ providerImportKey }) =>
           providerImportKey === first.providerImportKey,
       );
-      const secondExpense = purchases.find(
+      const sameCardSecondExpense = purchases.find(
         ({ providerImportKey }) =>
-          providerImportKey === second.providerImportKey,
+          providerImportKey === sameCardSecond.providerImportKey,
       );
-      assert.equal(purchases.length, 2);
+      const otherCardExpense = purchases.find(
+        ({ providerImportKey }) =>
+          providerImportKey === otherCardPurchase.providerImportKey,
+      );
+      assert.equal(purchases.length, 3);
       assert.ok(firstExpense);
-      assert.ok(secondExpense);
+      assert.ok(sameCardSecondExpense);
+      assert.ok(otherCardExpense);
       assert.equal(Number(firstExpense.amount), 55);
       assert.deepEqual(
         firstExpense.splits.map(({ amount, cardId }) => [
@@ -575,9 +638,17 @@ test('equal purchases on separate cards stay importable after the first confirma
         ]),
         [[55, firstCard.id]],
       );
-      assert.equal(Number(secondExpense.amount), 55);
+      assert.equal(Number(sameCardSecondExpense.amount), 55);
       assert.deepEqual(
-        secondExpense.splits.map(({ amount, cardId }) => [
+        sameCardSecondExpense.splits.map(({ amount, cardId }) => [
+          Number(amount),
+          cardId,
+        ]),
+        [[55, firstCard.id]],
+      );
+      assert.equal(Number(otherCardExpense.amount), 55);
+      assert.deepEqual(
+        otherCardExpense.splits.map(({ amount, cardId }) => [
           Number(amount),
           cardId,
         ]),
@@ -587,7 +658,7 @@ test('equal purchases on separate cards stay importable after the first confirma
         await prisma.openFinanceImportAudit.count({
           where: { userId: owner.id, action: 'imported' },
         }),
-        2,
+        3,
       );
     },
     [],
@@ -600,6 +671,10 @@ test('equal purchases on separate cards stay importable after the first confirma
             ...movement('purchase-1', 'DEBIT', 55),
             description: 'Same purchase',
           },
+          {
+            ...movement('purchase-2', 'DEBIT', 55),
+            description: 'Same purchase',
+          },
         ],
       },
       {
@@ -607,7 +682,7 @@ test('equal purchases on separate cards stay importable after the first confirma
         type: 'CREDIT',
         records: [
           {
-            ...movement('purchase-2', 'DEBIT', 55),
+            ...movement('purchase-3', 'DEBIT', 55),
             description: 'Same purchase',
           },
         ],
