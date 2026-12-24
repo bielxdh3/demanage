@@ -292,7 +292,7 @@ async function loadLedger(
       providerImportKey: true,
       providerFingerprint: true,
       isInvoice: true,
-      splits: { select: { id: true, amount: true } },
+      splits: { select: { id: true, amount: true, cardId: true } },
     },
   });
   const entries = await database.entry.findMany({
@@ -327,9 +327,14 @@ async function loadLedger(
       cardId: expense.cardId,
       providerImportKey: expense.providerImportKey,
       providerFingerprint: expense.providerFingerprint,
-      splitAmountsCents: expense.splits.flatMap(({ amount }) =>
-        amount ? [centsOf(amount)] : [],
-      ),
+      // One 100% card row is normal; only multiple rows are a split payment.
+      splitParts:
+        expense.splits.length > 1
+          ? expense.splits.map(({ amount, cardId }) => ({
+              amountCents: centsOf(amount),
+              cardId,
+            }))
+          : [],
       isInvoice: expense.isInvoice,
       hasPaymentSplits: expense.splits.length > 0,
       archivedAt: expense.archivedAt?.toISOString() ?? null,

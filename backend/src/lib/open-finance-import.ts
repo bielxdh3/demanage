@@ -153,7 +153,7 @@ export type ExistingLedgerRecord = {
   providerImportKey?: string | null;
   providerFingerprint?: string | null;
   receiptRecorded?: boolean;
-  splitAmountsCents?: number[];
+  splitParts?: Array<{ amountCents: number; cardId: string | null }>;
   isInvoice?: boolean;
   hasPaymentSplits?: boolean;
   archivedAt?: string | null;
@@ -322,7 +322,14 @@ export function reconcileProviderTransaction(
       !record.voidedAt &&
       ((record.frequency !== 'unica' && record.amountCents === amountCents) ||
         (record.date.slice(0, 10) === date &&
-          record.splitAmountsCents?.includes(amountCents))),
+          record.hasPaymentSplits &&
+          record.splitParts?.some(
+            (part) =>
+              part.amountCents === amountCents &&
+              (context.accountType === 'CREDIT'
+                ? part.cardId === context.cardId
+                : part.cardId === null),
+          ))),
   );
   if (alreadyCounted.length > 0) {
     return {

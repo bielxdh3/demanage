@@ -651,6 +651,25 @@ test('a record already linked to another provider movement is never suggested ag
   assert.deepEqual(result, { status: 'new', candidates: [] });
 });
 
+test('a single 100% card allocation does not hold an independent equal purchase', () => {
+  const secondPurchase = posted('debit', '100.00', 'tx-second');
+  const firstPurchase = ledger({
+    cardId: 'card-1',
+    providerImportKey: 'pluggy:tx-first',
+    hasPaymentSplits: true,
+    splitParts: [],
+  });
+
+  for (const cardId of ['card-1', 'card-2']) {
+    const result = reconcileProviderTransaction(secondPurchase, {
+      accountType: 'CREDIT',
+      cardId,
+      existing: [firstPurchase],
+    });
+    assert.equal(result.status, 'new', `card ${cardId}`);
+  }
+});
+
 test('a movement the bank changed after import goes back to review', () => {
   const transaction = posted('debit');
   const result = reconcileProviderTransaction(transaction, {
@@ -698,10 +717,41 @@ test('a value that matches a recurring record or a split part is not importable 
   const pixPart = reconcileProviderTransaction(posted('debit', '30.00'), {
     ...bank,
     existing: [
-      ledger({ hasPaymentSplits: true, splitAmountsCents: [3000, 7000] }),
+      ledger({
+        hasPaymentSplits: true,
+        splitParts: [
+          { amountCents: 3000, cardId: null },
+          { amountCents: 7000, cardId: 'card-1' },
+        ],
+      }),
     ],
   });
   assert.equal(pixPart.status, 'review_recurring');
+});
+
+test('a real split is retained only for the payment account that owns its part', () => {
+  const splitExpense = ledger({
+    hasPaymentSplits: true,
+    splitParts: [
+      { amountCents: 7000, cardId: 'card-1' },
+      { amountCents: 3000, cardId: null },
+    ],
+  });
+  const status = (
+    amount: string,
+    accountType: 'BANK' | 'CREDIT',
+    cardId: string | null,
+  ) =>
+    reconcileProviderTransaction(posted('debit', amount, `tx-${amount}`), {
+      accountType,
+      cardId,
+      existing: [splitExpense],
+    }).status;
+
+  assert.equal(status('70.00', 'CREDIT', 'card-1'), 'review_recurring');
+  assert.equal(status('30.00', 'BANK', null), 'review_recurring');
+  assert.equal(status('70.00', 'CREDIT', 'card-2'), 'new');
+  assert.equal(status('70.00', 'BANK', null), 'new');
 });
 
 test('a bank debit equal to a provider bill is held for confirmation', () => {

@@ -10,6 +10,7 @@ import { setReceiptState } from '@/services/entries';
 import {
   getPluggyProviderPreview,
   importPluggyTransaction,
+  mapPluggyAccountToCard,
 } from '@/services/open-finance-provider';
 
 function movement(
@@ -36,20 +37,32 @@ const records = [
 ];
 
 let providerSnapshotQueries = 0;
-let activeProviderRecords = records;
+type SyntheticProviderAccount = {
+  id: string;
+  type: 'BANK' | 'CREDIT';
+  records: ReturnType<typeof movement>[];
+};
+let activeProviderAccounts: SyntheticProviderAccount[] = [];
 
-function syntheticProvider(itemId: string): typeof fetch {
+function syntheticProvider(): typeof fetch {
   return async (input) => {
-    const { pathname } = new URL(String(input));
+    const url = new URL(String(input));
+    const { pathname } = url;
     if (pathname === '/auth') return Response.json({ apiKey: 'synthetic-key' });
     providerSnapshotQueries += 1;
     if (pathname === '/accounts') {
       return Response.json({
-        results: [{ id: `${itemId}-account`, type: 'BANK' }],
+        results: activeProviderAccounts.map(({ id, type }) => ({ id, type })),
         totalPages: 1,
       });
     }
-    return Response.json({ results: activeProviderRecords, next: null });
+    if (pathname === '/bills') {
+      return Response.json({ results: [], totalPages: 1 });
+    }
+    const account = activeProviderAccounts.find(
+      ({ id }) => id === url.searchParams.get('accountId'),
+    );
+    return Response.json({ results: account?.records ?? [], next: null });
   };
 }
 
@@ -127,6 +140,7 @@ async function waitForBlockedUserWrite(blockerPid: number, expected = 1) {
 async function withSyntheticOwner(
   run: (owner: { id: string }) => Promise<void>,
   providerRecords = records,
+  providerAccounts?: SyntheticProviderAccount[],
 ) {
   const owner = await prisma.user.create({
     data: {
@@ -144,8 +158,10 @@ async function withSyntheticOwner(
     PLUGGY_CLIENT_SECRET: 'fake_secret',
     PLUGGY_ITEM_ID: itemId,
   });
-  activeProviderRecords = providerRecords;
-  globalThis.fetch = syntheticProvider(itemId);
+  activeProviderAccounts = providerAccounts ?? [
+    { id: `${itemId}-account`, type: 'BANK', records: providerRecords },
+  ];
+  globalThis.fetch = syntheticProvider();
 
   try {
     await run(owner);
@@ -159,6 +175,7 @@ async function withSyntheticOwner(
       where: { entry: { userId: owner.id } },
     });
     await prisma.user.delete({ where: { id: owner.id } });
+    activeProviderAccounts = [];
   }
 }
 
@@ -236,6 +253,130 @@ test('reviewed provider movements reach the ledger exactly once', async () => {
       /mudou no banco/,
     );
   });
+});
+
+test('equal purchases on separate cards stay importable after the first confirmation', async () => {
+  await withSyntheticOwner(
+    async (owner) => {
+      const [firstCard, secondCard] = await Promise.all([
+        prisma.card.create({
+          data: {
+            userId: owner.id,
+            name: 'Cartão Azul sintético',
+            closingDay: 1,
+          },
+        }),
+        prisma.card.create({
+          data: {
+            userId: owner.id,
+            name: 'Cartão Viagem sintético',
+            closingDay: 1,
+          },
+        }),
+      ]);
+      await getPluggyProviderPreview(owner.id);
+      await mapPluggyAccountToCard(owner.id, 'credit-account-1', firstCard.id);
+      await mapPluggyAccountToCard(owner.id, 'credit-account-2', secondCard.id);
+      let preview = await getPluggyProviderPreview(owner.id);
+
+      const first = preview.transactions.find(({ id }) => id === 'purchase-1');
+      const second = preview.transactions.find(({ id }) => id === 'purchase-2');
+      assert.ok(first);
+      assert.ok(second);
+      assert.notEqual(first.providerImportKey, second.providerImportKey);
+      assert.equal(first.reconciliation, 'new');
+      assert.equal(second.reconciliation, 'new');
+      assert.equal(
+        (await importPluggyTransaction(owner.id, confirmation(preview, first)))
+          .result,
+        'imported',
+      );
+
+      preview = await getPluggyProviderPreview(owner.id);
+      const firstAfterConfirmation = preview.transactions.find(
+        ({ providerImportKey }) =>
+          providerImportKey === first.providerImportKey,
+      );
+      const secondAfterConfirmation = preview.transactions.find(
+        ({ providerImportKey }) =>
+          providerImportKey === second.providerImportKey,
+      );
+      assert.ok(firstAfterConfirmation);
+      assert.ok(secondAfterConfirmation);
+      assert.equal(firstAfterConfirmation?.reconciliation, 'duplicate');
+      assert.equal(secondAfterConfirmation?.reconciliation, 'new');
+      assert.equal(
+        (
+          await importPluggyTransaction(
+            owner.id,
+            confirmation(preview, secondAfterConfirmation),
+          )
+        ).result,
+        'imported',
+      );
+
+      const purchases = await prisma.expense.findMany({
+        where: { userId: owner.id, providerImportKey: { not: null } },
+        include: { splits: true },
+      });
+      const firstExpense = purchases.find(
+        ({ providerImportKey }) =>
+          providerImportKey === first.providerImportKey,
+      );
+      const secondExpense = purchases.find(
+        ({ providerImportKey }) =>
+          providerImportKey === second.providerImportKey,
+      );
+      assert.equal(purchases.length, 2);
+      assert.ok(firstExpense);
+      assert.ok(secondExpense);
+      assert.equal(Number(firstExpense.amount), 55);
+      assert.deepEqual(
+        firstExpense.splits.map(({ amount, cardId }) => [
+          Number(amount),
+          cardId,
+        ]),
+        [[55, firstCard.id]],
+      );
+      assert.equal(Number(secondExpense.amount), 55);
+      assert.deepEqual(
+        secondExpense.splits.map(({ amount, cardId }) => [
+          Number(amount),
+          cardId,
+        ]),
+        [[55, secondCard.id]],
+      );
+      assert.equal(
+        await prisma.openFinanceImportAudit.count({
+          where: { userId: owner.id, action: 'imported' },
+        }),
+        2,
+      );
+    },
+    [],
+    [
+      {
+        id: 'credit-account-1',
+        type: 'CREDIT',
+        records: [
+          {
+            ...movement('purchase-1', 'DEBIT', 55),
+            description: 'Same purchase',
+          },
+        ],
+      },
+      {
+        id: 'credit-account-2',
+        type: 'CREDIT',
+        records: [
+          {
+            ...movement('purchase-2', 'DEBIT', 55),
+            description: 'Same purchase',
+          },
+        ],
+      },
+    ],
+  );
 });
 
 test('a posted credit waits for manual receipt confirmation before linking an entry', async () => {
