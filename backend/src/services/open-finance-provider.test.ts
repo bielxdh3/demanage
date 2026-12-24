@@ -20,7 +20,7 @@ type LedgerRow = {
   createdAt?: string;
   splitParts?: Array<{ amountCents: number; cardId: string | null }>;
   splitVersions?: Array<{
-      cardId?: string;
+    cardId?: string;
     effectiveMonth: string;
     sequence: number;
     amount?: number;
