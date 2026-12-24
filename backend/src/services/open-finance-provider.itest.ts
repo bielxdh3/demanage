@@ -7,6 +7,8 @@ import test from 'node:test';
 import { prisma } from '@/lib/prisma';
 import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
 import { setReceiptState } from '@/services/entries';
+import { parseCreateExpense } from '@/services/expense-input';
+import { createExpense } from '@/services/expenses';
 import {
   getPluggyProviderPreview,
   importPluggyTransaction,
@@ -174,6 +176,9 @@ async function withSyntheticOwner(
     await prisma.entryReceipt.deleteMany({
       where: { entry: { userId: owner.id } },
     });
+    await prisma.expenseSplit.deleteMany({
+      where: { expense: { userId: owner.id } },
+    });
     await prisma.user.delete({ where: { id: owner.id } });
     activeProviderAccounts = [];
   }
@@ -253,6 +258,73 @@ test('reviewed provider movements reach the ledger exactly once', async () => {
       /mudou no banco/,
     );
   });
+});
+
+test('a manual one-card expense created through the service can be linked to its provider movement', async () => {
+  await withSyntheticOwner(
+    async (owner) => {
+      const card = await prisma.card.create({
+        data: {
+          userId: owner.id,
+          name: 'Cartão manual sintético',
+          closingDay: 1,
+        },
+      });
+      await getPluggyProviderPreview(owner.id);
+      await mapPluggyAccountToCard(owner.id, 'manual-credit-account', card.id);
+      const manual = await createExpense(
+        owner.id,
+        parseCreateExpense({
+          name: 'Compra manual no cartão',
+          amount: 90,
+          category: 'outro',
+          frequency: 'unica',
+          cardId: card.id,
+          date: '2026-12-10',
+        }),
+      );
+
+      const persisted = await prisma.expense.findUniqueOrThrow({
+        where: { id: manual.id },
+        include: { splits: true },
+      });
+      assert.equal(persisted.splits.length, 1);
+      assert.equal(Number(persisted.splits[0].percent), 100);
+      assert.equal(persisted.splits[0].cardId, card.id);
+
+      const preview = await getPluggyProviderPreview(owner.id);
+      const row = preview.transactions.find(
+        ({ id }) => id === 'manual-card-purchase',
+      );
+      assert.ok(row);
+      assert.equal(row.reconciliation, 'review_match');
+      assert.deepEqual(row.candidates, [
+        {
+          id: manual.id,
+          kind: 'expense',
+          name: 'Compra manual no cartão',
+          date: '2026-12-10',
+        },
+      ]);
+      assert.equal(
+        (await importPluggyTransaction(owner.id, confirmation(preview, row)))
+          .result,
+        'linked',
+      );
+      assert.equal(
+        await prisma.expense.count({ where: { userId: owner.id } }),
+        1,
+      );
+    },
+    [],
+    [
+      {
+        id: 'manual-credit-account',
+        type: 'CREDIT',
+        records: [movement('manual-card-purchase', 'DEBIT', 90)],
+      },
+    ],
+  );
 });
 
 test('equal purchases on separate cards stay importable after the first confirmation', async () => {

@@ -188,6 +188,12 @@ function candidatesOf(
   }));
 }
 
+function hasRealPaymentSplits(record: ExistingLedgerRecord) {
+  return (
+    record.hasPaymentSplits === true && (record.splitParts?.length ?? 0) > 0
+  );
+}
+
 export function reconcileProviderTransaction(
   transaction: Pick<
     ReturnType<typeof normalizeProviderTransaction>,
@@ -256,7 +262,7 @@ export function reconcileProviderTransaction(
         (record) =>
           record.kind === 'expense' &&
           record.isInvoice === true &&
-          !record.hasPaymentSplits &&
+          !hasRealPaymentSplits(record) &&
           record.amountCents === amountCents &&
           record.date.slice(0, 10) === date &&
           !record.archivedAt &&
@@ -286,7 +292,7 @@ export function reconcileProviderTransaction(
         record.kind === expectedKind &&
         record.frequency === 'unica' &&
         !record.isInvoice &&
-        !record.hasPaymentSplits &&
+        !hasRealPaymentSplits(record) &&
         record.amountCents === amountCents &&
         record.date.slice(0, 10) === date &&
         !record.archivedAt &&
@@ -322,7 +328,7 @@ export function reconcileProviderTransaction(
       !record.voidedAt &&
       ((record.frequency !== 'unica' && record.amountCents === amountCents) ||
         (record.date.slice(0, 10) === date &&
-          record.hasPaymentSplits &&
+          hasRealPaymentSplits(record) &&
           record.splitParts?.some(
             (part) =>
               part.amountCents === amountCents &&

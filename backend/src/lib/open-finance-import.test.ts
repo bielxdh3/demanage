@@ -670,6 +670,109 @@ test('a single 100% card allocation does not hold an independent equal purchase'
   }
 });
 
+test('full card allocations link while real split parts stay held only by their payment account', () => {
+  const allocation = ledger({
+    cardId: 'card-1',
+    hasPaymentSplits: true,
+    splitParts: [],
+  });
+  const realSplit = ledger({
+    hasPaymentSplits: true,
+    splitParts: [
+      { amountCents: 7000, cardId: 'card-1' },
+      { amountCents: 3000, cardId: null },
+    ],
+  });
+  const cases = [
+    {
+      name: 'one 100% card allocation matches the same card and amount',
+      amount: '100.00',
+      accountType: 'CREDIT',
+      cardId: 'card-1',
+      existing: [allocation],
+      expectedStatus: 'review_match',
+      expectedCandidateIds: ['record-1'],
+    },
+    {
+      name: 'one 100% allocation on another card cannot consume an equal purchase',
+      amount: '100.00',
+      accountType: 'CREDIT',
+      cardId: 'card-2',
+      existing: [
+        {
+          ...allocation,
+          providerImportKey: 'pluggy:tx-first',
+        },
+      ],
+      expectedStatus: 'new',
+      expectedCandidateIds: [],
+    },
+    {
+      name: 'a card split part is retained on its card',
+      amount: '70.00',
+      accountType: 'CREDIT',
+      cardId: 'card-1',
+      existing: [realSplit],
+      expectedStatus: 'review_recurring',
+      expectedCandidateIds: ['record-1'],
+    },
+    {
+      name: 'a PIX split part is retained on a bank account',
+      amount: '30.00',
+      accountType: 'BANK',
+      cardId: null,
+      existing: [realSplit],
+      expectedStatus: 'review_recurring',
+      expectedCandidateIds: ['record-1'],
+    },
+    {
+      name: 'a card split part is not retained on another card',
+      amount: '70.00',
+      accountType: 'CREDIT',
+      cardId: 'card-2',
+      existing: [realSplit],
+      expectedStatus: 'new',
+      expectedCandidateIds: [],
+    },
+    {
+      name: 'a card split part is not retained on a bank account',
+      amount: '70.00',
+      accountType: 'BANK',
+      cardId: null,
+      existing: [realSplit],
+      expectedStatus: 'new',
+      expectedCandidateIds: [],
+    },
+    {
+      name: 'a PIX split part is not retained on a card account',
+      amount: '30.00',
+      accountType: 'CREDIT',
+      cardId: 'card-1',
+      existing: [realSplit],
+      expectedStatus: 'new',
+      expectedCandidateIds: [],
+    },
+  ] as const;
+
+  for (const [index, testCase] of cases.entries()) {
+    const result = reconcileProviderTransaction(
+      posted('debit', testCase.amount, `tx-matrix-${index}`),
+      {
+        accountType: testCase.accountType,
+        cardId: testCase.cardId,
+        existing: [...testCase.existing],
+      },
+    );
+
+    assert.equal(result.status, testCase.expectedStatus, testCase.name);
+    assert.deepEqual(
+      result.candidates.map(({ id }) => id),
+      testCase.expectedCandidateIds,
+      testCase.name,
+    );
+  }
+});
+
 test('a movement the bank changed after import goes back to review', () => {
   const transaction = posted('debit');
   const result = reconcileProviderTransaction(transaction, {
