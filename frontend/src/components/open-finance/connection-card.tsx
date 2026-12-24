@@ -13,6 +13,7 @@ import { queryKeys } from '@/lib/query-keys';
 import { useCalendarStore } from '@/stores/calendar-store';
 
 const CONNECTION_URL = '/open-finance/provider/connection';
+type ConnectionAction = 'pause' | 'resume' | 'disconnect';
 
 export function OpenFinanceConnectionCard() {
   const queryClient = useQueryClient();
@@ -22,19 +23,28 @@ export function OpenFinanceConnectionCard() {
   const { data } = useQuery({
     queryKey,
     queryFn: async () =>
-      (
-        await api.get<ProviderConnection | { available: false }>(CONNECTION_URL)
-      ).data,
+      (await api.get<ProviderConnection | { available: false }>(CONNECTION_URL))
+        .data,
   });
   const connection = data?.available ? data : null;
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<ConnectionAction | null>(null);
+  const busy = busyAction !== null;
+  const progressLabel =
+    busyAction === 'pause'
+      ? 'Pausando sincronização…'
+      : busyAction === 'resume'
+        ? 'Retomando sincronização…'
+        : busyAction === 'disconnect'
+          ? 'Desconectando banco…'
+          : null;
   const [error, setError] = useState<string | null>(null);
 
   async function run(
+    action: ConnectionAction,
     previous: ProviderConnection,
     request: () => Promise<{ data: ProviderConnection }>,
   ) {
-    setBusy(true);
+    setBusyAction(action);
     setError(null);
     try {
       const { data: next } = await request();
@@ -46,10 +56,13 @@ export function OpenFinanceConnectionCard() {
       }
     } catch (cause) {
       setError(
-        getApiErrorMessage(cause, 'Não foi possível concluir. Tente novamente.'),
+        getApiErrorMessage(
+          cause,
+          'Não foi possível concluir. Tente novamente.',
+        ),
       );
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -86,7 +99,8 @@ export function OpenFinanceConnectionCard() {
         Última verificação do consentimento:{' '}
         {connection.consentCheckedAt
           ? new Date(connection.consentCheckedAt).toLocaleString('pt-BR')
-          : 'não registrada'}.
+          : 'não registrada'}
+        .
       </p>
       {getConnectionNotices(connection).map((notice) => (
         <p key={notice} className='text-sm text-amber-400'>
@@ -98,19 +112,30 @@ export function OpenFinanceConnectionCard() {
           {error}
         </p>
       ) : null}
-      <div className='flex flex-col gap-2 sm:flex-row'>
+      {progressLabel ? (
+        <p role='status' className='sr-only'>
+          {progressLabel}
+        </p>
+      ) : null}
+      <div aria-busy={busy} className='flex flex-col gap-2 sm:flex-row'>
         <Button
           type='button'
           variant='outline'
           className='min-h-11 w-full sm:w-auto'
           disabled={busy}
           onClick={() =>
-            void run(connection, () =>
+            void run(connection.paused ? 'resume' : 'pause', connection, () =>
               api.put(CONNECTION_URL, { paused: !connection.paused }),
             )
           }
         >
-          {connection.paused ? 'Retomar sincronização' : 'Pausar sincronização'}
+          {busyAction === 'pause'
+            ? 'Pausando sincronização…'
+            : busyAction === 'resume'
+              ? 'Retomando sincronização…'
+              : connection.paused
+                ? 'Retomar sincronização'
+                : 'Pausar sincronização'}
         </Button>
         <Button
           type='button'
@@ -123,11 +148,15 @@ export function OpenFinanceConnectionCard() {
                 'Desconectar o banco? Os vínculos locais de contas e cartões serão removidos, mas os lançamentos já importados continuam. A autorização bancária permanece ativa até você revogá-la no Meu Pluggy.',
               )
             ) {
-              void run(connection, () => api.delete(CONNECTION_URL));
+              void run('disconnect', connection, () =>
+                api.delete(CONNECTION_URL),
+              );
             }
           }}
         >
-          Desconectar banco
+          {busyAction === 'disconnect'
+            ? 'Desconectando banco…'
+            : 'Desconectar banco'}
         </Button>
       </div>
     </section>

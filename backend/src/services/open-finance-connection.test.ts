@@ -270,6 +270,129 @@ test('a losing concurrent request returns the winner’s persisted transient fai
   }
 });
 
+test('a losing request stays retryable when release precedes its reread', async () => {
+  type Item = {
+    userId: string;
+    providerItemId: string;
+    pausedAt: Date | null;
+    connectionRevision: number;
+    lastAttemptAt: Date | null;
+    lastSyncedAt: Date | null;
+    lastError: string | null;
+  };
+  type ItemDelegate = {
+    findUnique: (args: unknown) => Promise<Item | null>;
+    updateMany: (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) => Promise<{ count: number }>;
+  };
+
+  const userId = 'synthetic-user';
+  const itemId = 'synthetic-item';
+  let item: Item = {
+    userId,
+    providerItemId: itemId,
+    pausedAt: null,
+    connectionRevision: 0,
+    lastAttemptAt: null,
+    lastSyncedAt: null,
+    lastError: null,
+  };
+  const delegate = prisma.openFinanceProviderItem as unknown as ItemDelegate;
+  const originalFindUnique = delegate.findUnique;
+  const originalUpdateMany = delegate.updateMany;
+  const initialReadsDone = deferred<void>();
+  const losingReservation = deferred<void>();
+  const releasedReservation = deferred<void>();
+  let initialReads = 0;
+  let providerCalls = 0;
+  const order: string[] = [];
+  const envNames = [
+    'OPEN_FINANCE_ENABLED',
+    'OPEN_FINANCE_USER_ID',
+    'PLUGGY_ITEM_ID',
+  ];
+  const previousEnv = envNames.map((name) => process.env[name]);
+  process.env.OPEN_FINANCE_ENABLED = 'true';
+  process.env.OPEN_FINANCE_USER_ID = userId;
+  process.env.PLUGGY_ITEM_ID = itemId;
+
+  delegate.findUnique = async (args) => {
+    if ((args as { select?: unknown }).select) {
+      await releasedReservation.promise;
+      order.push('reread');
+      return { ...item };
+    }
+    const observed = { ...item };
+    initialReads += 1;
+    if (initialReads === 2) initialReadsDone.resolve();
+    await initialReadsDone.promise;
+    return observed;
+  };
+  delegate.updateMany = async ({ where, data }) => {
+    if (data.lastError === 'rate_limited') {
+      throw new Error('Synthetic database failure while recording provider error');
+    }
+    const expectedAttemptAt = where.lastAttemptAt;
+    const attemptMatches =
+      expectedAttemptAt === null
+        ? item.lastAttemptAt === null
+        : expectedAttemptAt instanceof Date &&
+          item.lastAttemptAt?.getTime() === expectedAttemptAt.getTime();
+    if (
+      where.providerItemId !== itemId ||
+      where.userId !== userId ||
+      where.pausedAt !== null ||
+      where.connectionRevision !== item.connectionRevision ||
+      !attemptMatches
+    ) {
+      if (expectedAttemptAt === null && data.lastError === null) {
+        losingReservation.resolve();
+      }
+      return { count: 0 };
+    }
+    item = { ...item, ...data } as Item;
+    if (data.lastAttemptAt === null) {
+      order.push('released');
+      releasedReservation.resolve();
+    }
+    return { count: 1 };
+  };
+
+  const fetchSnapshot = async () => {
+    providerCalls += 1;
+    await losingReservation.promise;
+    throw new PluggyApiError('Synthetic provider failure', 429);
+  };
+  const requests = [
+    syncProviderConnection(userId, fetchSnapshot),
+    syncProviderConnection(userId, fetchSnapshot),
+  ];
+
+  try {
+    const results = await Promise.all(requests);
+    assert.equal(providerCalls, 1);
+    assert.deepEqual(
+      results
+        .filter((result) => result.status === 'failed')
+        .map((result) => result.reason)
+        .sort(),
+      ['rate_limited', 'unavailable'],
+    );
+    assert.deepEqual(order, ['released', 'reread']);
+    assert.equal(item.lastAttemptAt, null);
+    assert.equal(item.lastError, null);
+  } finally {
+    delegate.findUnique = originalFindUnique;
+    delegate.updateMany = originalUpdateMany;
+    envNames.forEach((name, index) => {
+      if (previousEnv[index] === undefined) delete process.env[name];
+      else process.env[name] = previousEnv[index];
+    });
+  }
+});
+
 test('resume and a failure still allow another same-day sync', () => {
   const successfulAt = new Date('2026-12-20T12:00:00.000Z');
   const reopenedAt = new Date('2026-12-20T14:15:00.000Z');

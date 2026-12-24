@@ -29,7 +29,11 @@ function installDom() {
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   for (const [key, value] of Object.entries(globals)) {
-    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+    Object.defineProperty(globalThis, key, {
+      value,
+      configurable: true,
+      writable: true,
+    });
   }
   return { browser, dom };
 }
@@ -47,9 +51,13 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
 
   const requests: string[] = [];
   let paused = false;
+  let pendingAction = deferred();
+  let actionStarted = deferred();
   api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
     const method = config.method!.toUpperCase();
-    requests.push(`${method} ${config.url}${config.data ? ` ${config.data}` : ''}`);
+    requests.push(
+      `${method} ${config.url}${config.data ? ` ${config.data}` : ''}`,
+    );
     if (method === 'POST') {
       return {
         config,
@@ -58,6 +66,10 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
         headers: {},
         data: { status: 'synced', pendingCount: 0 },
       };
+    }
+    if (method === 'PUT' || method === 'DELETE') {
+      actionStarted.resolve();
+      await pendingAction.promise;
     }
     if (method === 'PUT') paused = JSON.parse(String(config.data)).paused;
     if (method === 'DELETE') paused = true;
@@ -82,14 +94,14 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
   };
 
   const { createRoot } = await import('react-dom/client');
-  const { OpenFinanceConnectionCard } = await import(
-    '@/components/open-finance/connection-card'
-  );
+  const { OpenFinanceConnectionCard } =
+    await import('@/components/open-finance/connection-card');
   const host = dom.createElement('div');
   dom.body.append(host);
   const root = createRoot(host);
   const client = new QueryClient();
-  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+  const settle = () =>
+    act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
   const click = async (label: string) => {
     const button = [...host.querySelectorAll('button')].find(
       (element) => element.textContent === label,
@@ -98,30 +110,63 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
     await act(async () => button.click());
     await settle();
   };
+  const perform = async (label: string, progressLabel: string) => {
+    pendingAction = deferred();
+    actionStarted = deferred();
+    const request = pendingAction;
+    const started = actionStarted;
+    const button = [...host.querySelectorAll('button')].find(
+      (element) => element.textContent === label,
+    );
+    assert.ok(button, `button ${label}`);
+    await act(async () => button.click());
+    await started.promise;
+    try {
+      await settle();
+      assert.equal(button.textContent, progressLabel);
+      assert.equal(button.disabled, true);
+      assert.equal(
+        host.querySelector('.sr-only[role="status"]')?.textContent,
+        progressLabel,
+      );
+    } finally {
+      request.resolve();
+    }
+    await settle();
+  };
 
   try {
-    await act(async () => root.render(
-      createElement(QueryClientProvider, { client }, createElement(OpenFinanceConnectionCard)),
-    ));
+    await act(async () =>
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client },
+          createElement(OpenFinanceConnectionCard),
+        ),
+      ),
+    );
     await settle();
     assert.match(
       host.textContent!,
       /Última verificação do consentimento: 20\/12\/2026/,
     );
 
-    await click('Pausar sincronização');
+    await perform('Pausar sincronização', 'Pausando sincronização…');
     assert.match(host.textContent!, /Pausada/);
-    await click('Retomar sincronização');
+    await perform('Retomar sincronização', 'Retomando sincronização…');
     assert.match(host.textContent!, /Ativa/);
 
     await click('Desconectar banco');
     assert.ok(!requests.some((request) => request.startsWith('DELETE')));
-    assert.match(confirmationMessage, /vínculos locais de contas e cartões serão removidos/i);
+    assert.match(
+      confirmationMessage,
+      /vínculos locais de contas e cartões serão removidos/i,
+    );
     assert.match(confirmationMessage, /lançamentos já importados continuam/i);
     assert.match(confirmationMessage, /autorização bancária permanece ativa/i);
     assert.match(confirmationMessage, /Meu Pluggy/);
     confirmed = true;
-    await click('Desconectar banco');
+    await perform('Desconectar banco', 'Desconectando banco…');
     assert.match(host.textContent!, /Pausada/);
 
     const url = '/open-finance/provider/connection';
@@ -194,9 +239,8 @@ test('resuming after the app recorded a paused daily sync retries it in the same
   };
 
   const { createRoot } = await import('react-dom/client');
-  const { OpenFinanceConnectionCard } = await import(
-    '@/components/open-finance/connection-card'
-  );
+  const { OpenFinanceConnectionCard } =
+    await import('@/components/open-finance/connection-card');
   const { useOpenFinanceSync } = await import('@/hooks/use-open-finance-sync');
   function Layout() {
     useOpenFinanceSync();
@@ -206,7 +250,8 @@ test('resuming after the app recorded a paused daily sync retries it in the same
   dom.body.append(host);
   const root = createRoot(host);
   const client = new QueryClient();
-  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+  const settle = () =>
+    act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
   const click = async (label: string) => {
     const button = [...host.querySelectorAll('button')].find(
       (element) => element.textContent === label,
@@ -219,11 +264,7 @@ test('resuming after the app recorded a paused daily sync retries it in the same
   try {
     await act(async () =>
       root.render(
-        createElement(
-          QueryClientProvider,
-          { client },
-          createElement(Layout),
-        ),
+        createElement(QueryClientProvider, { client }, createElement(Layout)),
       ),
     );
     await settle();
@@ -259,7 +300,13 @@ for (const [name, holdFirstRead, syncFails] of [
     const finishSync = deferred();
     const firstRead = deferred();
     api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
-      const ok = (data: unknown) => ({ config, status: 200, statusText: 'OK', headers: {}, data });
+      const ok = (data: unknown) => ({
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data,
+      });
       if (config.method === 'post') {
         await finishSync.promise;
         synced = true;
@@ -283,8 +330,10 @@ for (const [name, holdFirstRead, syncFails] of [
     };
 
     const { createRoot } = await import('react-dom/client');
-    const { OpenFinanceConnectionCard } = await import('@/components/open-finance/connection-card');
-    const { useOpenFinanceSync } = await import('@/hooks/use-open-finance-sync');
+    const { OpenFinanceConnectionCard } =
+      await import('@/components/open-finance/connection-card');
+    const { useOpenFinanceSync } =
+      await import('@/hooks/use-open-finance-sync');
     function Layout() {
       useOpenFinanceSync();
       return createElement(OpenFinanceConnectionCard);
@@ -293,11 +342,14 @@ for (const [name, holdFirstRead, syncFails] of [
     dom.body.append(host);
     const root = createRoot(host);
     const client = new QueryClient();
-    const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+    const settle = () =>
+      act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
 
     try {
       await act(async () =>
-        root.render(createElement(QueryClientProvider, { client }, createElement(Layout))),
+        root.render(
+          createElement(QueryClientProvider, { client }, createElement(Layout)),
+        ),
       );
       await settle();
       assert.equal(reads, 1);

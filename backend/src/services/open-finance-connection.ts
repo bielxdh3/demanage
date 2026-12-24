@@ -206,15 +206,15 @@ async function reserveProviderSync(
   if (current.lastError) {
     return { status: 'failed' as const, reason: current.lastError };
   }
-  return {
-    status:
-      providerSyncDisposition(
-        current.lastAttemptAt,
-        current.lastSyncedAt,
-        current.lastError,
-        new Date(),
-      ) ?? ('fresh' as const),
-  };
+  const disposition = providerSyncDisposition(
+    current.lastAttemptAt,
+    current.lastSyncedAt,
+    current.lastError,
+    new Date(),
+  );
+  return disposition
+    ? { status: disposition }
+    : { status: 'failed' as const, reason: 'unavailable' as const };
 }
 
 async function releaseProviderSyncReservation(
