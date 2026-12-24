@@ -126,13 +126,17 @@ function callbackMatchesRequest(req: Request, config: VirkiOidcConfig) {
 
 virkiRoutes.get('/auth/virki/status', (_req, res) => {
   try {
-    res.json({ enabled: Boolean(currentConfig()) });
+    const enabled = Boolean(currentConfig());
+    res.json({
+      enabled,
+      googleHintEnabled: enabled && process.env.VIRKI_GOOGLE_HINT === 'true',
+    });
   } catch {
-    res.json({ enabled: false });
+    res.json({ enabled: false, googleHintEnabled: false });
   }
 });
 
-virkiRoutes.post('/auth/virki/start', async (_req, res) => {
+virkiRoutes.post('/auth/virki/start', async (req, res) => {
   let config: VirkiOidcConfig | null;
   try {
     config = currentConfig();
@@ -142,9 +146,14 @@ virkiRoutes.post('/auth/virki/start', async (_req, res) => {
   if (!config)
     return res.status(404).json({ error: 'Login com Virki indisponível' });
 
+  const idpHint =
+    process.env.VIRKI_GOOGLE_HINT === 'true' &&
+    bodyOf(req).idpHint === 'google'
+      ? 'google'
+      : undefined;
   const binding = randomBytes(32).toString('base64url');
   try {
-    const flow = await serviceFor(config).beginLogin(binding);
+    const flow = await serviceFor(config).beginLogin(binding, idpHint);
     res.cookie(PREAUTH_COOKIE, binding, cookieOptions());
     return res.json({ authorizationUrl: flow.authorizationUrl });
   } catch {

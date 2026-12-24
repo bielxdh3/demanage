@@ -47,7 +47,10 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [virkiEnabled, setVirkiEnabled] = useState(false);
-  const [virkiStarting, setVirkiStarting] = useState(false);
+  const [virkiGoogleHintEnabled, setVirkiGoogleHintEnabled] = useState(false);
+  const [virkiStarting, setVirkiStarting] = useState<'virki' | 'google' | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
 
   const virkiResult = new URLSearchParams(location.search).get('virki');
@@ -68,12 +71,20 @@ export function LoginPage() {
   useEffect(() => {
     let active = true;
     void api
-      .get<{ enabled: boolean }>('/auth/virki/status')
+      .get<{ enabled: boolean; googleHintEnabled: boolean }>(
+        '/auth/virki/status',
+      )
       .then(({ data }) => {
-        if (active) setVirkiEnabled(data.enabled);
+        if (active) {
+          setVirkiEnabled(data.enabled);
+          setVirkiGoogleHintEnabled(data.enabled && data.googleHintEnabled);
+        }
       })
       .catch(() => {
-        if (active) setVirkiEnabled(false);
+        if (active) {
+          setVirkiEnabled(false);
+          setVirkiGoogleHintEnabled(false);
+        }
       });
     return () => {
       active = false;
@@ -126,13 +137,13 @@ export function LoginPage() {
     }
   }
 
-  async function handleVirkiLogin() {
+  async function handleVirkiLogin(idpHint?: 'google') {
     setError(null);
-    setVirkiStarting(true);
+    setVirkiStarting(idpHint ? 'google' : 'virki');
     try {
       const { data } = await api.post<{ authorizationUrl: string }>(
         '/auth/virki/start',
-        {},
+        idpHint ? { idpHint } : {},
       );
       markVirkiLoginStarted();
       window.location.assign(data.authorizationUrl);
@@ -143,7 +154,7 @@ export function LoginPage() {
       setError(message);
       toast.error(message);
     } finally {
-      setVirkiStarting(false);
+      setVirkiStarting(null);
     }
   }
 
@@ -211,12 +222,28 @@ export function LoginPage() {
                 type='button'
                 variant='outline'
                 className='w-full'
-                disabled={submitting || virkiStarting}
+                disabled={submitting || virkiStarting !== null}
                 onClick={() => void handleVirkiLogin()}
               >
-                {virkiStarting ? <Spinner data-icon='inline-start' /> : null}
+                {virkiStarting === 'virki' ? (
+                  <Spinner data-icon='inline-start' />
+                ) : null}
                 Entrar com Virki
               </Button>
+              {virkiGoogleHintEnabled ? (
+                <Button
+                  type='button'
+                  variant='outline'
+                  className='w-full'
+                  disabled={submitting || virkiStarting !== null}
+                  onClick={() => void handleVirkiLogin('google')}
+                >
+                  {virkiStarting === 'google' ? (
+                    <Spinner data-icon='inline-start' />
+                  ) : null}
+                  Entrar com Google (via Virki)
+                </Button>
+              ) : null}
               <FieldDescription>
                 A conta só é vinculada após confirmação com sua senha local.
               </FieldDescription>
@@ -225,13 +252,13 @@ export function LoginPage() {
           <Button
             type='submit'
             className='w-full'
-            disabled={submitting || virkiStarting}
+            disabled={submitting || virkiStarting !== null}
           >
             {submitting ? <Spinner data-icon='inline-start' /> : null}
             Entrar
           </Button>
           <Button type='button' variant='outline' className='w-full'
-            disabled={submitting || virkiStarting || !email.trim() || !password}
+            disabled={submitting || virkiStarting !== null || !email.trim() || !password}
             onClick={() => void handleTrustedDeviceLogin()}>
             Entrar usando dispositivo confiável
           </Button>

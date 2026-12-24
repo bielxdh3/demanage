@@ -208,6 +208,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
     mode: 'login' | 'link',
     binding: string,
     linkContext?: { userId: string; sessionVersion: number },
+    idpHint?: 'google',
   ) {
     if (!binding) throw new Error('Missing Virki browser binding');
     const configuration = await getConfiguration();
@@ -231,13 +232,14 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       nonce,
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
+      ...(idpHint ? { idp_hint: idpHint } : {}),
     });
     return { state, authorizationUrl: authorizationUrl.href };
   }
 
   return {
-    beginLogin(binding: string) {
-      return beginFlow('login', binding);
+    beginLogin(binding: string, idpHint?: 'google') {
+      return beginFlow('login', binding, undefined, idpHint);
     },
 
     beginLink(userId: string, sessionVersion: number, binding: string) {
