@@ -448,11 +448,11 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
     );
     assert.match(
       equalCreditRows[0]?.textContent ?? '',
-      /Conta de origem: Conta Banco Azul.*Cart.o de destino: Visa Azul/s,
+      /Conta de origem: Conta Banco Azul.*Cart.o de destino no deManage: Visa Azul/s,
     );
     assert.match(
       equalCreditRows[1]?.textContent ?? '',
-      /Conta de origem: Conta Banco Viagem.*Cart.o de destino: Mastercard Viagem/s,
+      /Conta de origem: Conta Banco Viagem.*Cart.o de destino no deManage: Mastercard Viagem/s,
     );
     const duplicatePurchaseActions = equalCreditRows.map((item) =>
       item.querySelector('button')?.getAttribute('aria-label'),
