@@ -108,7 +108,9 @@ test('other users and a disabled flag see no connection and sync nothing', async
 test('the daily sync records expired consent without adding bank data', async () => {
   await withOwner(async (userId, itemId) => {
     const windows: Array<string | undefined> = [];
+    let providerCalls = 0;
     const fetchSnapshot = async (since?: string) => {
+      providerCalls += 1;
       windows.push(since);
       const expired = snapshot(itemId);
       expired.item = {
@@ -122,11 +124,52 @@ test('the daily sync records expired consent without adding bank data', async ()
     };
     const first = await syncProviderConnection(userId, fetchSnapshot);
     assert.deepEqual(first, { status: 'synced', pendingCount: 0 });
+    assert.equal(providerCalls, 1);
 
     // Within the minimum interval nothing is requested again.
     assert.deepEqual(await syncProviderConnection(userId, fetchSnapshot), {
       status: 'fresh',
     });
+    assert.equal(providerCalls, 1);
+
+    const originalFetch = globalThis.fetch;
+    const clientId = process.env.PLUGGY_CLIENT_ID;
+    const clientSecret = process.env.PLUGGY_CLIENT_SECRET;
+    const previewRequests: string[] = [];
+    process.env.PLUGGY_CLIENT_ID = 'synthetic-client';
+    process.env.PLUGGY_CLIENT_SECRET = 'synthetic-secret';
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? 'GET';
+      previewRequests.push(`${method} ${url.pathname}${url.search}`);
+      if (url.pathname === '/auth') {
+        return Response.json({ apiKey: 'synthetic-api-key' });
+      }
+      if (url.pathname === `/items/${itemId}`) {
+        return Response.json({
+          status: 'UPDATED',
+          consentExpiresAt: '2030-01-01T00:00:00.000Z',
+        });
+      }
+      if (url.pathname === '/accounts') {
+        return Response.json({ totalPages: 0, results: [] });
+      }
+      throw new Error(`Unexpected provider request: ${url.pathname}`);
+    };
+    try {
+      const preview = await getPluggyProviderPreview(userId);
+      assert.equal(preview.transactions.length, 0);
+      assert.ok(previewRequests.includes(`GET /items/${itemId}`));
+      assert.ok(
+        previewRequests.some((request) => request.startsWith('GET /accounts?')),
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (clientId === undefined) delete process.env.PLUGGY_CLIENT_ID;
+      else process.env.PLUGGY_CLIENT_ID = clientId;
+      if (clientSecret === undefined) delete process.env.PLUGGY_CLIENT_SECRET;
+      else process.env.PLUGGY_CLIENT_SECRET = clientSecret;
+    }
 
     await prisma.openFinanceProviderItem.update({
       where: { providerItemId: itemId },
@@ -141,7 +184,8 @@ test('the daily sync records expired consent without adding bank data', async ()
     const state = await getProviderConnection(userId);
     assert.ok(state.available);
     assert.equal(state.pendingCount, 0);
-    assert.equal(state.consentCheckedAt, '2026-12-21T10:00:00.000Z');
+    assert.ok(state.lastAttemptAt);
+    assert.equal(state.consentCheckedAt, state.lastAttemptAt);
     assert.equal(state.consentExpired, true);
     assert.equal(state.lastError, null);
     assert.equal(await prisma.expense.count({ where: { userId } }), 0);

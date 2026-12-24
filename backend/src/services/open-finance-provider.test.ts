@@ -314,16 +314,17 @@ test('an expired consent check preserves the last financial sync and pending sta
   const state = fake.providerItem();
   assert.ok(state);
   assert.equal((state.lastSyncedAt as Date).getTime(), lastSyncedAt.getTime());
+  assert.ok((state.lastAttemptAt as Date).getTime() > lastSyncedAt.getTime());
+  assert.equal(
+    (state.consentCheckedAt as Date).getTime(),
+    (state.lastAttemptAt as Date).getTime(),
+  );
   assert.equal(state.pendingCount, 4);
   assert.equal(state.billsUnavailable, true);
   assert.equal(state.itemStatus, 'UPDATED');
   assert.equal(
     (state.consentExpiresAt as Date).toISOString(),
     '2026-12-20T11:59:00.000Z',
-  );
-  assert.equal(
-    (state.consentCheckedAt as Date).toISOString(),
-    '2026-12-20T12:00:00.000Z',
   );
 });
 

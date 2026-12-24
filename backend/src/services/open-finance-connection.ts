@@ -27,10 +27,16 @@ export function shouldSkipProviderSync(
   lastSyncedAt: Date | null | undefined,
   lastError: string | null | undefined,
   now: Date,
+  consentCheckedAt?: Date | null,
 ) {
   return (
-    providerSyncDisposition(lastAttemptAt, lastSyncedAt, lastError, now) !==
-    null
+    providerSyncDisposition(
+      lastAttemptAt,
+      lastSyncedAt,
+      lastError,
+      now,
+      consentCheckedAt,
+    ) !== null
   );
 }
 
@@ -173,6 +179,7 @@ async function reserveProviderSync(
       lastAttemptAt: true,
       lastSyncedAt: true,
       lastError: true,
+      consentCheckedAt: true,
     },
   });
   if (!current || current.userId !== userId) {
@@ -187,6 +194,7 @@ async function reserveProviderSync(
     current.lastSyncedAt,
     current.lastError,
     new Date(),
+    current.consentCheckedAt,
   );
   return disposition
     ? { status: disposition }
@@ -235,6 +243,7 @@ export async function syncProviderConnection(
     item?.lastSyncedAt,
     item?.lastError,
     new Date(),
+    item?.consentCheckedAt,
   );
   if (existingSync) return { status: existingSync };
 

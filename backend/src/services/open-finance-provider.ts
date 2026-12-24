@@ -85,6 +85,7 @@ export function providerSyncDisposition(
   lastSyncedAt: Date | null | undefined,
   lastError: string | null | undefined,
   now: Date,
+  consentCheckedAt?: Date | null,
 ): 'fresh' | 'in_progress' | null {
   if (lastError) return null;
 
@@ -93,13 +94,18 @@ export function providerSyncDisposition(
     lastAttemptAt !== undefined &&
     dayKeyInSaoPaulo(lastAttemptAt) === dayKeyInSaoPaulo(now) &&
     now.getTime() - lastAttemptAt.getTime() < MIN_SYNC_INTERVAL_MS;
-  const succeededToday =
+  const completedAttempt =
     lastAttemptAt !== null &&
     lastAttemptAt !== undefined &&
-    lastSyncedAt !== null &&
-    lastSyncedAt !== undefined &&
-    lastAttemptAt.getTime() === lastSyncedAt.getTime() &&
-    dayKeyInSaoPaulo(lastSyncedAt) === dayKeyInSaoPaulo(now);
+    ((lastSyncedAt !== null &&
+      lastSyncedAt !== undefined &&
+      lastAttemptAt.getTime() === lastSyncedAt.getTime()) ||
+      (consentCheckedAt !== null &&
+        consentCheckedAt !== undefined &&
+        lastAttemptAt.getTime() === consentCheckedAt.getTime()));
+  const succeededToday =
+    completedAttempt &&
+    dayKeyInSaoPaulo(lastAttemptAt) === dayKeyInSaoPaulo(now);
 
   if (succeededToday) return 'fresh';
   return attemptIsRecent ? 'in_progress' : null;
@@ -320,6 +326,7 @@ export async function getPluggyProviderPreview(userId: string) {
       lastAttemptAt: true,
       lastSyncedAt: true,
       lastError: true,
+      consentCheckedAt: true,
       connectionRevision: true,
     },
   });
@@ -334,6 +341,7 @@ export async function getPluggyProviderPreview(userId: string) {
       existingItem.lastSyncedAt,
       existingItem.lastError,
       new Date(),
+      existingItem.consentCheckedAt,
     ) === 'in_progress'
   ) {
     throw conflict(SYNC_IN_PROGRESS_MESSAGE);
@@ -475,8 +483,8 @@ export async function createPluggyProviderPreview(
   let evaluatedTransactions: EvaluatedProviderTransaction[] = [];
   try {
     await database.$transaction(async (tx) => {
-      // Matching timestamps mark a completed sync; reservations, failures, and
-      // consent-only checks only advance lastAttemptAt.
+      // Matching timestamps mark a completed financial sync. An expired
+      // consent check uses consentCheckedAt as its completion marker.
       const state = {
         ...(!consentExpired ? { lastSyncedAt: syncRecordedAt } : {}),
         lastAttemptAt: syncRecordedAt,
@@ -487,7 +495,11 @@ export async function createPluggyProviderPreview(
               consentExpiresAt: snapshot.item.consentExpiresAt
                 ? new Date(snapshot.item.consentExpiresAt)
                 : null,
-              consentCheckedAt: new Date(snapshot.item.checkedAt),
+              // A completed consent-only check marks the attempt without
+              // advancing the financial sync cursor.
+              consentCheckedAt: new Date(
+                consentExpired ? syncRecordedAt : snapshot.item.checkedAt,
+              ),
             }
           : {}),
         ...(!consentExpired

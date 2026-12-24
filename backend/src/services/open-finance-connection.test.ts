@@ -10,6 +10,7 @@ import {
   type PluggySnapshot,
 } from '@/lib/pluggy-adapter';
 import { prisma } from '@/lib/prisma';
+import { providerSyncDisposition } from '@/services/open-finance-provider';
 import {
   getProviderConnection,
   setProviderPaused,
@@ -58,6 +59,26 @@ test('a recent reservation still blocks a duplicate before it finishes', () => {
   const retriedAt = new Date('2026-12-20T12:30:00.000Z');
 
   assert.equal(shouldSkipProviderSync(attemptAt, null, null, retriedAt), true);
+});
+
+test('a completed consent check is fresh without a financial sync cursor', () => {
+  const checkedAt = new Date('2026-12-20T12:00:00.000Z');
+  const retriedAt = new Date('2026-12-20T12:30:00.000Z');
+
+  assert.equal(
+    providerSyncDisposition(checkedAt, null, null, retriedAt, checkedAt),
+    'fresh',
+  );
+  assert.equal(
+    providerSyncDisposition(
+      checkedAt,
+      null,
+      null,
+      retriedAt,
+      new Date(checkedAt.getTime() - 1),
+    ),
+    'in_progress',
+  );
 });
 
 test('an active reservation reports in progress without starting another read', async () => {
