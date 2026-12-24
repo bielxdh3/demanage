@@ -735,13 +735,11 @@ test('preview and confirmation use the effective receipt amount and date', async
   );
 });
 
-test('a confirmed historical salary credit stays held after a salary increase', async () => {
+test('a salary credit received outside its competence stays held after a salary increase', async () => {
   const currentMonth = dayKeyInSaoPaulo(new Date()).slice(0, 7);
-  const [year, month] = currentMonth.split('-').map(Number);
-  const receivedMonth = new Date(Date.UTC(year, month - 2, 1, 12))
-    .toISOString()
-    .slice(0, 7);
-  const receivedOn = `${receivedMonth}-08`;
+  const receivedMonth = addDaysToKey(`${currentMonth}-01`, -1).slice(0, 7);
+  const receivedOn = `${currentMonth}-05`;
+  const receivedAt = new Date(`${receivedOn}T15:00:00.000Z`);
 
   await withSyntheticOwner(
     async (owner) => {
@@ -775,10 +773,18 @@ test('a confirmed historical salary credit stays held after a salary increase', 
         where: { entryId_month: { entryId: salary.id, month: receivedMonth } },
       });
       assert.equal(Number(receipt.amount), 3000);
+      await prisma.entryReceipt.update({
+        where: { id: receipt.id },
+        data: { receivedAt },
+      });
+      await prisma.entry.update({
+        where: { id: salary.id },
+        data: { receivedAt },
+      });
 
       const preview = await getPluggyProviderPreview(owner.id);
       const credit = preview.transactions.find(
-        ({ id }) => id === 'historical-salary-credit',
+        ({ id }) => id === 'late-historical-salary-credit',
       );
       assert.ok(credit);
       assert.equal(credit.reconciliation, 'review_recurring');
@@ -786,16 +792,39 @@ test('a confirmed historical salary credit stays held after a salary increase', 
         credit.candidates.map(({ id }) => id),
         [salary.id],
       );
+      const differentDate = preview.transactions.find(
+        ({ id }) => id === 'same-value-other-date',
+      );
+      assert.ok(differentDate);
+      assert.equal(differentDate.reconciliation, 'new');
       await assert.rejects(
-        importPluggyTransaction(owner.id, confirmation(preview, credit)),
-        /Movimentação inválida/,
+        importPluggyTransaction(owner.id, {
+          ...confirmation(preview, credit),
+          reconciliation: 'new',
+          candidateId: null,
+        }),
+        /Conciliação mudou/,
       );
       assert.equal(
         await prisma.entry.count({ where: { userId: owner.id } }),
         1,
       );
+      assert.equal(
+        await prisma.entry.count({
+          where: { userId: owner.id, providerImportKey: { not: null } },
+        }),
+        0,
+      );
     },
-    [movement('historical-salary-credit', 'CREDIT', 3000, receivedOn)],
+    [
+      movement('late-historical-salary-credit', 'CREDIT', 3000, receivedOn),
+      movement(
+        'same-value-other-date',
+        'CREDIT',
+        3000,
+        addDaysToKey(receivedOn, 1),
+      ),
+    ],
   );
 });
 

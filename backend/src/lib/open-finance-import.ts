@@ -158,7 +158,11 @@ export type ExistingLedgerRecord = {
   providerImportKey?: string | null;
   providerFingerprint?: string | null;
   receiptRecorded?: boolean;
-  receiptAmountsByMonth?: Array<{ month: string; amountCents: number }>;
+  receiptAmountsByMonth?: Array<{
+    month: string;
+    amountCents: number;
+    receivedAt: Date;
+  }>;
   payments?: Array<{ month: string; amountCents: number; paidAt: Date }>;
   splitParts?: Array<{ amountCents: number; cardId: string | null }>;
   splitVersions?: Array<{
@@ -317,6 +321,20 @@ function paidSplitPartMatchesMovement(
   );
 }
 
+function receiptMatchesMovement(
+  record: ExistingLedgerRecord,
+  date: string,
+  amountCents: number,
+) {
+  return (
+    record.receiptAmountsByMonth?.some(
+      (receipt) =>
+        receipt.amountCents === amountCents &&
+        dayKeyInSaoPaulo(receipt.receivedAt) === date,
+    ) ?? false
+  );
+}
+
 export function reconcileProviderTransaction(
   transaction: Pick<
     ReturnType<typeof normalizeProviderTransaction>,
@@ -450,9 +468,10 @@ export function reconcileProviderTransaction(
       !record.archivedAt &&
       !record.voidedAt &&
       ((record.frequency !== 'unica' &&
-        (record.receiptAmountsByMonth?.find(
+        ((record.receiptAmountsByMonth?.find(
           ({ month }) => month === date.slice(0, 7),
-        )?.amountCents ?? record.amountCents) === amountCents) ||
+        )?.amountCents ?? record.amountCents) === amountCents ||
+          receiptMatchesMovement(record, date, amountCents))) ||
         splitPartMatchesMovement(
           record,
           date,

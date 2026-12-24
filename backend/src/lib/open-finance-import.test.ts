@@ -833,6 +833,39 @@ test('a value that matches a recurring record or a split part is not importable 
   assert.equal(pixPart.status, 'review_recurring');
 });
 
+test('a monthly salary receipt is retained by its actual date across competence months', () => {
+  const salary = ledger({
+    kind: 'entry',
+    amountCents: 400_000,
+    frequency: 'mensal',
+    date: '',
+    receiptAmountsByMonth: [
+      {
+        month: '2026-11',
+        amountCents: 300_000,
+        receivedAt: new Date('2026-12-05T15:00:00.000Z'),
+      },
+    ],
+  });
+  const result = reconcileProviderTransaction(
+    posted('credit', '3000.00', 'late-salary', '2026-12-05'),
+    { ...bank, existing: [salary] },
+  );
+
+  assert.deepEqual(result, {
+    status: 'review_recurring',
+    candidates: [{ id: 'record-1', kind: 'entry' }],
+  });
+  assert.equal(
+    reconcileProviderTransaction(
+      posted('credit', '3000.00', 'different-date', '2026-12-06'),
+      { ...bank, existing: [salary] },
+    ).status,
+    'new',
+    'the receipt amount alone does not retain another date',
+  );
+});
+
 test('a real split is retained only for the payment account that owns its part', () => {
   const splitExpense = ledger({
     hasPaymentSplits: true,

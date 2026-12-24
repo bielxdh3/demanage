@@ -439,6 +439,50 @@ test('monthly recurring income uses a confirmed receipt only for its competence'
   );
 });
 
+test('monthly salary receipts retain only a same-date credit outside competence', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const credits = snapshot(['late-historical-credit', 'same-value-other-date']);
+  const [received, otherDate] = credits.transactions[0].records;
+  received.type = 'CREDIT';
+  received.amount = 3000;
+  received.date = '2026-12-05';
+  otherDate.type = 'CREDIT';
+  otherDate.amount = 3000;
+  otherDate.date = '2026-12-06';
+
+  const result = await createPreview(
+    'synthetic-user',
+    credits,
+    fakeDatabase([
+      row('monthly-salary', 'entry', 'mensal', undefined, {
+        amount: 4000,
+        providerImportKey: null,
+        receiptsByMonth: [
+          {
+            month: '2026-11',
+            amount: 3000,
+            receivedAt: '2026-12-05T15:00:00.000Z',
+          },
+        ],
+      }),
+    ]).database,
+  );
+
+  assert.deepEqual(
+    result.transactions.map(({ id, reconciliation, candidates }) => [
+      id,
+      reconciliation,
+      candidates.map(({ id: candidateId }) => candidateId),
+    ]),
+    [
+      ['late-historical-credit', 'review_recurring', ['monthly-salary']],
+      ['same-value-other-date', 'new', []],
+    ],
+  );
+});
+
 test('provider preview takes the user write lock before account and audit writes', async () => {
   const createPreview = await loadPreview();
   if (!createPreview) return;
