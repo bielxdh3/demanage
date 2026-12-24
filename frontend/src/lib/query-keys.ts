@@ -9,6 +9,7 @@ export const queryKeys = {
   entries: ['entries'] as const,
   financialHistory: ['financial-history'] as const,
   cards: ['cards'] as const,
+  openFinanceConnection: ['open-finance-connection'] as const,
   piggyBanks: {
     all: ['piggy-banks'] as const,
     list: (includeArchived: boolean) =>

@@ -1,4 +1,5 @@
 type Fetcher = typeof fetch;
+type ShouldContinue = () => boolean | Promise<boolean>;
 
 export type PluggyAccount = {
   id: string;
@@ -21,6 +22,19 @@ export type PluggySnapshot = {
   accounts: PluggyAccount[];
   transactions: PluggyAccountRecords<PluggyRecord>[];
   bills: PluggyAccountRecords<PluggyRecord>[];
+  /** Connection state reported by the provider; null when it cannot be read. */
+  item?: PluggyItemState | null;
+  /** Credit accounts whose connector does not offer bills. */
+  billsUnavailable?: string[];
+};
+
+export type PluggyItemState = {
+  status: string | null;
+  lastUpdatedAt: string | null;
+  consentExpiresAt: string | null;
+  checkedAt: string;
+  /** Open Finance only; null until the provider has listed the resources. */
+  hasResourcesPendingAuthorization?: boolean | null;
 };
 
 export type PluggyClientConfig = {
@@ -30,9 +44,13 @@ export type PluggyClientConfig = {
   baseUrl?: string;
   fetcher?: Fetcher;
   now?: () => number;
+  sleep?: (ms: number) => Promise<unknown>;
 };
 
 export class PluggyApiError extends Error {
+  /** Item state confirmed before a financial read failed. */
+  item?: PluggyItemState;
+
   constructor(
     message: string,
     readonly status: number | null = null,
@@ -42,10 +60,38 @@ export class PluggyApiError extends Error {
   }
 }
 
+export class PluggyRequestCancelledError extends Error {
+  constructor() {
+    super('Pluggy read invalidated by a connection change');
+    this.name = 'PluggyRequestCancelledError';
+  }
+}
+
 const API_BASE_URL = 'https://api.pluggy.ai';
 const API_KEY_TTL_MS = 110 * 60 * 1000;
 const PAGE_SIZE = 500;
 const MAX_PAGES = 10_000;
+const MAX_ATTEMPTS = 3;
+const MAX_WAIT_MS = 10_000;
+const NO_BILLS_STATUSES = [400, 403, 404];
+
+function retryDelayMs(response: Response, attempt: number, now: number) {
+  const retryAfter = response.headers.get('retry-after');
+  const seconds =
+    retryAfter !== null && /^\d+$/.test(retryAfter.trim())
+      ? Number(retryAfter)
+      : Number.NaN;
+  const retryDate =
+    retryAfter !== null && Number.isNaN(seconds)
+      ? Date.parse(retryAfter)
+      : Number.NaN;
+  const delay = Number.isFinite(seconds)
+    ? seconds * 1000
+    : Number.isNaN(retryDate)
+      ? 1000 * attempt
+      : retryDate - now;
+  return Math.min(Math.max(delay, 0), MAX_WAIT_MS);
+}
 
 function objectOf(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -121,9 +167,17 @@ function cursorPageOf<T extends PluggyRecord>(
   };
 }
 
+/** An unread body keeps the connection busy; failing to drop it is harmless. */
+async function release(response: Response) {
+  await response.body?.cancel().catch(() => {});
+}
+
 export function createPluggyClient(config: PluggyClientConfig) {
   const fetcher = config.fetcher ?? fetch;
   const now = config.now ?? Date.now;
+  const sleep =
+    config.sleep ??
+    ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const baseUrl = (config.baseUrl ?? API_BASE_URL).replace(/\/$/, '');
   if (
     !config.clientId.trim() ||
@@ -141,25 +195,40 @@ export function createPluggyClient(config: PluggyClientConfig) {
     path: string,
     key?: string,
     body?: unknown,
+    shouldContinue?: ShouldContinue,
   ): Promise<unknown> {
     let response: Response;
-    try {
-      response = await fetcher(`${baseUrl}${path}`, {
-        method: body === undefined ? 'GET' : 'POST',
-        headers: {
-          accept: 'application/json',
-          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-          ...(key ? { 'X-API-KEY': key } : {}),
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(15_000),
-      });
-    } catch {
-      throw new PluggyApiError('Pluggy is unavailable');
+    for (let attempt = 1; ; attempt += 1) {
+      if (shouldContinue && !(await shouldContinue())) {
+        throw new PluggyRequestCancelledError();
+      }
+      try {
+        response = await fetcher(`${baseUrl}${path}`, {
+          method: body === undefined ? 'GET' : 'POST',
+          headers: {
+            accept: 'application/json',
+            ...(body === undefined
+              ? {}
+              : { 'content-type': 'application/json' }),
+            ...(key ? { 'X-API-KEY': key } : {}),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          signal: AbortSignal.timeout(15_000),
+        });
+      } catch {
+        throw new PluggyApiError('Pluggy is unavailable');
+      }
+      const transient = response.status === 429 || response.status >= 500;
+      if (!transient || attempt >= MAX_ATTEMPTS) break;
+      const delay = retryDelayMs(response, attempt, now());
+      await release(response);
+      await sleep(delay);
     }
 
-    if (!response.ok)
+    if (!response.ok) {
+      await release(response);
       throw new PluggyApiError('Pluggy request failed', response.status);
+    }
     try {
       return (await response.json()) as unknown;
     } catch {
@@ -170,15 +239,20 @@ export function createPluggyClient(config: PluggyClientConfig) {
     }
   }
 
-  async function getApiKey(): Promise<string> {
+  async function getApiKey(shouldContinue?: ShouldContinue): Promise<string> {
     if (apiKey && apiKeyExpiresAt > now()) return apiKey;
     if (!apiKeyRequest) {
       apiKeyRequest = (async () => {
         const response = objectOf(
-          await request('/auth', undefined, {
-            clientId: config.clientId,
-            clientSecret: config.clientSecret,
-          }),
+          await request(
+            '/auth',
+            undefined,
+            {
+              clientId: config.clientId,
+              clientSecret: config.clientSecret,
+            },
+            shouldContinue,
+          ),
         );
         if (typeof response.apiKey !== 'string' || !response.apiKey) {
           throw new PluggyApiError('Pluggy authentication failed');
@@ -193,11 +267,52 @@ export function createPluggyClient(config: PluggyClientConfig) {
     return apiKeyRequest;
   }
 
-  async function get<T>(path: string): Promise<T> {
-    return (await request(path, await getApiKey())) as T;
+  async function get<T>(
+    path: string,
+    shouldContinue?: ShouldContinue,
+  ): Promise<T> {
+    const key = await getApiKey(shouldContinue);
+    try {
+      return (await request(path, key, undefined, shouldContinue)) as T;
+    } catch (error) {
+      if (!(error instanceof PluggyApiError) || error.status !== 401)
+        throw error;
+      // The key can be revoked before its local expiry.
+      if (apiKey === key) apiKey = null;
+      return (await request(
+        path,
+        await getApiKey(shouldContinue),
+        undefined,
+        shouldContinue,
+      )) as T;
+    }
   }
 
-  async function getAccounts(): Promise<PluggyAccount[]> {
+  async function getItem(
+    shouldContinue?: ShouldContinue,
+  ): Promise<PluggyItemState> {
+    const item = objectOf(
+      await get(`/items/${encodeURIComponent(config.itemId)}`, shouldContinue),
+    );
+    const text = (value: unknown) => (typeof value === 'string' ? value : null);
+    return {
+      status: text(item.status),
+      lastUpdatedAt: text(item.lastUpdatedAt),
+      // An unparsable date would make the whole sync fail on write.
+      consentExpiresAt: Number.isNaN(Date.parse(String(item.consentExpiresAt)))
+        ? null
+        : text(item.consentExpiresAt),
+      checkedAt: new Date(now()).toISOString(),
+      hasResourcesPendingAuthorization:
+        typeof item.hasResourcesPendingAuthorization === 'boolean'
+          ? item.hasResourcesPendingAuthorization
+          : null,
+    };
+  }
+
+  async function getAccounts(
+    shouldContinue?: ShouldContinue,
+  ): Promise<PluggyAccount[]> {
     const results: PluggyAccount[] = [];
     for (let page = 1; page <= MAX_PAGES; page += 1) {
       const query = new URLSearchParams({
@@ -206,7 +321,7 @@ export function createPluggyClient(config: PluggyClientConfig) {
         pageSize: String(PAGE_SIZE),
       });
       const response = accountPageOf(
-        await get(`/accounts?${query.toString()}`),
+        await get(`/accounts?${query.toString()}`, shouldContinue),
       );
       results.push(...response.results);
       if (page >= response.totalPages) return results;
@@ -214,14 +329,23 @@ export function createPluggyClient(config: PluggyClientConfig) {
     throw new PluggyApiError('Pluggy account pagination exceeded its limit');
   }
 
-  async function getTransactions(accountId: string): Promise<PluggyRecord[]> {
+  async function getTransactions(
+    accountId: string,
+    dateFrom?: string,
+    shouldContinue?: ShouldContinue,
+  ): Promise<PluggyRecord[]> {
     const results: PluggyRecord[] = [];
-    const initialQuery = new URLSearchParams({ accountId });
+    const initialQuery = new URLSearchParams({
+      accountId,
+      ...(dateFrom ? { dateFrom } : {}),
+    });
     let path = `/v2/transactions?${initialQuery.toString()}`;
     const cursors = new Set<string>();
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const response = cursorPageOf<PluggyRecord>(await get(path));
+      const response = cursorPageOf<PluggyRecord>(
+        await get(path, shouldContinue),
+      );
       results.push(...response.results);
       if (response.next === null) return results;
       if (
@@ -239,7 +363,10 @@ export function createPluggyClient(config: PluggyClientConfig) {
     );
   }
 
-  async function getBills(accountId: string): Promise<PluggyRecord[]> {
+  async function getBills(
+    accountId: string,
+    shouldContinue?: ShouldContinue,
+  ): Promise<PluggyRecord[]> {
     const results: PluggyRecord[] = [];
     for (let page = 1; page <= MAX_PAGES; page += 1) {
       const query = new URLSearchParams({
@@ -248,7 +375,7 @@ export function createPluggyClient(config: PluggyClientConfig) {
         pageSize: String(PAGE_SIZE),
       });
       const response = resultPageOf<PluggyRecord>(
-        await get(`/bills?${query.toString()}`),
+        await get(`/bills?${query.toString()}`, shouldContinue),
       );
       results.push(...response.results);
       if (page >= response.totalPages) return results;
@@ -256,25 +383,119 @@ export function createPluggyClient(config: PluggyClientConfig) {
     throw new PluggyApiError('Pluggy bill pagination exceeded its limit');
   }
 
-  async function getSnapshot(): Promise<PluggySnapshot> {
-    const accounts = await getAccounts();
-    const transactions: PluggyAccountRecords<PluggyRecord>[] = [];
-    const bills: PluggyAccountRecords<PluggyRecord>[] = [];
-
-    for (const account of accounts) {
-      transactions.push({
-        accountId: account.id,
-        records: await getTransactions(account.id),
-      });
-      if (account.type === 'CREDIT') {
-        bills.push({
-          accountId: account.id,
-          records: await getBills(account.id),
-        });
-      }
+  async function getSnapshot(
+    options: {
+      since?: string;
+      shouldContinue?: ShouldContinue;
+      knownConsentExpiresAt?: string;
+    } = {},
+  ): Promise<PluggySnapshot> {
+    const knownConsentExpiresAt = options.knownConsentExpiresAt
+      ? Date.parse(options.knownConsentExpiresAt)
+      : Number.NaN;
+    const knownConsentExpired = () =>
+      Number.isFinite(knownConsentExpiresAt) && knownConsentExpiresAt <= now();
+    // Metadata outages only block reads after an expired consent was confirmed.
+    let item: PluggyItemState | null;
+    try {
+      item = await getItem(options.shouldContinue);
+    } catch (error) {
+      if (error instanceof PluggyRequestCancelledError) throw error;
+      if (knownConsentExpired()) throw error;
+      item = null;
     }
+    if (knownConsentExpired() && !item?.consentExpiresAt) {
+      throw new PluggyApiError('Pluggy consent renewal could not be confirmed');
+    }
+    const expiredSnapshot = (expired: PluggyItemState): PluggySnapshot => ({
+      itemId: config.itemId,
+      accounts: [],
+      transactions: [],
+      bills: [],
+      item: expired,
+      billsUnavailable: [],
+    });
+    if (
+      item?.consentExpiresAt &&
+      Date.parse(item.consentExpiresAt) <= Date.parse(item.checkedAt)
+    ) {
+      return expiredSnapshot(item);
+    }
+    const effectiveConsentExpiresAt = item?.consentExpiresAt
+      ? Date.parse(item.consentExpiresAt)
+      : knownConsentExpiresAt;
+    const shouldContinueFinancialRead = async () => {
+      if (options.shouldContinue && !(await options.shouldContinue())) {
+        return false;
+      }
+      return (
+        !Number.isFinite(effectiveConsentExpiresAt) ||
+        effectiveConsentExpiresAt > now()
+      );
+    };
+    try {
+      const accounts = await getAccounts(shouldContinueFinancialRead);
+      const transactions: PluggyAccountRecords<PluggyRecord>[] = [];
+      const bills: PluggyAccountRecords<PluggyRecord>[] = [];
+      const billsUnavailable: string[] = [];
 
-    return { itemId: config.itemId, accounts, transactions, bills };
+      for (const account of accounts) {
+        transactions.push({
+          accountId: account.id,
+          records: await getTransactions(
+            account.id,
+            options.since,
+            shouldContinueFinancialRead,
+          ),
+        });
+        if (account.type === 'CREDIT') {
+          try {
+            bills.push({
+              accountId: account.id,
+              records: await getBills(account.id, shouldContinueFinancialRead),
+            });
+          } catch (error) {
+            if (
+              !(error instanceof PluggyApiError) ||
+              !NO_BILLS_STATUSES.includes(error.status ?? 0)
+            )
+              throw error;
+            billsUnavailable.push(account.id);
+          }
+        }
+      }
+
+      if (!(await shouldContinueFinancialRead())) {
+        throw new PluggyRequestCancelledError();
+      }
+
+      return {
+        itemId: config.itemId,
+        accounts,
+        transactions,
+        bills,
+        item,
+        billsUnavailable,
+      };
+    } catch (error) {
+      // Consent that lapses mid-read is a result to record, not a connection
+      // change: report it like a consent that was already expired.
+      if (error instanceof PluggyApiError && item) error.item = item;
+      if (
+        !(error instanceof PluggyRequestCancelledError) ||
+        !(effectiveConsentExpiresAt <= now()) ||
+        (options.shouldContinue && !(await options.shouldContinue()))
+      ) {
+        throw error;
+      }
+      if (!item?.consentExpiresAt) {
+        throw new PluggyApiError('Pluggy consent expired during the read');
+      }
+      return expiredSnapshot({
+        ...item,
+        checkedAt: new Date(now()).toISOString(),
+      });
+    }
   }
 
   return { getAccounts, getTransactions, getBills, getSnapshot };
