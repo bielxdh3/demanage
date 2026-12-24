@@ -7,3 +7,13 @@ export function loginRedirect(state: unknown): string {
   if (!/^\?uid=[A-Za-z0-9_-]{8,128}$/.test(from.search)) return '/';
   return `/oauth/consent${from.search}`;
 }
+
+/**
+ * A signed-in user only reaches /login?virki=erro when linking failed; send
+ * them to the profile so the failure is not dropped by the redirect.
+ */
+export function authenticatedRedirect(search: string, fallback: string): string {
+  return new URLSearchParams(search).get('virki') === 'erro'
+    ? '/perfil?virki=erro'
+    : fallback;
+}

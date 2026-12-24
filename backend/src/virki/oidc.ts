@@ -1,0 +1,326 @@
+import * as oidc from 'openid-client';
+
+export type VirkiOidcConfig = {
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+};
+
+export type VirkiAccount = {
+  id: string;
+  email: string;
+  name: string;
+  sessionVersion: number;
+  virkiIssuer: string | null;
+  virkiSubject: string | null;
+};
+
+export type VirkiFlowData = {
+  nonce: string;
+  codeVerifier: string;
+  mode: 'login' | 'link';
+  userId?: string;
+  sessionVersion?: number;
+};
+
+export interface VirkiFlowStore {
+  create(state: string, binding: string, data: VirkiFlowData): Promise<void>;
+  consume(state: string, binding: string): Promise<VirkiFlowData | null>;
+}
+
+export interface VirkiUserStore {
+  findByVirkiIdentity(
+    issuer: string,
+    subject: string,
+  ): Promise<VirkiAccount | null>;
+  hasVerifiedEmailMatch(email: string): Promise<boolean>;
+  linkVirkiIdentity(
+    userId: string,
+    sessionVersion: number,
+    issuer: string,
+    subject: string,
+  ): Promise<VirkiAccount | null>;
+}
+
+export type VirkiCallbackResult =
+  | { kind: 'login'; user: VirkiAccount }
+  | { kind: 'unlinked'; emailMatch: boolean }
+  | { kind: 'linked'; user: VirkiAccount };
+
+export class VirkiOidcError extends Error {
+  constructor() {
+    super('Invalid Virki sign-in response');
+    this.name = 'VirkiOidcError';
+  }
+}
+
+type VirkiOidcDependencies = {
+  config: VirkiOidcConfig;
+  fetch?: typeof globalThis.fetch;
+  flows: VirkiFlowStore;
+  users: VirkiUserStore;
+};
+
+const SCOPE = 'openid profile email';
+
+function httpsUrl(value: string, label: string) {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`Invalid Virki ${label}`);
+  }
+
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(`Invalid Virki ${label}`);
+  }
+
+  return url;
+}
+
+function ensureTrustedMetadata(config: oidc.Configuration, issuer: URL) {
+  const metadata = config.serverMetadata();
+  if (
+    metadata.issuer !== issuer.href.replace(/\/$/, '') &&
+    metadata.issuer !== issuer.href
+  ) {
+    throw new Error('Virki issuer mismatch');
+  }
+
+  if (!metadata.id_token_signing_alg_values_supported?.includes('ES256')) {
+    throw new Error('Virki ES256 ID tokens are required');
+  }
+  if (!metadata.code_challenge_methods_supported?.includes('S256')) {
+    throw new Error('Virki PKCE S256 is required');
+  }
+  if (
+    metadata.token_endpoint_auth_methods_supported &&
+    !metadata.token_endpoint_auth_methods_supported.includes(
+      'client_secret_basic',
+    )
+  ) {
+    throw new Error('Virki client_secret_basic is required');
+  }
+
+  for (const endpoint of [
+    metadata.authorization_endpoint,
+    metadata.token_endpoint,
+    metadata.jwks_uri,
+  ]) {
+    if (!endpoint) throw new Error('Incomplete Virki OIDC metadata');
+    const url = new URL(endpoint);
+    if (url.protocol !== 'https:' || url.origin !== issuer.origin) {
+      throw new Error('Virki OIDC endpoint is outside the configured issuer');
+    }
+  }
+}
+
+function callbackParameters(callbackUrl: URL) {
+  const states = callbackUrl.searchParams.getAll('state');
+  const codes = callbackUrl.searchParams.getAll('code');
+  const errors = callbackUrl.searchParams.getAll('error');
+  if (states.length !== 1 || !states[0]) throw new VirkiOidcError();
+  return { state: states[0], codeCount: codes.length, errors };
+}
+
+function verifiedIdentity(
+  claims: oidc.IDToken,
+  config: VirkiOidcConfig,
+  flow: VirkiFlowData,
+) {
+  const audience = claims.aud;
+  const audiences = Array.isArray(audience) ? audience : [audience];
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    claims.iss !== config.issuer ||
+    !audiences.includes(config.clientId) ||
+    (audiences.length > 1 && claims.azp !== config.clientId) ||
+    typeof claims.exp !== 'number' ||
+    claims.exp <= now ||
+    claims.nonce !== flow.nonce ||
+    typeof claims.sub !== 'string' ||
+    !claims.sub
+  ) {
+    throw new VirkiOidcError();
+  }
+
+  return {
+    subject: claims.sub,
+    email:
+      claims.email_verified === true &&
+      typeof claims.email === 'string' &&
+      claims.email.trim()
+        ? claims.email.trim().toLowerCase()
+        : null,
+  };
+}
+
+export function createVirkiOidcService(deps: VirkiOidcDependencies) {
+  const issuer = httpsUrl(deps.config.issuer, 'issuer');
+  const redirectUri = httpsUrl(deps.config.redirectUri, 'redirect URI');
+  let configPromise: Promise<oidc.Configuration> | undefined;
+
+  const customFetch: oidc.CustomFetch | undefined = deps.fetch
+    ? (url, options) =>
+        deps.fetch!(url, {
+          method: options.method,
+          headers: options.headers,
+          body: options.body as BodyInit,
+          redirect: options.redirect,
+          signal: options.signal,
+        })
+    : undefined;
+
+  async function getConfiguration() {
+    if (!configPromise) {
+      configPromise = oidc
+        .discovery(
+          issuer,
+          deps.config.clientId,
+          {
+            client_secret: deps.config.clientSecret,
+            id_token_signed_response_alg: 'ES256',
+          },
+          oidc.ClientSecretBasic(deps.config.clientSecret),
+          customFetch ? { [oidc.customFetch]: customFetch } : undefined,
+        )
+        .then((configuration) => {
+          ensureTrustedMetadata(configuration, issuer);
+          // Sem isto o openid-client confia no TLS e não confere a assinatura.
+          oidc.enableNonRepudiationChecks(configuration);
+          return configuration;
+        });
+      configPromise.catch(() => {
+        configPromise = undefined;
+      });
+    }
+    return configPromise;
+  }
+
+  async function beginFlow(
+    mode: 'login' | 'link',
+    binding: string,
+    linkContext?: { userId: string; sessionVersion: number },
+    idpHint?: 'google',
+  ) {
+    if (!binding) throw new Error('Missing Virki browser binding');
+    const configuration = await getConfiguration();
+    const state = oidc.randomState();
+    const nonce = oidc.randomNonce();
+    const codeVerifier = oidc.randomPKCECodeVerifier();
+    const codeChallenge = await oidc.calculatePKCECodeChallenge(codeVerifier);
+
+    await deps.flows.create(state, binding, {
+      nonce,
+      codeVerifier,
+      mode,
+      ...(linkContext ?? {}),
+    });
+
+    const authorizationUrl = oidc.buildAuthorizationUrl(configuration, {
+      redirect_uri: redirectUri.href,
+      response_type: 'code',
+      scope: SCOPE,
+      state,
+      nonce,
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
+      ...(idpHint ? { idp_hint: idpHint } : {}),
+    });
+    return { state, authorizationUrl: authorizationUrl.href };
+  }
+
+  return {
+    beginLogin(binding: string, idpHint?: 'google') {
+      return beginFlow('login', binding, undefined, idpHint);
+    },
+
+    beginLink(userId: string, sessionVersion: number, binding: string) {
+      return beginFlow('link', binding, { userId, sessionVersion });
+    },
+
+    async completeCallback(
+      callbackUrlValue: string,
+      binding: string,
+    ): Promise<VirkiCallbackResult> {
+      let callbackUrl: URL;
+      try {
+        callbackUrl = new URL(callbackUrlValue);
+      } catch {
+        throw new VirkiOidcError();
+      }
+      if (
+        callbackUrl.origin !== redirectUri.origin ||
+        callbackUrl.pathname !== redirectUri.pathname
+      ) {
+        throw new VirkiOidcError();
+      }
+
+      const parameters = callbackParameters(callbackUrl);
+      const flow = await deps.flows.consume(parameters.state, binding);
+      if (
+        !flow ||
+        parameters.codeCount !== 1 ||
+        parameters.errors.length !== 0
+      ) {
+        throw new VirkiOidcError();
+      }
+
+      const configuration = await getConfiguration();
+      let tokens: Awaited<ReturnType<typeof oidc.authorizationCodeGrant>>;
+      try {
+        tokens = await oidc.authorizationCodeGrant(configuration, callbackUrl, {
+          expectedState: parameters.state,
+          expectedNonce: flow.nonce,
+          pkceCodeVerifier: flow.codeVerifier,
+          idTokenExpected: true,
+        });
+      } catch {
+        throw new VirkiOidcError();
+      }
+      const claims = tokens.claims();
+      if (!claims) throw new VirkiOidcError();
+      const identity = verifiedIdentity(claims, deps.config, flow);
+
+      if (flow.mode === 'link') {
+        const sessionVersion = flow.sessionVersion;
+        if (
+          !flow.userId ||
+          typeof sessionVersion !== 'number' ||
+          !Number.isSafeInteger(sessionVersion)
+        ) {
+          throw new VirkiOidcError();
+        }
+        const user = await deps.users.linkVirkiIdentity(
+          flow.userId,
+          sessionVersion,
+          deps.config.issuer,
+          identity.subject,
+        );
+        if (!user) throw new VirkiOidcError();
+        return { kind: 'linked', user };
+      }
+
+      const user = await deps.users.findByVirkiIdentity(
+        deps.config.issuer,
+        identity.subject,
+      );
+      if (user) return { kind: 'login', user };
+      return {
+        kind: 'unlinked',
+        emailMatch: identity.email
+          ? await deps.users.hasVerifiedEmailMatch(identity.email)
+          : false,
+      };
+    },
+  };
+}
+
+export type VirkiOidcService = ReturnType<typeof createVirkiOidcService>;

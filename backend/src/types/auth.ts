@@ -3,6 +3,7 @@ export type PublicUser = {
   name: string;
   email: string;
   hasRecoveryCode: boolean;
+  virkiLinked: boolean;
   salary: number;
   salaryReceiveDay: number | null;
   notes: string | null;

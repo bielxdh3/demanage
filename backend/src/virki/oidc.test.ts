@@ -1,0 +1,440 @@
+import assert from 'node:assert/strict';
+import {
+  createHash,
+  generateKeyPairSync,
+  type KeyObject,
+  sign,
+} from 'node:crypto';
+import test from 'node:test';
+
+import {
+  createVirkiOidcService,
+  type VirkiAccount,
+  type VirkiFlowData,
+  type VirkiFlowStore,
+  type VirkiOidcConfig,
+  type VirkiUserStore,
+} from './oidc';
+
+const config: VirkiOidcConfig = {
+  issuer: 'https://virki.test',
+  clientId: 'demanage-client',
+  clientSecret: 'test-secret',
+  redirectUri: 'https://app.test/api/auth/virki/callback',
+};
+
+function base64url(value: Buffer | string) {
+  return Buffer.from(value).toString('base64url');
+}
+
+function pkceChallenge(verifier: string) {
+  return createHash('sha256').update(verifier).digest('base64url');
+}
+
+type TokenClaims = {
+  sub?: string;
+  email?: string;
+  email_verified?: boolean;
+  nonce?: string;
+  iss?: string;
+  aud?: string | string[];
+  exp?: number;
+};
+
+class SimulatedVirkiIssuer {
+  constructor(private readonly issuerConfig: VirkiOidcConfig = config) {}
+
+  private readonly keyPair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  private readonly privateKey = this.keyPair.privateKey;
+  private readonly publicJwk = {
+    ...this.keyPair.publicKey.export({ format: 'jwk' }),
+    kid: 'virki-test-key',
+    use: 'sig',
+    alg: 'ES256',
+  };
+  private readonly codes = new Map<
+    string,
+    { challenge: string; claims: TokenClaims }
+  >();
+  private readonly usedCodes = new Set<string>();
+  tokenRequests = 0;
+  // Chave fora do JWKS publicado, para forjar a assinatura com o mesmo kid.
+  forgedKey?: KeyObject;
+
+  issueCode(authorizationUrl: string, code: string, claims: TokenClaims = {}) {
+    const url = new URL(authorizationUrl);
+    const challenge = url.searchParams.get('code_challenge');
+    assert.ok(
+      challenge,
+      'authorization request should contain an S256 challenge',
+    );
+    assert.equal(
+      url.searchParams.get('redirect_uri'),
+      this.issuerConfig.redirectUri,
+    );
+    assert.equal(url.searchParams.get('response_type'), 'code');
+    assert.ok(url.searchParams.get('state'));
+    assert.ok(url.searchParams.get('nonce'));
+    assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(url.searchParams.get('scope'), 'openid profile email');
+    this.codes.set(code, {
+      challenge,
+      claims: {
+        iss: this.issuerConfig.issuer,
+        aud: this.issuerConfig.clientId,
+        sub: 'virki-subject-1',
+        email: 'pessoa@example.test',
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 120,
+        nonce: url.searchParams.get('nonce') ?? '',
+        ...claims,
+      },
+    });
+  }
+
+  readonly fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(
+      input instanceof Request ? input.url : input.toString(),
+    );
+    if (url.pathname === '/.well-known/openid-configuration') {
+      return this.json({
+        issuer: this.issuerConfig.issuer,
+        authorization_endpoint: `${this.issuerConfig.issuer}/authorize`,
+        token_endpoint: `${this.issuerConfig.issuer}/token`,
+        jwks_uri: `${this.issuerConfig.issuer}/jwks`,
+        response_types_supported: ['code'],
+        subject_types_supported: ['public'],
+        id_token_signing_alg_values_supported: ['ES256'],
+        token_endpoint_auth_methods_supported: ['client_secret_basic'],
+        code_challenge_methods_supported: ['S256'],
+      });
+    }
+    if (url.pathname === '/jwks') {
+      return this.json({ keys: [this.publicJwk] });
+    }
+    if (url.pathname === '/token') {
+      this.tokenRequests += 1;
+      const body = new URLSearchParams(String(init?.body ?? ''));
+      const code = body.get('code') ?? '';
+      const record = this.codes.get(code);
+      const authorization = new Headers(init?.headers).get('authorization');
+      assert.match(authorization ?? '', /^Basic /);
+      assert.equal(
+        decodeURIComponent(
+          Buffer.from(
+            authorization?.slice('Basic '.length) ?? '',
+            'base64',
+          ).toString(),
+        ),
+        `${this.issuerConfig.clientId}:${this.issuerConfig.clientSecret}`,
+      );
+      assert.equal(body.get('grant_type'), 'authorization_code');
+      assert.equal(body.get('redirect_uri'), this.issuerConfig.redirectUri);
+      if (this.usedCodes.has(code) || !record) {
+        return this.json({ error: 'invalid_grant' }, 400);
+      }
+      if (pkceChallenge(body.get('code_verifier') ?? '') !== record.challenge) {
+        return this.json({ error: 'invalid_grant' }, 400);
+      }
+      this.usedCodes.add(code);
+      const now = Math.floor(Date.now() / 1000);
+      const claims = {
+        ...record.claims,
+        iat: now,
+      };
+      const inputToken = `${base64url(JSON.stringify({ alg: 'ES256', kid: 'virki-test-key' }))}.${base64url(JSON.stringify(claims))}`;
+      const signature = sign('sha256', Buffer.from(inputToken), {
+        key: this.forgedKey ?? this.privateKey,
+        dsaEncoding: 'ieee-p1363',
+      });
+      return this.json({
+        access_token: 'synthetic-access-token',
+        token_type: 'Bearer',
+        expires_in: 300,
+        id_token: `${inputToken}.${base64url(signature)}`,
+      });
+    }
+    throw new Error(`Unexpected simulated issuer request: ${url.pathname}`);
+  };
+
+  private json(value: unknown, status = 200) {
+    return new Response(JSON.stringify(value), {
+      status,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+}
+
+class MemoryFlowStore implements VirkiFlowStore {
+  private readonly records = new Map<
+    string,
+    { binding: string; data: VirkiFlowData }
+  >();
+
+  async create(state: string, binding: string, data: VirkiFlowData) {
+    this.records.set(state, { binding, data });
+  }
+
+  async consume(state: string, binding: string) {
+    const record = this.records.get(state);
+    if (!record || record.binding !== binding) return null;
+    this.records.delete(state);
+    return record.data;
+  }
+}
+
+class MemoryUserStore implements VirkiUserStore {
+  constructor(readonly users: VirkiAccount[]) {}
+
+  async findByVirkiIdentity(issuer: string, subject: string) {
+    return (
+      this.users.find(
+        (user) => user.virkiIssuer === issuer && user.virkiSubject === subject,
+      ) ?? null
+    );
+  }
+
+  async hasVerifiedEmailMatch(email: string) {
+    return this.users.some(
+      (user) => user.email.toLowerCase() === email.toLowerCase(),
+    );
+  }
+
+  async linkVirkiIdentity(
+    userId: string,
+    sessionVersion: number,
+    issuer: string,
+    subject: string,
+  ) {
+    const user = this.users.find((item) => item.id === userId);
+    if (
+      !user ||
+      user.sessionVersion !== sessionVersion ||
+      (user.virkiIssuer && user.virkiSubject) ||
+      this.users.some(
+        (item) => item.virkiIssuer === issuer && item.virkiSubject === subject,
+      )
+    ) {
+      return null;
+    }
+    user.virkiIssuer = issuer;
+    user.virkiSubject = subject;
+    return user;
+  }
+}
+
+function account(overrides: Partial<VirkiAccount> = {}): VirkiAccount {
+  return {
+    id: 'local-user-1',
+    email: 'pessoa@example.test',
+    name: 'Pessoa',
+    sessionVersion: 0,
+    virkiIssuer: null,
+    virkiSubject: null,
+    ...overrides,
+  };
+}
+
+function setup(users: VirkiAccount[] = [], issuerConfig = config) {
+  const issuer = new SimulatedVirkiIssuer(issuerConfig);
+  const store = new MemoryFlowStore();
+  const userStore = new MemoryUserStore(users);
+  const service = createVirkiOidcService({
+    config: issuerConfig,
+    fetch: issuer.fetch,
+    flows: store,
+    users: userStore,
+  });
+  return { issuer, service, userStore };
+}
+
+async function startLogin(service: ReturnType<typeof createVirkiOidcService>) {
+  const binding = 'browser-preauth-value';
+  return { ...(await service.beginLogin(binding)), binding };
+}
+
+function callbackFor(state: string, code: string) {
+  const url = new URL(config.redirectUri);
+  url.searchParams.set('state', state);
+  url.searchParams.set('code', code);
+  return url.toString();
+}
+
+test('rejects a callback whose state was not created for this browser', async () => {
+  const { issuer, service } = setup([
+    account({ virkiSubject: 'virki-subject-1' }),
+  ]);
+  const flow = await startLogin(service);
+  issuer.issueCode(flow.authorizationUrl, 'valid-code');
+
+  await assert.rejects(
+    service.completeCallback(
+      callbackFor('different-state', 'valid-code'),
+      flow.binding,
+    ),
+    /Invalid Virki sign-in response/,
+  );
+  assert.equal(issuer.tokenRequests, 0);
+});
+
+test('adds the Google identity-provider hint only to an explicitly hinted login', async () => {
+  const { service } = setup();
+  const flow = await Reflect.apply(service.beginLogin, service, [
+    'browser-preauth-value',
+    'google',
+  ]);
+  const url = new URL(flow.authorizationUrl);
+
+  assert.equal(url.searchParams.get('idp_hint'), 'google');
+  assert.ok(url.searchParams.get('state'));
+  assert.ok(url.searchParams.get('nonce'));
+  assert.ok(url.searchParams.get('code_challenge'));
+});
+
+test('rejects an ID token with a nonce that differs from the stored flow', async () => {
+  const { issuer, service } = setup([
+    account({ virkiSubject: 'virki-subject-1' }),
+  ]);
+  const flow = await startLogin(service);
+  issuer.issueCode(flow.authorizationUrl, 'wrong-nonce-code', {
+    nonce: 'wrong-nonce',
+  });
+
+  await assert.rejects(
+    service.completeCallback(
+      callbackFor(flow.state, 'wrong-nonce-code'),
+      flow.binding,
+    ),
+    /Invalid Virki sign-in response/,
+  );
+});
+
+test('rejects ID tokens with an untrusted issuer, audience, expiry, or subject', async (t) => {
+  const invalidClaims: Array<[string, TokenClaims]> = [
+    ['issuer', { iss: 'https://other.test' }],
+    ['audience', { aud: 'another-client' }],
+    ['expiry', { exp: Math.floor(Date.now() / 1000) - 1 }],
+    ['subject', { sub: '' }],
+  ];
+
+  for (const [name, claims] of invalidClaims) {
+    await t.test(name, async () => {
+      const { issuer, service } = setup([
+        account({ virkiSubject: 'virki-subject-1' }),
+      ]);
+      const flow = await startLogin(service);
+      issuer.issueCode(flow.authorizationUrl, `bad-${name}`, claims);
+
+      await assert.rejects(
+        service.completeCallback(
+          callbackFor(flow.state, `bad-${name}`),
+          flow.binding,
+        ),
+        /Invalid Virki sign-in response/,
+      );
+    });
+  }
+});
+
+test('rejects an ID token whose signature does not match the published keys', async () => {
+  const { issuer, service } = setup([
+    account({ virkiIssuer: config.issuer, virkiSubject: 'virki-subject-1' }),
+  ]);
+  issuer.forgedKey = generateKeyPairSync('ec', {
+    namedCurve: 'P-256',
+  }).privateKey;
+  const flow = await startLogin(service);
+  issuer.issueCode(flow.authorizationUrl, 'forged-signature-code');
+
+  await assert.rejects(
+    service.completeCallback(
+      callbackFor(flow.state, 'forged-signature-code'),
+      flow.binding,
+    ),
+    /Invalid Virki sign-in response/,
+  );
+});
+
+test('rejects a reused authorization code even when a new state is valid', async () => {
+  const { issuer, service } = setup([
+    account({
+      virkiIssuer: config.issuer,
+      virkiSubject: 'virki-subject-1',
+    }),
+  ]);
+  const first = await startLogin(service);
+  issuer.issueCode(first.authorizationUrl, 'one-time-code');
+  await service.completeCallback(
+    callbackFor(first.state, 'one-time-code'),
+    first.binding,
+  );
+
+  const second = await startLogin(service);
+  issuer.issueCode(second.authorizationUrl, 'one-time-code');
+  await assert.rejects(
+    service.completeCallback(
+      callbackFor(second.state, 'one-time-code'),
+      second.binding,
+    ),
+    /Invalid Virki sign-in response/,
+  );
+  assert.equal(issuer.tokenRequests, 2);
+});
+
+test('does not auto-link an unlinked Virki subject to an email match', async () => {
+  const user = account();
+  const { issuer, service } = setup([user]);
+  const flow = await startLogin(service);
+  issuer.issueCode(flow.authorizationUrl, 'unlinked-code', {
+    sub: 'new-virki-subject',
+    email: user.email,
+    email_verified: true,
+  });
+
+  const result = await service.completeCallback(
+    callbackFor(flow.state, 'unlinked-code'),
+    flow.binding,
+  );
+
+  assert.deepEqual(result, { kind: 'unlinked', emailMatch: true });
+  assert.equal(user.virkiSubject, null);
+});
+
+test('does not authenticate a subject from a different OIDC issuer', async () => {
+  const user = account({
+    virkiIssuer: config.issuer,
+    virkiSubject: 'virki-subject-1',
+  });
+  const otherIssuer = { ...config, issuer: 'https://another-issuer.test' };
+  const { issuer, service } = setup([user], otherIssuer);
+  const flow = await startLogin(service);
+  issuer.issueCode(flow.authorizationUrl, 'same-subject-other-issuer-code');
+
+  const result = await service.completeCallback(
+    callbackFor(flow.state, 'same-subject-other-issuer-code'),
+    flow.binding,
+  );
+
+  assert.deepEqual(result, { kind: 'unlinked', emailMatch: true });
+});
+
+test('links an identity only through the authenticated explicit link flow', async () => {
+  const user = account();
+  const { issuer, service } = setup([user]);
+  const binding = 'current-local-session-jwt';
+  const flow = await service.beginLink(user.id, user.sessionVersion, binding);
+  assert.equal(new URL(flow.authorizationUrl).searchParams.has('idp_hint'), false);
+  issuer.issueCode(flow.authorizationUrl, 'confirmed-link-code', {
+    sub: 'new-virki-subject',
+    email: user.email,
+    email_verified: true,
+  });
+
+  const result = await service.completeCallback(
+    callbackFor(flow.state, 'confirmed-link-code'),
+    binding,
+  );
+
+  assert.deepEqual(result, { kind: 'linked', user });
+  assert.equal(user.virkiSubject, 'new-virki-subject');
+});

@@ -31,6 +31,41 @@ const json = (body: string): RequestInit => ({
   body,
 });
 
+test('Virki sign-in is hidden and cannot start when its environment is absent', async () => {
+  const keys = [
+    'VIRKI_ISSUER',
+    'VIRKI_CLIENT_ID',
+    'VIRKI_CLIENT_SECRET',
+    'VIRKI_REDIRECT_URI',
+  ] as const;
+  const previous = keys.map((key) => process.env[key]);
+  for (const key of keys) delete process.env[key];
+
+  try {
+    await withServer(async (request) => {
+      const status = await request('/auth/virki/status');
+      assert.deepEqual(await status.json(), {
+        enabled: false,
+        googleHintEnabled: false,
+      });
+
+      const start = await request('/auth/virki/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      assert.equal(start.status, 404);
+      assert.equal(start.headers.get('set-cookie'), null);
+    });
+  } finally {
+    keys.forEach((key, index) => {
+      const value = previous[index];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    });
+  }
+});
+
 test('createApp serves health without listening on its own', async () => {
   await withServer(async (request) => {
     const response = await request('/health');
@@ -92,5 +127,23 @@ test('body parser failures are 4xx and missing or non-string fields are 400', as
       json(JSON.stringify({ name: 'A', email: 'a@b.c', password: 'curta' })),
     );
     assert.equal(register.status, 400);
+  });
+});
+
+test('an exhausted Virki budget leaves the password login budget intact', async () => {
+  await withServer(async (request) => {
+    let status = 0;
+    for (let i = 0; i < 101 && status !== 429; i++) {
+      status = (await request('/auth/virki/start', json('{}'))).status;
+    }
+    assert.equal(status, 429);
+
+    for (const path of ['/auth/virki/link/start', '/auth/virki/callback']) {
+      const init = path.endsWith('start') ? json('{}') : undefined;
+      assert.equal((await request(path, init)).status, 429, path);
+    }
+
+    // 400 (campos ausentes), não 429: o login local não foi consumido.
+    assert.equal((await request('/auth/login', json('{}'))).status, 400);
   });
 });
