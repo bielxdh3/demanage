@@ -35,6 +35,13 @@ function currentConfig() {
   return getVirkiOidcConfig();
 }
 
+function googleSignupEnabled() {
+  return (
+    process.env.VIRKI_GOOGLE_HINT === 'true' &&
+    process.env.VIRKI_AUTO_SIGNUP === 'true'
+  );
+}
+
 function serviceFor(config: VirkiOidcConfig, autoSignup = false) {
   const key = JSON.stringify({ config, autoSignup });
   if (cachedConfigKey !== key || !cachedService) {
@@ -128,10 +135,12 @@ function callbackMatchesRequest(req: Request, config: VirkiOidcConfig) {
 virkiRoutes.get('/auth/virki/status', (_req, res) => {
   try {
     const enabled = Boolean(currentConfig());
+    const googleHintEnabled =
+      enabled && process.env.VIRKI_GOOGLE_HINT === 'true';
     res.json({
       enabled,
-      googleHintEnabled: enabled && process.env.VIRKI_GOOGLE_HINT === 'true',
-      autoSignupEnabled: enabled && process.env.VIRKI_AUTO_SIGNUP === 'true',
+      googleHintEnabled,
+      autoSignupEnabled: googleHintEnabled && googleSignupEnabled(),
     });
   } catch {
     res.json({
@@ -152,16 +161,23 @@ virkiRoutes.post('/auth/virki/start', async (req, res) => {
   if (!config)
     return res.status(404).json({ error: 'Login com Virki indisponível' });
 
+  const body = bodyOf(req);
+  const signupIntent = body.intent === 'signup';
+  const autoSignup = googleSignupEnabled();
+  if (signupIntent && !autoSignup) {
+    return res.status(404).json({ error: 'Cadastro com Google indisponível' });
+  }
+
   const idpHint =
-    process.env.VIRKI_GOOGLE_HINT === 'true' && bodyOf(req).idpHint === 'google'
+    process.env.VIRKI_GOOGLE_HINT === 'true' && body.idpHint === 'google'
       ? 'google'
       : undefined;
   const binding = randomBytes(32).toString('base64url');
   try {
-    const flow = await serviceFor(
-      config,
-      process.env.VIRKI_AUTO_SIGNUP === 'true',
-    ).beginLogin(binding, idpHint);
+    const service = serviceFor(config, autoSignup);
+    const flow = signupIntent
+      ? await service.beginSignup(binding)
+      : await service.beginLogin(binding, idpHint);
     res.cookie(PREAUTH_COOKIE, binding, cookieOptions());
     return res.json({ authorizationUrl: flow.authorizationUrl });
   } catch {
@@ -230,7 +246,7 @@ virkiRoutes.get('/auth/virki/callback', async (req, res) => {
     callbackUrl.search = new URL(req.originalUrl, callbackUrl).search;
     const result = await serviceFor(
       config,
-      process.env.VIRKI_AUTO_SIGNUP === 'true',
+      googleSignupEnabled(),
     ).completeCallback(callbackUrl.href, binding);
     clearPreauthCookie(res);
 

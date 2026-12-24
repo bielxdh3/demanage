@@ -46,6 +46,15 @@ test('advertises Virki opt-ins only for an enabled client and exact true flags',
       autoSignupEnabled: false,
     });
 
+    process.env.VIRKI_GOOGLE_HINT = 'false';
+    process.env.VIRKI_AUTO_SIGNUP = 'true';
+    const signupWithoutGoogle = await fetch(url);
+    assert.deepEqual(await signupWithoutGoogle.json(), {
+      enabled: true,
+      googleHintEnabled: false,
+      autoSignupEnabled: false,
+    });
+
     process.env.VIRKI_GOOGLE_HINT = 'TRUE';
     process.env.VIRKI_AUTO_SIGNUP = 'TRUE';
     const disabledFlag = await fetch(url);

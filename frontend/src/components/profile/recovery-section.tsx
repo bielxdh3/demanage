@@ -77,10 +77,10 @@ export function RecoverySection({
                 {hasRecoveryCode
                   ? hasLocalPassword
                     ? 'Você já possui um código offline. Gere outro apenas se perdeu o atual.'
-                    : 'Use o código na tela Esqueci minha senha para definir uma senha local depois.'
+                    : 'Guarde o código. Saia da sessão e, na tela de login, escolha Esqueci minha senha para definir sua primeira senha local.'
                   : hasLocalPassword
                     ? 'Gere um código offline para recuperar sua conta sem e-mail ou SMS.'
-                    : 'Gere um código offline para recuperar sua conta ou definir uma senha local depois.'}
+                    : 'Gere e guarde um código. Depois, saia da sessão e, na tela de login, escolha Esqueci minha senha para definir sua primeira senha local.'}
               </p>
             </div>
           </div>

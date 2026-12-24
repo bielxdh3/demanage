@@ -60,7 +60,9 @@ export function LoginPage() {
       ? new URLSearchParams(location.search).get('sugestao') ===
         'conta-existente'
         ? 'O e-mail verificado sugere uma conta existente. Entre com a senha local e confirme o vínculo em Perfil.'
-        : 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova, o e-mail precisa estar verificado e o cadastro automático habilitado.'
+        : virkiAutoSignupEnabled
+          ? 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova pelo Google, use Cadastrar com Google na tela Criar conta.'
+          : 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova, use Criar conta.'
       : virkiResult === 'erro'
         ? 'Não foi possível concluir a entrada com Virki. Tente novamente ou use e-mail e senha.'
         : null;
@@ -258,8 +260,8 @@ export function LoginPage() {
               ) : null}
               <FieldDescription>
                 {virkiAutoSignupEnabled
-                  ? 'Um e-mail verificado novo cria uma conta sem senha local. E-mails já cadastrados exigem senha e vínculo confirmado em Perfil.'
-                  : 'Novas contas só podem ser criadas quando o responsável pela instalação habilita o cadastro automático. E-mails já cadastrados exigem senha e vínculo confirmado em Perfil.'}
+                  ? 'Para criar uma conta nova pelo Google, use Cadastrar com Google na tela Criar conta. E-mails já cadastrados exigem senha e vínculo confirmado em Perfil.'
+                  : 'O login com Virki não cria contas novas. Use Criar conta para registrar uma conta local; e-mails já cadastrados exigem senha e vínculo confirmado em Perfil.'}
               </FieldDescription>
             </>
           ) : null}

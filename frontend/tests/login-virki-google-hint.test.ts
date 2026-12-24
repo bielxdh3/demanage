@@ -11,6 +11,7 @@ import test from 'node:test';
 
 import { api } from '@/lib/api';
 import { LoginPage } from '@/pages/login-page';
+import { RegisterPage } from '@/pages/register-page';
 import { useAuthStore } from '@/stores/auth-store';
 
 test('the Google-via-Virki login option is gated and requests only the Google hint', async () => {
@@ -204,8 +205,8 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         assert.match(
           host.textContent ?? '',
           scenario.status.autoSignupEnabled
-            ? /e-mail verificado novo cria uma conta sem senha local/i
-            : /novas contas só podem ser criadas quando o responsável pela instalação habilita/i,
+            ? /Cadastrar com Google na tela Criar conta/i
+            : /login com Virki não cria/i,
         );
       }
       if (scenario.expectManualLink) {
@@ -257,6 +258,10 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
 
         await clickAndResolve(googleButton, virkiButton);
         assert.deepEqual(startBodies, [{ idpHint: 'google' }]);
+        assert.doesNotMatch(
+          host.textContent ?? '',
+          /e-mail verificado novo cria uma conta/i,
+        );
         assert.equal(
           redirectedTo,
           'https://virki.test/authorize?state=synthetic-state',
@@ -264,6 +269,54 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
 
         await clickAndResolve(virkiButton, googleButton);
         assert.deepEqual(startBodies, [{ idpHint: 'google' }, {}]);
+      }
+
+      await act(async () => root!.unmount());
+      root = undefined;
+      host.remove();
+      host = undefined;
+    }
+
+    for (const signupEnabled of [false, true]) {
+      status = {
+        enabled: true,
+        googleHintEnabled: signupEnabled,
+        autoSignupEnabled: signupEnabled,
+      };
+      useAuthStore.getState().setUser(null);
+      host = browser.document.createElement('div') as unknown as HTMLDivElement;
+      browser.document.body.appendChild(
+        host as unknown as InstanceType<typeof browser.HTMLElement>,
+      );
+      const { createRoot } = await import('react-dom/client');
+      root = createRoot(host);
+      await act(async () => {
+        root!.render(
+          createElement(
+            MemoryRouter,
+            { initialEntries: ['/register'] },
+            createElement(RegisterPage),
+          ),
+        );
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      });
+
+      const signupButton = [...host.querySelectorAll('button')].find(
+        (button) =>
+          button.textContent?.trim() === 'Cadastrar com Google (via Virki)',
+      );
+      assert.equal(Boolean(signupButton), signupEnabled);
+      if (signupButton) {
+        assert.equal(signupButton.type, 'button');
+        await act(async () => {
+          signupButton.click();
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        });
+        assert.deepEqual(startBodies.at(-1), { intent: 'signup' });
+        assert.equal(
+          redirectedTo,
+          'https://virki.test/authorize?state=synthetic-state',
+        );
       }
 
       await act(async () => root!.unmount());

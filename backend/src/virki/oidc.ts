@@ -19,7 +19,7 @@ export type VirkiAccount = {
 export type VirkiFlowData = {
   nonce: string;
   codeVerifier: string;
-  mode: 'login' | 'link';
+  mode: 'login' | 'signup' | 'link';
   userId?: string;
   sessionVersion?: number;
 };
@@ -142,6 +142,7 @@ function verifiedIdentity(
   config: VirkiOidcConfig,
   flow: VirkiFlowData,
 ) {
+  const virkiIdp = (claims as oidc.IDToken & { virki_idp?: unknown }).virki_idp;
   const audience = claims.aud;
   const audiences = Array.isArray(audience) ? audience : [audience];
   const now = Math.floor(Date.now() / 1000);
@@ -160,6 +161,7 @@ function verifiedIdentity(
 
   return {
     subject: claims.sub,
+    virkiIdp: typeof virkiIdp === 'string' ? virkiIdp : null,
     name:
       typeof claims.name === 'string' ? claims.name.trim().slice(0, 100) : '',
     email:
@@ -214,7 +216,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
   }
 
   async function beginFlow(
-    mode: 'login' | 'link',
+    mode: 'login' | 'signup' | 'link',
     binding: string,
     linkContext?: { userId: string; sessionVersion: number },
     idpHint?: 'google',
@@ -249,6 +251,10 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
   return {
     beginLogin(binding: string, idpHint?: 'google') {
       return beginFlow('login', binding, undefined, idpHint);
+    },
+
+    beginSignup(binding: string) {
+      return beginFlow('signup', binding, undefined, 'google');
     },
 
     beginLink(userId: string, sessionVersion: number, binding: string) {
@@ -325,8 +331,21 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       const emailMatch = identity.email
         ? await deps.users.hasVerifiedEmailMatch(identity.email)
         : false;
-      if (!deps.autoSignup || !identity.email || emailMatch) {
+      if (emailMatch) {
+        const linkedUser = await deps.users.findByVirkiIdentity(
+          deps.config.issuer,
+          identity.subject,
+        );
+        if (linkedUser) return { kind: 'login', user: linkedUser };
         return { kind: 'unlinked', emailMatch };
+      }
+      if (
+        flow.mode !== 'signup' ||
+        !deps.autoSignup ||
+        identity.virkiIdp !== 'google' ||
+        !identity.email
+      ) {
+        return { kind: 'unlinked', emailMatch: false };
       }
 
       const created = await deps.users.createPasswordlessAccount({

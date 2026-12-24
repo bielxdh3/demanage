@@ -23,7 +23,8 @@ VIRKI_REDIRECT_URI="https://api.example.test/auth/virki/callback"
 # Habilite depois de configurar o Google no Virki.
 # VIRKI_GOOGLE_HINT=true
 
-# Opcional: cria contas para identidades Virki novas com e-mail verificado.
+# Opcional: habilita Cadastrar com Google na tela Criar conta.
+# Requer também VIRKI_GOOGLE_HINT=true e o ID token assinado com virki_idp=google.
 # Desligado por padrão; somente o valor exato "true" habilita o cadastro.
 # VIRKI_AUTO_SIGNUP=true
 ```
@@ -34,20 +35,22 @@ conceda acesso ao usuário no Virki. O deManage usa Authorization Code com PKCE
 S256, `client_secret_basic` e os escopos `openid profile email`.
 
 Com as quatro variáveis OIDC completas e `VIRKI_GOOGLE_HINT=true`, a tela de
-login também mostra **Entrar com Google (via Virki)**. Esse botão inicia o
-mesmo fluxo OIDC e acrescenta `idp_hint=google` à solicitação de autorização;
-**Entrar com Virki** continua iniciando o login normal. O hint apenas pede ao
-Virki que escolha o Google: os fatores exigidos pelo Virki, a concessão de
-acesso e o vínculo da conta no Perfil continuam obrigatórios para contas já
-cadastradas. O cadastro automático de contas novas é controlado separadamente
-por `VIRKI_AUTO_SIGNUP`.
+login mostra **Entrar com Google (via Virki)**. Esse botão inicia o login e
+acrescenta `idp_hint=google` à solicitação de autorização. **Entrar com Virki**
+continua iniciando o login normal. Nenhum dos dois botões de entrada cria uma
+conta nova.
 
-Com `VIRKI_AUTO_SIGNUP` ausente ou diferente de `true`, um `sub` novo não cria
-conta. Quando o operador define exatamente `VIRKI_AUTO_SIGNUP=true`, o callback
-cria uma conta sem senha local somente se o ID token tiver e-mail verificado e
-esse e-mail ainda não existir no deManage. O cadastro grava o par `iss` + `sub`
-validado e entra na conta criada. O Google continua sendo escolhido pelo Virki;
-o deManage não se conecta diretamente ao Google.
+Quando `VIRKI_AUTO_SIGNUP=true` também está definido, a tela **Criar conta**
+mostra **Cadastrar com Google (via Virki)**. Esse botão inicia um estado OIDC
+próprio de cadastro. O `idp_hint=google` só pede ao Virki que escolha o Google;
+ele não comprova qual provedor autenticou a sessão. Para criar a conta, o ID
+token validado pelo deManage precisa conter a claim assinada
+`virki_idp: "google"`, um e-mail verificado e um endereço ainda não cadastrado.
+O callback grava o par validado `iss` + `sub` e entra na conta criada sem senha
+local. Se o Google estiver desligado no Virki, o hint não for reconhecido ou a
+claim estiver ausente ou tiver outro valor, o cadastro não cria uma conta.
+E-mails já cadastrados continuam exigindo senha local e vínculo confirmado em
+Perfil. O deManage não se conecta diretamente ao Google.
 
 Se o Google estiver desligado no Virki, o hint não for reconhecido ou houver
 erro, o Virki apresenta o login normal e preserva o retorno da interação OIDC.
@@ -69,6 +72,9 @@ O identificador de conta é o par `iss` + `sub` validado pelo Virki. Um par já
 vinculado entra na conta correspondente e recebe o mesmo cookie JWT httpOnly do
 login por senha. Um `sub` igual vindo de outro issuer não autentica a conta.
 Contas novas criadas pelo cadastro automático começam sem senha local.
+Somente o estado explícito de cadastro, combinado à claim assinada
+`virki_idp: "google"` do ID token validado, permite criar uma conta. O hint de
+autorização nunca substitui essa claim.
 
 Um `sub` desconhecido não autentica nem altera uma conta, mesmo quando o Virki
 retorna um e-mail verificado que já coincide com um cadastro. Nesse caso a
