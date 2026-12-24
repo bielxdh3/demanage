@@ -119,20 +119,23 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
       (element) => element.textContent === label,
     );
     assert.ok(button, `button ${label}`);
+    // A live region is only announced if it exists, empty, before its text.
+    const region = host.querySelector('.sr-only[role="status"]');
+    assert.ok(region, 'progress region is mounted before the action');
+    assert.equal(region.textContent, '');
     await act(async () => button.click());
     await started.promise;
     try {
       await settle();
       assert.equal(button.textContent, progressLabel);
       assert.equal(button.disabled, true);
-      assert.equal(
-        host.querySelector('.sr-only[role="status"]')?.textContent,
-        progressLabel,
-      );
+      assert.equal(host.querySelector('.sr-only[role="status"]'), region);
+      assert.equal(region.textContent, progressLabel);
     } finally {
       request.resolve();
     }
     await settle();
+    assert.equal(region.textContent, '');
   };
 
   try {
