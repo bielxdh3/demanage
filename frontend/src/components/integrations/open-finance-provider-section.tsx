@@ -12,7 +12,7 @@ import {
   getProviderRowView,
   summarizeProviderRows,
 } from '@/lib/open-finance-provider-view';
-import { invalidateDomain } from '@/lib/query-keys';
+import { invalidateDomain, queryKeys } from '@/lib/query-keys';
 
 type Preview = {
   syncedAt: string;
@@ -81,6 +81,10 @@ export function OpenFinanceProviderSection() {
       listCards(),
     ]);
     setPreview(data);
+    // The sync card on the same page shows the pending count this read stored.
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.openFinanceConnection,
+    });
     setCards(cardList);
   }
 

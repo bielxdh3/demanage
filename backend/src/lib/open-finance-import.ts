@@ -243,14 +243,12 @@ function splitPartsForMonth(record: ExistingLedgerRecord, month: string) {
   if (record.frequency === 'unica' || !record.splitVersions?.length) {
     return record.splitParts ?? [];
   }
+  // Same choice as billing: the latest edit already in effect that month. A
+  // start date in the future gives the first version a later month than edits.
   return (
     record.splitVersions
       .filter((version) => version.effectiveMonth <= month)
-      .sort(
-        (left, right) =>
-          left.effectiveMonth.localeCompare(right.effectiveMonth) ||
-          left.sequence - right.sequence,
-      )
+      .sort((left, right) => left.sequence - right.sequence)
       .at(-1)?.splitParts ?? []
   );
 }
