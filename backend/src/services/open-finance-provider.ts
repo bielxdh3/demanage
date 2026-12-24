@@ -50,6 +50,7 @@ const reviewedSnapshots = new Map<
   string,
   { snapshot: PluggySnapshot; syncedAt: Date; expiresAt: number }
 >();
+const snapshotQueryGenerations = new Map<string, number>();
 
 let providerClient: ReturnType<typeof pluggyClientFromEnv> | null = null;
 
@@ -214,6 +215,7 @@ export async function getPluggyProviderPreview(
       : undefined;
   let snapshot: PluggySnapshot;
   let syncedAt: Date;
+  let snapshotQueryGeneration: number | undefined;
   if (validReviewed) {
     ({ snapshot, syncedAt } = validReviewed);
   } else {
@@ -226,6 +228,8 @@ export async function getPluggyProviderPreview(
       );
     }
 
+    snapshotQueryGeneration = (snapshotQueryGenerations.get(userId) ?? 0) + 1;
+    snapshotQueryGenerations.set(userId, snapshotQueryGeneration);
     try {
       snapshot = await client.getSnapshot();
     } catch {
@@ -244,6 +248,14 @@ export async function getPluggyProviderPreview(
     await withUserWriteLockTransaction(
       userId,
       async () => {
+        if (
+          snapshotQueryGeneration === undefined ||
+          snapshotQueryGenerations.get(userId) !== snapshotQueryGeneration
+        ) {
+          throw conflict(
+            'Uma consulta mais recente substituiu esta prévia. Revise a importação',
+          );
+        }
         reviewedSnapshots.set(userId, {
           snapshot,
           syncedAt,
@@ -350,9 +362,9 @@ async function loadLedger(
       createdAt: expense.createdAt,
       providerImportKey: expense.providerImportKey,
       providerFingerprint: expense.providerFingerprint,
-      // One 100% card row is normal; only multiple rows are a split payment.
+      // Keep single allocations to match historical charges to their card.
       splitParts:
-        expense.splits.length > 1
+        expense.splits.length > 0
           ? expense.splits.map(({ amount, cardId }) => ({
               amountCents: centsOf(amount),
               cardId,
@@ -363,7 +375,7 @@ async function loadLedger(
           effectiveMonth,
           sequence,
           splitParts:
-            splits.length > 1
+            splits.length > 0
               ? splits.map(({ amount, cardId }) => ({
                   amountCents: Math.round(Number(amount) * 100),
                   cardId,

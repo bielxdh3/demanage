@@ -675,7 +675,7 @@ test('full card allocations link while real split parts stay held only by their 
   const allocation = ledger({
     cardId: 'card-1',
     hasPaymentSplits: true,
-    splitParts: [],
+    splitParts: [{ amountCents: 10_000, cardId: 'card-1' }],
   });
   const realSplit = ledger({
     hasPaymentSplits: true,

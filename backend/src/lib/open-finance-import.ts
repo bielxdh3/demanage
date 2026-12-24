@@ -206,7 +206,7 @@ function candidatesOf(
 
 function hasRealPaymentSplits(record: ExistingLedgerRecord) {
   return (
-    record.hasPaymentSplits === true && (record.splitParts?.length ?? 0) > 0
+    record.hasPaymentSplits === true && (record.splitParts?.length ?? 0) > 1
   );
 }
 
@@ -264,7 +264,7 @@ function splitPartMatchesAccount(
 ) {
   const splitParts = splitPartsForMonth(record, month);
   return (
-    splitParts.length > 1 &&
+    splitParts.length > 0 &&
     splitParts.some(
       (part) =>
         part.amountCents === amountCents &&

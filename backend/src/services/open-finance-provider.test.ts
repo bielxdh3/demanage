@@ -22,6 +22,7 @@ type LedgerRow = {
   splitVersions?: Array<{
     effectiveMonth: string;
     sequence: number;
+    amount?: number;
     splitParts: Array<{ amountCents: number; cardId: string | null }>;
   }>;
   payments?: Array<{ month: string; amount: number; paidAt: string }>;
@@ -120,10 +121,10 @@ function row(
   };
 }
 
-function snapshot(ids: string[]): Snapshot {
+function snapshot(ids: string[], accountType = 'BANK'): Snapshot {
   return {
     itemId: 'synthetic-item',
-    accounts: [{ id: 'synthetic-account', type: 'BANK' }],
+    accounts: [{ id: 'synthetic-account', type: accountType }],
     transactions: [
       {
         accountId: 'synthetic-account',
@@ -142,7 +143,10 @@ function snapshot(ids: string[]): Snapshot {
   };
 }
 
-function fakeDatabase(rows: LedgerRow[]) {
+function fakeDatabase(
+  rows: LedgerRow[],
+  cardId: string | null | Record<string, string | null> = null,
+) {
   const auditIds = new Set<string>();
   const events: string[] = [];
   let insertNumber = 0;
@@ -206,13 +210,15 @@ function fakeDatabase(rows: LedgerRow[]) {
           expenseId: record.id,
           sequence: version.sequence,
           effectiveMonth: version.effectiveMonth,
-          amount: record.amount,
+          amount: version.amount ?? record.amount,
           cardId: null,
           splits: version.splitParts.map(({ amountCents, cardId }) => ({
             kind: cardId === null ? 'pix' : 'card',
             cardId,
             amount: (amountCents / 100).toFixed(2),
-            percent: String((amountCents / (record.amount * 100)) * 100),
+            percent: String(
+              (amountCents / ((version.amount ?? record.amount) * 100)) * 100,
+            ),
           })),
           createdAt: new Date('2026-12-01T12:00:00.000Z'),
         })),
@@ -263,14 +269,19 @@ function fakeDatabase(rows: LedgerRow[]) {
       upsert: async () => ({}),
     },
     openFinanceProviderAccount: {
-      upsert: async () => {
+      upsert: async (args: {
+        create: { accountType: string; providerAccountId: string };
+      }) => {
         events.push('provider-account-write');
         return {
           userId: 'synthetic-user',
           providerItemId: 'synthetic-item',
-          providerAccountId: 'synthetic-account',
-          accountType: 'BANK',
-          cardId: null,
+          providerAccountId: args.create.providerAccountId,
+          accountType: args.create.accountType,
+          cardId:
+            cardId !== null && typeof cardId === 'object'
+              ? (cardId[args.create.providerAccountId] ?? null)
+              : cardId,
         };
       },
     },
@@ -727,6 +738,74 @@ test('provider preview holds a recurring PIX split paid after its due date', asy
   );
 });
 
+test('provider preview retains a historical full card allocation on its card', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const cardSnapshot = snapshot(
+    ['historical-card-charge', 'same-amount-on-another-card'],
+    'CREDIT',
+  );
+  for (const record of cardSnapshot.transactions[0].records) {
+    record.amount = 100;
+    record.date = '2026-11-10';
+  }
+  cardSnapshot.accounts.push({ id: 'synthetic-other-account', type: 'CREDIT' });
+  const [historicalCardCharge, sameAmountOnAnotherCard] =
+    cardSnapshot.transactions[0].records;
+  cardSnapshot.transactions = [
+    { accountId: 'synthetic-account', records: [historicalCardCharge] },
+    {
+      accountId: 'synthetic-other-account',
+      records: [sameAmountOnAnotherCard],
+    },
+  ];
+
+  const result = await createPreview(
+    'synthetic-user',
+    cardSnapshot,
+    fakeDatabase(
+      [
+        row('monthly-subscription', 'expense', 'mensal', undefined, {
+          amount: 120,
+          hasPaymentSplits: true,
+          providerImportKey: null,
+          dueDay: 10,
+          startsAt: '2026-10-01T12:00:00.000Z',
+          createdAt: '2026-10-01T12:00:00.000Z',
+          splitParts: [{ amountCents: 12_000, cardId: 'card-1' }],
+          splitVersions: [
+            {
+              effectiveMonth: '2026-10',
+              sequence: 1,
+              amount: 100,
+              splitParts: [{ amountCents: 10_000, cardId: 'card-1' }],
+            },
+            {
+              effectiveMonth: '2026-12',
+              sequence: 2,
+              amount: 120,
+              splitParts: [{ amountCents: 12_000, cardId: 'card-1' }],
+            },
+          ],
+        }),
+      ],
+      {
+        'synthetic-account': 'card-1',
+        'synthetic-other-account': 'card-2',
+      },
+    ).database,
+  );
+
+  assert.deepEqual(
+    result.transactions.map(({ id, reconciliation }) => [id, reconciliation]),
+    [
+      ['historical-card-charge', 'review_recurring'],
+      ['same-amount-on-another-card', 'new'],
+    ],
+  );
+});
+
 test('provider preview marks conflicting copies of one identity for review deterministically', async () => {
   const createPreview = await loadPreview();
   if (!createPreview) return;
@@ -773,7 +852,7 @@ test('rebuilding a preview from a held snapshot keeps its bank query time', asyn
 });
 
 test(
-  'a provider refresh is not visible until it acquires the user write lock',
+  'provider snapshots stay in query order and remain hidden until the user lock',
   { timeout: 5000 },
   async () => {
     const service =
@@ -795,18 +874,17 @@ test(
     let amount = 12.34;
     let holdTransactions = false;
     let blockedTransactions = 0;
-    let releaseTransactions = () => {};
-    let firstBlocked = () => {};
-    let secondBlocked = () => {};
-    const transactionGate = new Promise<void>((resolve) => {
-      releaseTransactions = resolve;
-    });
-    const firstBlockedTransaction = new Promise<void>((resolve) => {
-      firstBlocked = resolve;
-    });
-    const secondBlockedTransaction = new Promise<void>((resolve) => {
-      secondBlocked = resolve;
-    });
+    const deferred = () => {
+      let resolve = () => {};
+      const promise = new Promise<void>((resolvePromise) => {
+        resolve = resolvePromise;
+      });
+      return { promise, resolve };
+    };
+    let transactionGate = deferred();
+    let firstBlockedTransaction = deferred();
+    let secondBlockedTransaction = deferred();
+    let responseAmounts: number[] = [];
     const fake = fakeDatabase([]);
     const baseDatabase = fake.database as unknown as {
       $transaction: (
@@ -818,9 +896,9 @@ test(
       $transaction: async (run: (client: unknown) => Promise<unknown>) => {
         if (holdTransactions) {
           blockedTransactions += 1;
-          if (blockedTransactions === 1) firstBlocked();
-          if (blockedTransactions === 2) secondBlocked();
-          await transactionGate;
+          if (blockedTransactions === 1) firstBlockedTransaction.resolve();
+          if (blockedTransactions === 2) secondBlockedTransaction.resolve();
+          await transactionGate.promise;
         }
         return baseDatabase.$transaction(run);
       },
@@ -829,6 +907,9 @@ test(
       | Promise<{ transactions: Array<{ id: string; amount: string }> }>
       | undefined;
     let previewDuringRefresh:
+      | Promise<{ transactions: Array<{ id: string; amount: string }> }>
+      | undefined;
+    let olderRefreshRequest:
       | Promise<{ transactions: Array<{ id: string; amount: string }> }>
       | undefined;
 
@@ -850,12 +931,13 @@ test(
             totalPages: 1,
           });
         }
+        const snapshotAmount = responseAmounts.shift() ?? amount;
         return Response.json({
           results: [
             {
               id: 'debit',
               type: 'DEBIT',
-              amount,
+              amount: snapshotAmount,
               date: '2026-12-10',
               currencyCode: 'BRL',
               status: 'POSTED',
@@ -872,13 +954,13 @@ test(
       amount = 15.99;
       holdTransactions = true;
       refreshRequest = getPreview(userId, true, database);
-      await firstBlockedTransaction;
+      await firstBlockedTransaction.promise;
 
       previewDuringRefresh = getPreview(userId, false, database);
-      await secondBlockedTransaction;
+      await secondBlockedTransaction.promise;
 
       holdTransactions = false;
-      releaseTransactions();
+      transactionGate.resolve();
       const [refreshed, duringRefresh] = await Promise.all([
         refreshRequest,
         previewDuringRefresh,
@@ -889,11 +971,34 @@ test(
         'a provider response waiting for the user lock is not yet the reviewed snapshot',
       );
       assert.equal(refreshed.transactions[0]?.amount, '-15.99');
+
+      responseAmounts = [12.34, 18.76];
+      blockedTransactions = 0;
+      transactionGate = deferred();
+      firstBlockedTransaction = deferred();
+      secondBlockedTransaction = deferred();
+      holdTransactions = true;
+      olderRefreshRequest = getPreview(userId, true, database);
+      await firstBlockedTransaction.promise;
+
+      holdTransactions = false;
+      const newerRefresh = await getPreview(userId, true, database);
+      assert.equal(newerRefresh.transactions[0]?.amount, '-18.76');
+      transactionGate.resolve();
+      assert.ok(olderRefreshRequest);
+      await assert.rejects(olderRefreshRequest, /consulta mais recente/);
+
+      const latestPreview = await getPreview(userId, false, database);
+      assert.equal(
+        latestPreview.transactions[0]?.amount,
+        '-18.76',
+        'the slower earlier query cannot replace the newer reviewed snapshot',
+      );
     } finally {
       holdTransactions = false;
-      releaseTransactions();
+      transactionGate.resolve();
       await Promise.allSettled(
-        [refreshRequest, previewDuringRefresh].filter(
+        [refreshRequest, previewDuringRefresh, olderRefreshRequest].filter(
           (request): request is NonNullable<typeof request> => Boolean(request),
         ),
       );
