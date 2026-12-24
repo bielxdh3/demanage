@@ -495,30 +495,6 @@ export async function getPluggyProviderPreview(
       'Item do provedor Open Finance não corresponde à configuração',
     );
   }
-  if (!validReviewed) {
-    await withUserWriteLockTransaction(
-      userId,
-      async () => {
-        if (
-          snapshotQueryGeneration === undefined ||
-          snapshotQueryGenerations.get(userId) !== snapshotQueryGeneration
-        ) {
-          throw conflict(
-            'Uma consulta mais recente substituiu esta prévia. Revise a importação',
-          );
-        }
-        reviewedSnapshots.set(userId, {
-          snapshot,
-          syncedAt,
-          expiresAt: syncedAt.getTime() + REVIEW_TTL_MS,
-          queryGeneration: snapshotQueryGeneration,
-          connectionRevision,
-        });
-      },
-      {},
-      database,
-    );
-  }
   try {
     return await createPluggyProviderPreview(
       userId,
@@ -530,17 +506,30 @@ export async function getPluggyProviderPreview(
         queryGeneration: snapshotQueryGeneration,
         connectionRevision,
         rebuild: Boolean(validReviewed),
+        // A new read becomes reviewable in the same lock that records it.
+        publish: validReviewed
+          ? undefined
+          : (recordedAt) => {
+              reviewedSnapshots.set(userId, {
+                snapshot,
+                syncedAt,
+                recordedAt,
+                expiresAt: syncedAt.getTime() + REVIEW_TTL_MS,
+                queryGeneration: snapshotQueryGeneration!,
+                connectionRevision,
+              });
+            },
       },
     );
   } catch (error) {
+    // A read that was not committed is never offered for confirmation.
+    if (
+      !validReviewed &&
+      reviewedSnapshots.get(userId)?.queryGeneration === snapshotQueryGeneration
+    ) {
+      reviewedSnapshots.delete(userId);
+    }
     if (error instanceof ProviderSyncAttemptLostError) {
-      // The read lost to a newer one: never offer it for confirmation.
-      if (
-        reviewedSnapshots.get(userId)?.queryGeneration ===
-        snapshotQueryGeneration
-      ) {
-        reviewedSnapshots.delete(userId);
-      }
       throw conflict(PREVIEW_INVALIDATED_MESSAGE);
     }
     throw error;
@@ -720,6 +709,7 @@ export async function createPluggyProviderPreview(
     connectionRevision?: number;
     recordedAt?: Date;
     rebuild?: boolean;
+    publish?: (recordedAt: Date) => void;
   },
 ) {
   const snapshotQueryGeneration = held?.queryGeneration;
@@ -739,9 +729,18 @@ export async function createPluggyProviderPreview(
     await withUserWriteLockTransaction(
       userId,
       async (tx) => {
+        if (
+          held?.publish &&
+          snapshotQueryGenerations.get(userId) !== snapshotQueryGeneration
+        ) {
+          throw conflict(
+            'Uma consulta mais recente substituiu esta prévia. Revise a importação',
+          );
+        }
         const existing = await loadLedger(tx, userId);
         // A cached preview can finish after a newer query became current.
         const isCurrentSnapshot =
+          !held?.rebuild ||
           snapshotQueryGeneration === undefined ||
           reviewedSnapshots.get(userId)?.queryGeneration ===
             snapshotQueryGeneration;
@@ -957,14 +956,6 @@ export async function createPluggyProviderPreview(
             skipDuplicates: true,
           });
         }
-        const cached = reviewedSnapshots.get(userId);
-        if (
-          !held?.rebuild &&
-          cached &&
-          cached.queryGeneration === snapshotQueryGeneration
-        ) {
-          cached.recordedAt = syncRecordedAt;
-        }
         if (!consentExpired && isCurrentSnapshot) {
           await tx.openFinanceProviderItem.update({
             where: { providerItemId: snapshot.itemId },
@@ -975,6 +966,7 @@ export async function createPluggyProviderPreview(
             },
           });
         }
+        held?.publish?.(syncRecordedAt);
       },
       {},
       database,

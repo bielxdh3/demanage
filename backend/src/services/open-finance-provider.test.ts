@@ -1253,6 +1253,112 @@ test('a held snapshot is refused after a later read was recorded', async () => {
   );
 });
 
+test(
+  'a newer refresh still succeeds when an older one records around it',
+  { timeout: 5000 },
+  async () => {
+    const service =
+      (await import('@/services/open-finance-provider')) as unknown as {
+        getPluggyProviderPreview: (
+          userId: string,
+          refresh?: boolean,
+          database?: unknown,
+        ) => Promise<{ transactions: Array<{ amount: string }> }>;
+      };
+    const previousEnv = { ...process.env };
+    const previousFetch = globalThis.fetch;
+    const userId = 'synthetic-refresh-user';
+    let amount = 12.34;
+    const fake = fakeDatabase([]);
+    const base = fake.database as unknown as {
+      $transaction: (run: unknown) => Promise<unknown>;
+    };
+    const olderDone: { resolve?: () => void } = {};
+    const olderFinished = new Promise<void>((resolve) => {
+      olderDone.resolve = resolve;
+    });
+    const newerStarted: { resolve?: () => void } = {};
+    const newerInLock = new Promise<void>((resolve) => {
+      newerStarted.resolve = resolve;
+    });
+    let calls = 0;
+    let newer: Promise<{ transactions: Array<{ amount: string }> }> | undefined;
+    // Older takes the lock, then the newer refresh takes it before the older
+    // one does anything else.
+    const database = {
+      ...(fake.database as object),
+      $transaction: async (run: unknown) => {
+        calls += 1;
+        const call = calls;
+        const result = await base.$transaction(run);
+        if (call === 1) {
+          amount = 15.99;
+          newer = service.getPluggyProviderPreview(userId, true, database);
+          newer.catch(() => {});
+          await newerInLock;
+        }
+        if (call === 2) {
+          // The newer refresh resumes only after the older one has finished.
+          newerStarted.resolve?.();
+          await olderFinished;
+        }
+        return result;
+      },
+    };
+
+    try {
+      Object.assign(process.env, {
+        OPEN_FINANCE_ENABLED: 'true',
+        OPEN_FINANCE_USER_ID: userId,
+        PLUGGY_CLIENT_ID: 'synthetic-client',
+        PLUGGY_CLIENT_SECRET: 'synthetic-secret',
+        PLUGGY_ITEM_ID: 'synthetic-item',
+      });
+      globalThis.fetch = async (input) => {
+        const { pathname } = new URL(String(input));
+        if (pathname === '/auth')
+          return Response.json({ apiKey: 'synthetic-key' });
+        if (pathname.startsWith('/items/'))
+          return Response.json({ status: 'UPDATED' });
+        if (pathname === '/accounts')
+          return Response.json({
+            results: [{ id: 'synthetic-account', type: 'BANK' }],
+            totalPages: 1,
+          });
+        if (pathname === '/bills')
+          return Response.json({ results: [], totalPages: 1 });
+        return Response.json({
+          results: [
+            {
+              id: 'debit',
+              type: 'DEBIT',
+              amount,
+              date: '2026-12-10',
+              currencyCode: 'BRL',
+              status: 'POSTED',
+              description: 'Movimento sintético',
+            },
+          ],
+          next: null,
+        });
+      };
+
+      // The older one may win or lose; the newer one must not.
+      await service
+        .getPluggyProviderPreview(userId, true, database)
+        .catch(() => {});
+      olderDone.resolve?.();
+      assert.ok(newer);
+      assert.equal((await newer).transactions[0]?.amount, '-15.99');
+    } finally {
+      olderDone.resolve?.();
+      await Promise.allSettled([newer]);
+      globalThis.fetch = previousFetch;
+      process.env = previousEnv;
+    }
+  },
+);
+
 test('rebuilding a preview from a held snapshot keeps its bank query time', async () => {
   const createPreview = await loadPreview();
   if (!createPreview) return;
