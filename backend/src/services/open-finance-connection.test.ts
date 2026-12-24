@@ -59,6 +59,61 @@ test('a recent reservation still blocks a duplicate before it finishes', () => {
   assert.equal(shouldSkipProviderSync(attemptAt, null, null, retriedAt), true);
 });
 
+test('an active reservation reports in progress without starting another read', async () => {
+  type Item = {
+    userId: string;
+    providerItemId: string;
+    pausedAt: Date | null;
+    lastAttemptAt: Date;
+    lastSyncedAt: Date | null;
+    lastError: string | null;
+  };
+  type ItemDelegate = {
+    findUnique: (args: unknown) => Promise<Item | null>;
+  };
+
+  const userId = 'synthetic-user';
+  const itemId = 'synthetic-item';
+  const item: Item = {
+    userId,
+    providerItemId: itemId,
+    pausedAt: null,
+    lastAttemptAt: new Date(),
+    lastSyncedAt: null,
+    lastError: null,
+  };
+  const delegate = prisma.openFinanceProviderItem as unknown as ItemDelegate;
+  const originalFindUnique = delegate.findUnique;
+  const envNames = [
+    'OPEN_FINANCE_ENABLED',
+    'OPEN_FINANCE_USER_ID',
+    'PLUGGY_ITEM_ID',
+  ];
+  const previousEnv = envNames.map((name) => process.env[name]);
+  process.env.OPEN_FINANCE_ENABLED = 'true';
+  process.env.OPEN_FINANCE_USER_ID = userId;
+  process.env.PLUGGY_ITEM_ID = itemId;
+  delegate.findUnique = async () => item;
+  let providerCalls = 0;
+
+  try {
+    assert.deepEqual(
+      await syncProviderConnection(userId, async () => {
+        providerCalls += 1;
+        throw new Error('the existing request still owns this reservation');
+      }),
+      { status: 'in_progress' },
+    );
+    assert.equal(providerCalls, 0);
+  } finally {
+    delegate.findUnique = originalFindUnique;
+    envNames.forEach((name, index) => {
+      if (previousEnv[index] === undefined) delete process.env[name];
+      else process.env[name] = previousEnv[index];
+    });
+  }
+});
+
 test('resume and a failure still allow another same-day sync', () => {
   const successfulAt = new Date('2026-12-20T12:00:00.000Z');
   const reopenedAt = new Date('2026-12-20T14:15:00.000Z');

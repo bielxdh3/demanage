@@ -27,6 +27,20 @@ export function shouldSkipProviderSync(
   lastError: string | null | undefined,
   now: Date,
 ) {
+  return (
+    providerSyncDisposition(lastAttemptAt, lastSyncedAt, lastError, now) !==
+    null
+  );
+}
+
+function providerSyncDisposition(
+  lastAttemptAt: Date | null | undefined,
+  lastSyncedAt: Date | null | undefined,
+  lastError: string | null | undefined,
+  now: Date,
+): 'fresh' | 'in_progress' | null {
+  if (lastError) return null;
+
   const attemptIsRecent =
     lastAttemptAt !== null &&
     lastAttemptAt !== undefined &&
@@ -40,7 +54,8 @@ export function shouldSkipProviderSync(
     lastAttemptAt.getTime() === lastSyncedAt.getTime() &&
     dayKeyInSaoPaulo(lastSyncedAt) === dayKeyInSaoPaulo(now);
 
-  return !lastError && (attemptIsRecent || succeededToday);
+  if (succeededToday) return 'fresh';
+  return attemptIsRecent ? 'in_progress' : null;
 }
 
 function configuredItemId(userId: string) {
@@ -174,13 +189,26 @@ async function reserveProviderSync(
 
   const current = await prisma.openFinanceProviderItem.findUnique({
     where: { providerItemId },
-    select: { userId: true, pausedAt: true },
+    select: {
+      userId: true,
+      pausedAt: true,
+      lastAttemptAt: true,
+      lastSyncedAt: true,
+      lastError: true,
+    },
   });
   if (!current || current.userId !== userId) {
     return { status: 'unavailable' as const };
   }
+  if (current.pausedAt) return { status: 'paused' as const };
   return {
-    status: current.pausedAt ? ('paused' as const) : ('fresh' as const),
+    status:
+      providerSyncDisposition(
+        current.lastAttemptAt,
+        current.lastSyncedAt,
+        current.lastError,
+        new Date(),
+      ) ?? ('fresh' as const),
   };
 }
 
@@ -221,16 +249,13 @@ export async function syncProviderConnection(
   if (!own) return { status: 'unavailable' as const };
   const { providerItemId, item } = own;
   if (item?.pausedAt) return { status: 'paused' as const };
-  if (
-    shouldSkipProviderSync(
-      item?.lastAttemptAt,
-      item?.lastSyncedAt,
-      item?.lastError,
-      new Date(),
-    )
-  ) {
-    return { status: 'fresh' as const };
-  }
+  const existingSync = providerSyncDisposition(
+    item?.lastAttemptAt,
+    item?.lastSyncedAt,
+    item?.lastError,
+    new Date(),
+  );
+  if (existingSync) return { status: existingSync };
 
   const reservation = await reserveProviderSync(
     userId,

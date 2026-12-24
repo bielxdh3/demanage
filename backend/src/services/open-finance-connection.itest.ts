@@ -138,6 +138,52 @@ test('the daily sync is incremental, reports consent and writes no ledger row', 
   });
 });
 
+test('a retry sees in progress until the timed-out sync completes', async () => {
+  await withOwner(async (userId, itemId) => {
+    const providerStarted = deferred<void>();
+    const pendingSnapshot = deferred<PluggySnapshot>();
+    let providerCalls = 0;
+    const originalSync = syncProviderConnection(userId, async () => {
+      providerCalls += 1;
+      providerStarted.resolve();
+      return pendingSnapshot.promise;
+    });
+
+    try {
+      await providerStarted.promise;
+      assert.deepEqual(
+        await syncProviderConnection(userId, async () => {
+          providerCalls += 1;
+          return snapshot(itemId);
+        }),
+        { status: 'in_progress' },
+      );
+      assert.equal(
+        providerCalls,
+        1,
+        'the active reservation deduplicates retry',
+      );
+
+      pendingSnapshot.resolve(snapshot(itemId));
+      assert.deepEqual(await originalSync, {
+        status: 'synced',
+        pendingCount: 1,
+      });
+      assert.deepEqual(
+        await syncProviderConnection(userId, async () => {
+          providerCalls += 1;
+          return snapshot(itemId);
+        }),
+        { status: 'fresh' },
+      );
+      assert.equal(providerCalls, 1, 'the completed result is reused');
+    } finally {
+      pendingSnapshot.resolve(snapshot(itemId));
+      await Promise.allSettled([originalSync]);
+    }
+  });
+});
+
 test('a provider failure is recorded without erasing the last good sync', async () => {
   await withOwner(async (userId, itemId) => {
     await syncProviderConnection(userId, async () => snapshot(itemId));
@@ -210,17 +256,21 @@ test('simultaneous syncs cannot let a late failure replace a successful read', a
       await initialReads;
 
       const never = new Promise<never>(() => {});
-      const freshResult = Promise.race([
+      const deduplicatedResult = Promise.race([
         first.then((result) =>
-          result.status === 'fresh' ? ('fresh' as const) : never,
+          result.status === 'fresh' || result.status === 'in_progress'
+            ? ('deduplicated' as const)
+            : never,
         ),
         second.then((result) =>
-          result.status === 'fresh' ? ('fresh' as const) : never,
+          result.status === 'fresh' || result.status === 'in_progress'
+            ? ('deduplicated' as const)
+            : never,
         ),
       ]);
       const outcome = await Promise.race([
         secondProviderCall.then(() => 'two-provider-calls' as const),
-        freshResult,
+        deduplicatedResult,
       ]);
 
       if (outcome === 'two-provider-calls') {

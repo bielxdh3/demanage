@@ -13,6 +13,7 @@ type Reply = {
 function fakeProvider(
   routes: Record<string, Reply[]>,
   afterRequest?: (path: string) => void,
+  now: () => number = Date.now,
 ) {
   const calls: string[] = [];
   const waits: number[] = [];
@@ -21,6 +22,7 @@ function fakeProvider(
     clientId: 'synthetic-client',
     clientSecret: 'synthetic-secret',
     itemId: 'synthetic-item',
+    now,
     sleep: async (ms) => {
       waits.push(ms);
     },
@@ -64,6 +66,30 @@ test('a rate limited or failing provider is retried with backoff', async () => {
   });
   assert.equal((await provider.client.getAccounts()).length, 2);
   assert.deepEqual(provider.waits, [3000, 2000]);
+});
+
+test('an HTTP-date Retry-After uses the fixed clock and stays under the ceiling', async () => {
+  const now = Date.parse('2026-12-24T12:00:00.000Z');
+  const cases = [
+    ['Thu, 24 Dec 2026 12:00:05 GMT', 5000],
+    ['Thu, 24 Dec 2026 12:00:30 GMT', 10_000],
+    ['Thu, 24 Dec 2026 11:59:55 GMT', 0],
+  ] as const;
+
+  for (const [retryAfter, expectedDelay] of cases) {
+    const provider = fakeProvider(
+      {
+        '/accounts': [
+          { status: 429, headers: { 'retry-after': retryAfter } },
+          accounts,
+        ],
+      },
+      undefined,
+      () => now,
+    );
+    assert.equal((await provider.client.getAccounts()).length, 2);
+    assert.deepEqual(provider.waits, [expectedDelay], retryAfter);
+  }
 });
 
 test('retries are bounded and a long Retry-After is capped', async () => {

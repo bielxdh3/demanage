@@ -69,10 +69,20 @@ const MAX_ATTEMPTS = 3;
 const MAX_WAIT_MS = 10_000;
 const NO_BILLS_STATUSES = [400, 403, 404];
 
-function retryDelayMs(response: Response, attempt: number) {
-  const seconds = Number(response.headers.get('retry-after'));
-  const delay = seconds > 0 ? seconds * 1000 : 1000 * attempt;
-  return Math.min(delay, MAX_WAIT_MS);
+function retryDelayMs(response: Response, attempt: number, now: number) {
+  const retryAfter = response.headers.get('retry-after');
+  const seconds = Number(retryAfter);
+  const retryDate =
+    retryAfter !== null && Number.isNaN(seconds)
+      ? Date.parse(retryAfter)
+      : Number.NaN;
+  const delay =
+    seconds > 0
+      ? seconds * 1000
+      : Number.isNaN(retryDate)
+        ? 1000 * attempt
+        : retryDate - now;
+  return Math.min(Math.max(delay, 0), MAX_WAIT_MS);
 }
 
 function objectOf(value: unknown): Record<string, unknown> {
@@ -197,7 +207,7 @@ export function createPluggyClient(config: PluggyClientConfig) {
       }
       const transient = response.status === 429 || response.status >= 500;
       if (!transient || attempt >= MAX_ATTEMPTS) break;
-      await sleep(retryDelayMs(response, attempt));
+      await sleep(retryDelayMs(response, attempt, now()));
     }
 
     if (!response.ok)

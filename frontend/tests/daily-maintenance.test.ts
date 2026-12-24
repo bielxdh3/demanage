@@ -6,12 +6,16 @@ import {
   cancelDailyMaintenance,
   runDailyMaintenance,
 } from '@/lib/daily-maintenance';
+import { needsSyncRetry, type SyncResult } from '@/lib/open-finance-connection';
 
 function createClock() {
   const pending = new Set<() => void>();
+  const delays: number[] = [];
   return {
     pending,
-    scheduleRetry: (_delay: number, callback: () => void) => {
+    delays,
+    scheduleRetry: (delay: number, callback: () => void) => {
+      delays.push(delay);
       pending.add(callback);
       return () => {
         pending.delete(callback);
@@ -27,6 +31,44 @@ function createClock() {
 }
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test('a timed-out sync polls in-progress work with a bounded retry budget', async () => {
+  const client = new QueryClient();
+  const clock = createClock();
+  const results: Array<SyncResult | Error> = [
+    new Error('Axios request timed out'),
+    { status: 'in_progress' },
+    { status: 'synced', pendingCount: 3 },
+  ];
+  let calls = 0;
+
+  runDailyMaintenance(client, 'openFinance', '2026-12-23', {
+    run: async () => {
+      const result = results[calls++];
+      assert.ok(result);
+      if (result instanceof Error) throw result;
+      return result;
+    },
+    needsRetry: needsSyncRetry,
+    scheduleRetry: clock.scheduleRetry,
+  });
+
+  await tick();
+  assert.equal(calls, 1);
+  assert.deepEqual(clock.delays, [60_000]);
+  clock.fire();
+
+  await tick();
+  assert.equal(calls, 2);
+  assert.deepEqual(clock.delays, [60_000, 120_000]);
+  assert.equal(clock.pending.size, 1);
+  clock.fire();
+
+  await tick();
+  assert.equal(calls, 3);
+  assert.equal(clock.pending.size, 0, 'the daily retry budget is exhausted');
+  cancelDailyMaintenance(client);
+});
 
 test('one card job per QueryClient/day despite multiple observers and an in-flight request', async () => {
   const client = new QueryClient();

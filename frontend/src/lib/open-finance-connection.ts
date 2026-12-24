@@ -11,7 +11,7 @@ export type ProviderConnection = {
 };
 
 export type SyncResult =
-  | { status: 'unavailable' | 'paused' | 'fresh' }
+  | { status: 'unavailable' | 'paused' | 'fresh' | 'in_progress' }
   | { status: 'synced'; pendingCount: number }
   | { status: 'failed'; reason: string };
 
@@ -49,7 +49,8 @@ export function getConnectionNotices(connection: ProviderConnection) {
 
 export function needsSyncRetry(result: SyncResult) {
   return (
-    result.status === 'failed' &&
-    (result.reason === 'unavailable' || result.reason === 'rate_limited')
+    result.status === 'in_progress' ||
+    (result.status === 'failed' &&
+      (result.reason === 'unavailable' || result.reason === 'rate_limited'))
   );
 }
