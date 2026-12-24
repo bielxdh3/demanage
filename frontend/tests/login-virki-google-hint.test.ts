@@ -118,8 +118,10 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
           googleHintEnabled: true,
           autoSignupEnabled: false,
         },
+        path: '/login',
         virkiButton: false,
         googleButton: false,
+        expectManualLink: false,
       },
       {
         status: {
@@ -127,8 +129,10 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
           googleHintEnabled: false,
           autoSignupEnabled: false,
         },
+        path: '/login',
         virkiButton: true,
         googleButton: false,
+        expectManualLink: false,
       },
       {
         status: {
@@ -136,8 +140,32 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
           googleHintEnabled: true,
           autoSignupEnabled: true,
         },
+        path: '/login',
         virkiButton: true,
         googleButton: true,
+        expectManualLink: false,
+      },
+      {
+        status: {
+          enabled: true,
+          googleHintEnabled: false,
+          autoSignupEnabled: false,
+        },
+        path: '/login?virki=nao-vinculada',
+        virkiButton: true,
+        googleButton: false,
+        expectManualLink: true,
+      },
+      {
+        status: {
+          enabled: true,
+          googleHintEnabled: false,
+          autoSignupEnabled: false,
+        },
+        path: '/login?virki=nao-vinculada&sugestao=conta-existente',
+        virkiButton: true,
+        googleButton: false,
+        expectManualLink: true,
       },
     ];
 
@@ -152,7 +180,11 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
       root = createRoot(host);
       await act(async () => {
         root!.render(
-          createElement(MemoryRouter, null, createElement(LoginPage)),
+          createElement(
+            MemoryRouter,
+            { initialEntries: [scenario.path] },
+            createElement(LoginPage),
+          ),
         );
         await new Promise<void>((resolve) => setImmediate(resolve));
       });
@@ -175,6 +207,10 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
             ? /e-mail verificado novo cria uma conta sem senha local/i
             : /novas contas só podem ser criadas quando o responsável pela instalação habilita/i,
         );
+      }
+      if (scenario.expectManualLink) {
+        assert.match(host.textContent ?? '', /senha local/i);
+        assert.match(host.textContent ?? '', /vínculo em Perfil/i);
       }
 
       if (scenario.googleButton) {

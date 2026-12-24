@@ -10,6 +10,7 @@ import { hashRecoveryCode } from '@/lib/recovery-code';
 
 import {
   deleteAccountInTransaction,
+  parseDeleteAccount,
   recoverPassword,
   recoverPasswordWithSession,
 } from './auth';
@@ -174,6 +175,24 @@ test('valid recovery rotates the code and revokes previous sessions', async () =
   );
   assert.equal(state.sessionVersion, 1);
   assert.equal(state.activeGrants.size, 0);
+});
+
+test('account deletion requires the confirmation phrase and preserves an optional local password', () => {
+  assert.equal(parseDeleteAccount({ confirmation: 'EXCLUIR' }), undefined);
+  assert.equal(
+    parseDeleteAccount({
+      confirmation: ' excluir ',
+      currentPassword: 'LocalPassword123!',
+    }),
+    'LocalPassword123!',
+  );
+
+  for (const confirmation of [undefined, '', 'APAGAR', 42]) {
+    assert.throws(
+      () => parseDeleteAccount({ confirmation }),
+      (error: unknown) => error instanceof AppError && error.status === 400,
+    );
+  }
 });
 
 test('recovery from a passwordless Virki account keeps the verified identity linked', async () => {

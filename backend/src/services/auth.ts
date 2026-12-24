@@ -127,6 +127,17 @@ export function parseOptionalCurrentPassword(body: Record<string, unknown>) {
     : undefined;
 }
 
+export function parseDeleteAccount(body: Record<string, unknown>) {
+  if (
+    typeof body.confirmation !== 'string' ||
+    body.confirmation.trim().toUpperCase() !== 'EXCLUIR'
+  ) {
+    throw badRequest('Digite EXCLUIR para confirmar a exclusão');
+  }
+
+  return parseOptionalCurrentPassword(body);
+}
+
 /**
  * Validate and publish one recovery-code rotation against the same credential
  * snapshot. A password reset or session revocation between read and write

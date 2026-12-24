@@ -60,7 +60,7 @@ export function LoginPage() {
       ? new URLSearchParams(location.search).get('sugestao') ===
         'conta-existente'
         ? 'O e-mail verificado sugere uma conta existente. Entre com a senha local e confirme o vínculo em Perfil.'
-        : 'Não foi possível criar a conta. O e-mail precisa estar verificado e o cadastro automático habilitado.'
+        : 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova, o e-mail precisa estar verificado e o cadastro automático habilitado.'
       : virkiResult === 'erro'
         ? 'Não foi possível concluir a entrada com Virki. Tente novamente ou use e-mail e senha.'
         : null;

@@ -46,7 +46,10 @@ export function DeleteAccountSection() {
     setDeleting(true);
 
     try {
-      await deleteAccount(hasLocalPassword ? currentPassword : undefined);
+      await deleteAccount(
+        hasLocalPassword ? currentPassword : undefined,
+        confirmation,
+      );
       toast.success('Sua conta e todos os dados foram excluídos.');
       navigate('/login', { replace: true });
     } catch (err) {

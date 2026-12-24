@@ -356,7 +356,9 @@ test('deleteAccount keeps the session when the password is rejected (403)', asyn
     };
 
     await useAuthStore.getState().login('a@example.com', 'password');
-    await assert.rejects(useAuthStore.getState().deleteAccount('wrong'));
+    await assert.rejects(
+      useAuthStore.getState().deleteAccount('wrong', 'EXCLUIR'),
+    );
     assert.equal(useAuthStore.getState().user?.id, 'a');
   } finally {
     api.defaults.adapter = originalAdapter;
@@ -364,20 +366,16 @@ test('deleteAccount keeps the session when the password is rejected (403)', asyn
   }
 });
 
-test('deleteAccount sends the password and ends the session on success', async () => {
+test('deleteAccount sends confirmation and password then ends the session', async () => {
   const originalAdapter = api.defaults.adapter;
-  let sentPassword: string | undefined;
+  let sentBody: Record<string, unknown> | undefined;
 
   try {
     api.defaults.adapter = async (config) => {
       if (config.url === '/auth/login')
         return response(config, { user: user('a') });
       if (config.url === '/auth/me' && config.method === 'delete') {
-        sentPassword = (
-          JSON.parse(String(config.data)) as {
-            currentPassword: string;
-          }
-        ).currentPassword;
+        sentBody = JSON.parse(String(config.data)) as Record<string, unknown>;
         return response(config, { ok: true });
       }
       throw new Error(`Unexpected request: ${config.url}`);
@@ -385,11 +383,41 @@ test('deleteAccount sends the password and ends the session on success', async (
 
     await useAuthStore.getState().login('a@example.com', 'password');
     const revision = useAuthStore.getState().sessionRevision;
-    await useAuthStore.getState().deleteAccount('secret');
+    await useAuthStore.getState().deleteAccount('secret', 'EXCLUIR');
 
-    assert.equal(sentPassword, 'secret');
+    assert.deepEqual(sentBody, {
+      currentPassword: 'secret',
+      confirmation: 'EXCLUIR',
+    });
     assert.equal(useAuthStore.getState().user, null);
     assert.ok(useAuthStore.getState().sessionRevision > revision);
+  } finally {
+    api.defaults.adapter = originalAdapter;
+    useAuthStore.getState().setUser(null);
+  }
+});
+
+test('deleteAccount sends the confirmation without a nonexistent local password', async () => {
+  const originalAdapter = api.defaults.adapter;
+  let sentBody: Record<string, unknown> | undefined;
+
+  try {
+    useAuthStore.getState().setUser({
+      ...user('virki-only'),
+      hasLocalPassword: false,
+    });
+    api.defaults.adapter = async (config) => {
+      if (config.url === '/auth/me' && config.method === 'delete') {
+        sentBody = JSON.parse(String(config.data)) as Record<string, unknown>;
+        return response(config, { ok: true });
+      }
+      throw new Error(`Unexpected request: ${config.url}`);
+    };
+
+    await useAuthStore.getState().deleteAccount(undefined, 'EXCLUIR');
+
+    assert.deepEqual(sentBody, { confirmation: 'EXCLUIR' });
+    assert.equal(useAuthStore.getState().user, null);
   } finally {
     api.defaults.adapter = originalAdapter;
     useAuthStore.getState().setUser(null);

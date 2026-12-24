@@ -23,6 +23,7 @@ import { requireAuth } from '@/middlewares/require-auth';
 import {
   authenticate,
   deleteAccount,
+  parseDeleteAccount,
   parseLogin,
   parseOptionalCurrentPassword,
   parseRecoverPassword,
@@ -142,7 +143,7 @@ authRoutes.patch('/auth/me', requireAuth, async (req, res) => {
 });
 
 authRoutes.delete('/auth/me', requireAuth, async (req, res) => {
-  const currentPassword = parseOptionalCurrentPassword(bodyOf(req));
+  const currentPassword = parseDeleteAccount(bodyOf(req));
   await deleteAccount(requireUserId(req), currentPassword);
 
   clearAuthCookie(res, req);

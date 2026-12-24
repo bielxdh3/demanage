@@ -63,7 +63,10 @@ type AuthState = {
   updateProfile: (input: UpdateProfileInput) => Promise<AuthUser>;
   generateRecoveryCode: (currentPassword?: string) => Promise<string>;
   logout: () => Promise<void>;
-  deleteAccount: (currentPassword?: string) => Promise<void>;
+  deleteAccount: (
+    currentPassword: string | undefined,
+    confirmation: string,
+  ) => Promise<void>;
   externalSessionChanged: () => void;
 };
 
@@ -309,11 +312,14 @@ export const useAuthStore = create<AuthState>((set, get) => {
       await api.post('/auth/logout');
     },
 
-    deleteAccount: async (currentPassword) => {
+    deleteAccount: async (currentPassword, confirmation) => {
       // The session stays intact until the server confirms the deletion, so
-      // a wrong password (403) or network error keeps the user signed in.
+      // a rejected confirmation/password or network error keeps it signed in.
       await api.delete('/auth/me', {
-        data: currentPassword ? { currentPassword } : {},
+        data: {
+          confirmation,
+          ...(currentPassword ? { currentPassword } : {}),
+        },
       });
       ++meRequestVersion;
       setSessionUser(null, true);
