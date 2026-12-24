@@ -16,6 +16,7 @@ import { invalidateDomain, queryKeys } from '@/lib/query-keys';
 
 type Preview = {
   syncedAt: string;
+  consentExpired?: boolean;
   accounts: Array<{
     id: string;
     type: string;
@@ -201,7 +202,12 @@ export function OpenFinanceProviderSection() {
         {notice}
       </p>
 
-      {preview && summary ? (
+      {preview?.consentExpired ? (
+        <p role='status' className='text-sm text-amber-400'>
+          A autorização do banco venceu, então nada foi consultado. Renove no
+          Meu Pluggy e revise de novo.
+        </p>
+      ) : preview && summary ? (
         <>
           <p className='text-sm text-muted-foreground'>
             Última consulta:{' '}

@@ -537,7 +537,7 @@ test('an expired consent check preserves the last financial sync and pending sta
     pendingCount: 4,
   });
 
-  await createPreview(
+  const preview = await createPreview(
     'synthetic-user',
     {
       itemId: 'synthetic-item',
@@ -554,6 +554,11 @@ test('an expired consent check preserves the last financial sync and pending sta
     fake.database,
   );
 
+  assert.equal(
+    (preview as { consentExpired?: boolean }).consentExpired,
+    true,
+    'an empty result must not look like a bank without movements',
+  );
   const state = fake.providerItem;
   assert.ok(state);
   assert.equal((state.lastSyncedAt as Date).getTime(), lastSyncedAt.getTime());

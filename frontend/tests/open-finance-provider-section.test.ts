@@ -39,6 +39,7 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
   let writes = 0;
   let gate: Promise<void> | null = null;
   let cardFails = false;
+  let consentExpired = false;
   let sent: unknown;
   const previewRefreshes: boolean[] = [];
   const importedKeys = new Set<string>();
@@ -50,8 +51,7 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
       statusText: 'OK',
       headers: {},
     });
-    if (config.method !== 'get' || config.url?.endsWith('/preview'))
-      await gate;
+    if (config.method !== 'get' || config.url?.endsWith('/preview')) await gate;
     if (cardFails && config.method === 'put') throw new Error('rejected');
     if (config.url === '/open-finance/provider')
       return reply({ available: true });
@@ -93,6 +93,13 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
         (config.params as { refresh?: unknown } | undefined)?.refresh === true,
       );
       if (previewFails) throw new Error('bank offline');
+      if (consentExpired)
+        return reply({
+          syncedAt: '2026-12-21T12:00:00.000Z',
+          consentExpired: true,
+          accounts: [],
+          transactions: [],
+        });
       return reply({
         syncedAt: '2026-12-20T12:00:00.000Z',
         accounts: [
@@ -532,6 +539,12 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
       duplicatePurchaseActions[1],
       'the two identical purchases have distinct accessible confirmation names',
     );
+
+    consentExpired = true;
+    await click('Revisar importação');
+    const expired = dom.querySelector('section')?.textContent ?? '';
+    assert.match(expired, /autorização do banco venceu/);
+    assert.doesNotMatch(expired, /não devolveu movimentações|Última consulta/);
   } finally {
     await act(async () => {
       root.unmount();
