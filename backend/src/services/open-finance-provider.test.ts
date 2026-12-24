@@ -129,9 +129,7 @@ function fakeDatabase(
 ) {
   const auditIds = new Set<string>();
   let insertNumber = 0;
-  let providerItem = initialProviderItem
-    ? { ...initialProviderItem }
-    : null;
+  let providerItem = initialProviderItem ? { ...initialProviderItem } : null;
   const selected = (args: unknown, kind: LedgerRow['kind']) => {
     const where = (args as { where: Record<string, unknown> }).where;
     const includesImported = Array.isArray(where.OR)
@@ -275,6 +273,58 @@ test('a sync without consent metadata keeps the last verified time and movements
   assert.equal(state.itemStatus, 'UPDATED');
   assert.equal(state.consentExpiresAt, consentExpiresAt);
   assert.equal(state.consentCheckedAt, consentCheckedAt);
+});
+
+test('an expired consent check preserves the last financial sync and pending state', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const lastSyncedAt = new Date('2026-12-10T12:00:00.000Z');
+  const previousConsentCheckedAt = new Date('2026-12-10T12:00:00.000Z');
+  const fake = fakeDatabase([], {
+    userId: 'synthetic-user',
+    providerItemId: 'synthetic-item',
+    lastSyncedAt,
+    lastAttemptAt: lastSyncedAt,
+    lastError: null,
+    itemStatus: 'UPDATED',
+    consentExpiresAt: new Date('2027-12-10T12:00:00.000Z'),
+    consentCheckedAt: previousConsentCheckedAt,
+    billsUnavailable: true,
+    pendingCount: 4,
+  });
+
+  await createPreview(
+    'synthetic-user',
+    {
+      itemId: 'synthetic-item',
+      accounts: [],
+      transactions: [],
+      bills: [],
+      item: {
+        status: 'UPDATED',
+        lastUpdatedAt: null,
+        consentExpiresAt: '2026-12-20T11:59:00.000Z',
+        checkedAt: '2026-12-20T12:00:00.000Z',
+      },
+    },
+    fake.database,
+  );
+
+  const state = fake.providerItem();
+  assert.ok(state);
+  assert.equal((state.lastSyncedAt as Date).getTime(), lastSyncedAt.getTime());
+  assert.equal(state.pendingCount, 4);
+  assert.equal(state.billsUnavailable, true);
+  assert.equal(state.itemStatus, 'UPDATED');
+  assert.equal(
+    (state.consentExpiresAt as Date).toISOString(),
+    '2026-12-20T11:59:00.000Z',
+  );
+  assert.equal(
+    (state.consentCheckedAt as Date).toISOString(),
+    '2026-12-20T12:00:00.000Z',
+  );
 });
 
 test('a manual preview leaves an active daily sync reservation available', async () => {

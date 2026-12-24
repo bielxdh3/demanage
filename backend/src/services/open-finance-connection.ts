@@ -12,6 +12,7 @@ import {
   createPluggyProviderPreview,
   isProviderConnectionVersionCurrent,
   type ProviderConnectionVersion,
+  providerConsentExpired,
   providerFailureOf,
   ProviderSyncAttemptLostError,
   providerSyncDisposition,
@@ -270,9 +271,11 @@ export async function syncProviderConnection(
       prisma,
       expectedVersion,
     );
-    const pendingCount = preview.transactions.filter(({ reconciliation }) =>
-      ['new', 'review_match', 'needs_card'].includes(reconciliation),
-    ).length;
+    const pendingCount = providerConsentExpired(snapshot.item)
+      ? (item?.pendingCount ?? 0)
+      : preview.transactions.filter(({ reconciliation }) =>
+          ['new', 'review_match', 'needs_card'].includes(reconciliation),
+        ).length;
     return { status: 'synced' as const, pendingCount };
   } catch (error) {
     if (

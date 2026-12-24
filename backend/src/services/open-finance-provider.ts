@@ -139,6 +139,17 @@ export function providerFailureOf(error: unknown) {
   return 'unavailable';
 }
 
+export function providerConsentExpired(item: PluggySnapshot['item']) {
+  if (!item?.consentExpiresAt) return false;
+  const expiresAt = Date.parse(item.consentExpiresAt);
+  const checkedAt = Date.parse(item.checkedAt);
+  return (
+    Number.isFinite(expiresAt) &&
+    Number.isFinite(checkedAt) &&
+    expiresAt <= checkedAt
+  );
+}
+
 export type ProviderFailureRecordResult =
   'recorded' | 'stale' | 'persistence_error';
 
@@ -459,14 +470,15 @@ export async function createPluggyProviderPreview(
   const syncRecordedAt = expectedAttemptAt
     ? new Date(Math.max(syncedAt.getTime(), expectedAttemptAt.getTime() + 1))
     : syncedAt;
+  const consentExpired = providerConsentExpired(snapshot.item);
   const accountMappings = new Map<string, PluggyAccountMap>();
   let evaluatedTransactions: EvaluatedProviderTransaction[] = [];
   try {
     await database.$transaction(async (tx) => {
-      // Matching timestamps mark a completed sync; reservations and failures
-      // only advance lastAttemptAt.
+      // Matching timestamps mark a completed sync; reservations, failures, and
+      // consent-only checks only advance lastAttemptAt.
       const state = {
-        lastSyncedAt: syncRecordedAt,
+        ...(!consentExpired ? { lastSyncedAt: syncRecordedAt } : {}),
         lastAttemptAt: syncRecordedAt,
         lastError: null,
         ...(snapshot.item
@@ -478,7 +490,9 @@ export async function createPluggyProviderPreview(
               consentCheckedAt: new Date(snapshot.item.checkedAt),
             }
           : {}),
-        billsUnavailable: Boolean(snapshot.billsUnavailable?.length),
+        ...(!consentExpired
+          ? { billsUnavailable: Boolean(snapshot.billsUnavailable?.length) }
+          : {}),
       };
       // Writing first locks the row, so a pause or disconnect either already
       // shows in the result or waits for this commit and then overwrites it.
@@ -661,14 +675,16 @@ export async function createPluggyProviderPreview(
           skipDuplicates: true,
         });
       }
-      await tx.openFinanceProviderItem.update({
-        where: { providerItemId: snapshot.itemId },
-        data: {
-          pendingCount: evaluatedTransactions.filter(({ decision }) =>
-            ['new', 'review_match', 'needs_card'].includes(decision.status),
-          ).length,
-        },
-      });
+      if (!consentExpired) {
+        await tx.openFinanceProviderItem.update({
+          where: { providerItemId: snapshot.itemId },
+          data: {
+            pendingCount: evaluatedTransactions.filter(({ decision }) =>
+              ['new', 'review_match', 'needs_card'].includes(decision.status),
+            ).length,
+          },
+        });
+      }
     });
   } catch (error) {
     if (

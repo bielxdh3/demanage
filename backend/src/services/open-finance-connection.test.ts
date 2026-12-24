@@ -332,7 +332,9 @@ test('a losing request stays retryable when release precedes its reread', async 
   };
   delegate.updateMany = async ({ where, data }) => {
     if (data.lastError === 'rate_limited') {
-      throw new Error('Synthetic database failure while recording provider error');
+      throw new Error(
+        'Synthetic database failure while recording provider error',
+      );
     }
     const expectedAttemptAt = where.lastAttemptAt;
     const attemptMatches =
@@ -597,6 +599,210 @@ test('a transient provider failure stays retryable when its status cannot be rec
     await first;
     delegate.findUnique = originalFindUnique;
     delegate.updateMany = originalUpdateMany;
+    database.$transaction = originalTransaction;
+    envNames.forEach((name, index) => {
+      if (previousEnv[index] === undefined) delete process.env[name];
+      else process.env[name] = previousEnv[index];
+    });
+  }
+});
+
+test('expired consent checks keep the original dateFrom through renewal', async () => {
+  type Item = {
+    userId: string;
+    providerItemId: string;
+    pausedAt: Date | null;
+    connectionRevision: number;
+    lastAttemptAt: Date | null;
+    lastSyncedAt: Date | null;
+    lastError: string | null;
+    itemStatus: string | null;
+    consentExpiresAt: Date | null;
+    consentCheckedAt: Date | null;
+    billsUnavailable: boolean;
+    pendingCount: number;
+  };
+  type ItemDelegate = {
+    findUnique: (args: unknown) => Promise<Item | null>;
+    updateMany: (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) => Promise<{ count: number }>;
+  };
+  type Database = {
+    expense: { findMany: (args: unknown) => Promise<unknown[]> };
+    entry: { findMany: (args: unknown) => Promise<unknown[]> };
+    $transaction: (run: (tx: unknown) => Promise<unknown>) => Promise<unknown>;
+  };
+
+  const userId = 'synthetic-user';
+  const itemId = 'synthetic-item';
+  let item: Item = {
+    userId,
+    providerItemId: itemId,
+    pausedAt: null,
+    connectionRevision: 0,
+    lastAttemptAt: null,
+    lastSyncedAt: null,
+    lastError: null,
+    itemStatus: null,
+    consentExpiresAt: null,
+    consentCheckedAt: null,
+    billsUnavailable: false,
+    pendingCount: 0,
+  };
+  const delegate = prisma.openFinanceProviderItem as unknown as ItemDelegate;
+  const database = prisma as unknown as Database;
+  const originalFindUnique = delegate.findUnique;
+  const originalUpdateMany = delegate.updateMany;
+  const originalExpenseFindMany = database.expense.findMany;
+  const originalEntryFindMany = database.entry.findMany;
+  const originalTransaction = database.$transaction;
+  const envNames = [
+    'OPEN_FINANCE_ENABLED',
+    'OPEN_FINANCE_USER_ID',
+    'PLUGGY_ITEM_ID',
+  ];
+  const previousEnv = envNames.map((name) => process.env[name]);
+  const windows: Array<string | undefined> = [];
+  const updateItem = async ({
+    where,
+    data,
+  }: {
+    where: Record<string, unknown>;
+    data: Record<string, unknown>;
+  }) => {
+    const expectedAttemptAt = where.lastAttemptAt;
+    const attemptMatches =
+      expectedAttemptAt === null
+        ? item.lastAttemptAt === null
+        : expectedAttemptAt instanceof Date &&
+          item.lastAttemptAt?.getTime() === expectedAttemptAt.getTime();
+    if (
+      where.providerItemId !== itemId ||
+      where.userId !== userId ||
+      where.pausedAt !== null ||
+      where.connectionRevision !== item.connectionRevision ||
+      !attemptMatches
+    ) {
+      return { count: 0 };
+    }
+    item = { ...item, ...data } as Item;
+    return { count: 1 };
+  };
+  const snapshot = (
+    checkedAt: Date,
+    consentExpired: boolean,
+  ): PluggySnapshot => ({
+    itemId,
+    accounts: consentExpired ? [] : [{ id: 'synthetic-account', type: 'BANK' }],
+    transactions: consentExpired
+      ? []
+      : [
+          {
+            accountId: 'synthetic-account',
+            records: [
+              {
+                id: 'synthetic-movement',
+                type: 'DEBIT',
+                amount: 12.5,
+                date: '2026-12-10',
+                currencyCode: 'BRL',
+                status: 'POSTED',
+                description: 'Synthetic market',
+              },
+            ],
+          },
+        ],
+    bills: [],
+    item: {
+      status: 'UPDATED',
+      lastUpdatedAt: null,
+      consentExpiresAt: new Date(
+        checkedAt.getTime() +
+          (consentExpired ? -60_000 : 365 * 24 * 60 * 60 * 1000),
+      ).toISOString(),
+      checkedAt: checkedAt.toISOString(),
+    },
+    billsUnavailable: [],
+  });
+
+  process.env.OPEN_FINANCE_ENABLED = 'true';
+  process.env.OPEN_FINANCE_USER_ID = userId;
+  process.env.PLUGGY_ITEM_ID = itemId;
+  delegate.findUnique = async () => item;
+  delegate.updateMany = updateItem;
+  database.expense.findMany = async () => [];
+  database.entry.findMany = async () => [];
+  database.$transaction = async (run) =>
+    run({
+      openFinanceProviderItem: {
+        updateMany: updateItem,
+        update: async ({ data }: { data: Record<string, unknown> }) => {
+          item = { ...item, ...data } as Item;
+          return item;
+        },
+      },
+      openFinanceProviderAccount: {
+        upsert: async () => ({
+          userId,
+          providerItemId: itemId,
+          providerAccountId: 'synthetic-account',
+          accountType: 'BANK',
+          cardId: null,
+        }),
+      },
+      openFinanceImportAudit: {
+        createMany: async () => ({ count: 1 }),
+      },
+    });
+
+  try {
+    const lastRead = new Date('2026-12-10T12:00:00.000Z');
+    const first = await syncProviderConnection(userId, async (since) => {
+      windows.push(since);
+      return snapshot(lastRead, false);
+    });
+    assert.deepEqual(first, { status: 'synced', pendingCount: 1 });
+    assert.equal(windows[0], undefined);
+
+    item = {
+      ...item,
+      lastAttemptAt: lastRead,
+      lastSyncedAt: lastRead,
+      pendingCount: 1,
+    };
+    for (
+      let daysAfterLastRead = 1;
+      daysAfterLastRead <= 9;
+      daysAfterLastRead++
+    ) {
+      const checkedAt = new Date(
+        lastRead.getTime() + daysAfterLastRead * 24 * 60 * 60 * 1000,
+      );
+      item.lastAttemptAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+      const expired = await syncProviderConnection(userId, async (since) => {
+        windows.push(since);
+        return snapshot(checkedAt, true);
+      });
+      assert.deepEqual(expired, { status: 'synced', pendingCount: 1 });
+      assert.equal(item.lastSyncedAt?.getTime(), lastRead.getTime());
+      assert.equal(item.pendingCount, 1);
+      assert.equal(item.consentCheckedAt?.getTime(), checkedAt.getTime());
+    }
+
+    item.lastAttemptAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    const renewed = await syncProviderConnection(userId, async (since) => {
+      windows.push(since);
+      return snapshot(new Date(), false);
+    });
+    assert.deepEqual(renewed, { status: 'synced', pendingCount: 1 });
+    assert.equal(windows.at(-1), '2026-12-03');
+  } finally {
+    delegate.findUnique = originalFindUnique;
+    delegate.updateMany = originalUpdateMany;
+    database.expense.findMany = originalExpenseFindMany;
+    database.entry.findMany = originalEntryFindMany;
     database.$transaction = originalTransaction;
     envNames.forEach((name, index) => {
       if (previousEnv[index] === undefined) delete process.env[name];
