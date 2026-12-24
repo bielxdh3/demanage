@@ -42,6 +42,7 @@ function snapshot(itemId: string): PluggySnapshot {
       status: 'UPDATED',
       lastUpdatedAt: '2026-12-21T10:00:00.000Z',
       consentExpiresAt: '2000-01-01T00:00:00.000Z',
+      checkedAt: '2026-12-21T10:00:00.000Z',
     },
     billsUnavailable: [],
   };
@@ -132,6 +133,7 @@ test('the daily sync is incremental, reports consent and writes no ledger row', 
     const state = await getProviderConnection(userId);
     assert.ok(state.available);
     assert.equal(state.pendingCount, 1);
+    assert.equal(state.consentCheckedAt, '2026-12-21T10:00:00.000Z');
     assert.equal(state.consentExpired, true);
     assert.equal(state.lastError, null);
     assert.equal(await prisma.expense.count({ where: { userId } }), 0);

@@ -88,6 +88,7 @@ export async function getProviderConnection(userId: string) {
     lastError: item?.lastError ?? null,
     itemStatus: item?.itemStatus ?? null,
     consentExpiresAt: item?.consentExpiresAt?.toISOString() ?? null,
+    consentCheckedAt: item?.consentCheckedAt?.toISOString() ?? null,
     consentExpired: Boolean(
       item?.consentExpiresAt && item.consentExpiresAt.getTime() < Date.now(),
     ),
@@ -113,6 +114,7 @@ async function writeConnection(
           lastError: null,
           itemStatus: null,
           consentExpiresAt: null,
+          consentCheckedAt: null,
           billsUnavailable: false,
           pendingCount: 0,
         }
@@ -201,6 +203,9 @@ async function reserveProviderSync(
     return { status: 'unavailable' as const };
   }
   if (current.pausedAt) return { status: 'paused' as const };
+  if (current.lastError) {
+    return { status: 'failed' as const, reason: current.lastError };
+  }
   return {
     status:
       providerSyncDisposition(

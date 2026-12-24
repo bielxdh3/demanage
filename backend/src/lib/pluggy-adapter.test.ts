@@ -116,26 +116,32 @@ test('a revoked API key is renewed once, a client error is not retried', async (
 });
 
 test('the snapshot reports the item consent and an incremental window', async () => {
-  const provider = fakeProvider({
-    '/items/synthetic-item': [
-      {
-        body: {
-          status: 'UPDATED',
-          lastUpdatedAt: '2026-12-20T10:00:00.000Z',
-          consentExpiresAt: '2027-12-20T10:00:00.000Z',
-          clientUserId: 'never exposed',
+  const checkedAt = Date.parse('2026-12-21T12:00:00.000Z');
+  const provider = fakeProvider(
+    {
+      '/items/synthetic-item': [
+        {
+          body: {
+            status: 'UPDATED',
+            lastUpdatedAt: '2026-12-20T10:00:00.000Z',
+            consentExpiresAt: '2027-12-20T10:00:00.000Z',
+            clientUserId: 'never exposed',
+          },
         },
-      },
-    ],
-    '/accounts': [accounts],
-    '/v2/transactions': [noTransactions],
-    '/bills': [{ body: { totalPages: 0, results: [] } }],
-  });
+      ],
+      '/accounts': [accounts],
+      '/v2/transactions': [noTransactions],
+      '/bills': [{ body: { totalPages: 0, results: [] } }],
+    },
+    undefined,
+    () => checkedAt,
+  );
   const snapshot = await provider.client.getSnapshot({ since: '2026-12-13' });
   assert.deepEqual(snapshot.item, {
     status: 'UPDATED',
     lastUpdatedAt: '2026-12-20T10:00:00.000Z',
     consentExpiresAt: '2027-12-20T10:00:00.000Z',
+    checkedAt: '2026-12-21T12:00:00.000Z',
   });
   assert.deepEqual(snapshot.billsUnavailable, []);
   assert.ok(

@@ -25,6 +25,12 @@ type Snapshot = {
     records: Array<Record<string, unknown> & { id: string }>;
   }>;
   bills: [];
+  item?: {
+    status: string | null;
+    lastUpdatedAt: string | null;
+    consentExpiresAt: string | null;
+    checkedAt: string;
+  } | null;
 };
 
 type Preview = (
@@ -117,9 +123,15 @@ async function loadLivePreview() {
   return service.getPluggyProviderPreview;
 }
 
-function fakeDatabase(rows: LedgerRow[]) {
+function fakeDatabase(
+  rows: LedgerRow[],
+  initialProviderItem: Record<string, unknown> | null = null,
+) {
   const auditIds = new Set<string>();
   let insertNumber = 0;
+  let providerItem = initialProviderItem
+    ? { ...initialProviderItem }
+    : null;
   const selected = (args: unknown, kind: LedgerRow['kind']) => {
     const where = (args as { where: Record<string, unknown> }).where;
     const includesImported = Array.isArray(where.OR)
@@ -157,8 +169,20 @@ function fakeDatabase(rows: LedgerRow[]) {
   };
   const tx = {
     openFinanceProviderItem: {
-      upsert: async () => ({ userId: 'synthetic-user', pausedAt: null }),
-      update: async () => ({}),
+      upsert: async ({
+        create,
+        update,
+      }: {
+        create: Record<string, unknown>;
+        update: Record<string, unknown>;
+      }) => {
+        providerItem = { ...(providerItem ?? create), ...update };
+        return { userId: 'synthetic-user', pausedAt: null };
+      },
+      update: async ({ data }: { data: Record<string, unknown> }) => {
+        providerItem = { ...(providerItem ?? {}), ...data };
+        return providerItem;
+      },
     },
     openFinanceProviderAccount: {
       upsert: async () => ({
@@ -189,6 +213,7 @@ function fakeDatabase(rows: LedgerRow[]) {
   };
   return {
     auditIds,
+    providerItem: () => providerItem,
     database: {
       expense: { findMany: (args: unknown) => selected(args, 'expense') },
       entry: { findMany: (args: unknown) => selected(args, 'entry') },
@@ -196,6 +221,61 @@ function fakeDatabase(rows: LedgerRow[]) {
     } as never,
   };
 }
+
+test('a successful preview records when the consent metadata was read', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const fake = fakeDatabase([]);
+  const consentSnapshot = snapshot(['consent-read']);
+  consentSnapshot.item = {
+    status: 'UPDATED',
+    lastUpdatedAt: '2026-12-20T11:59:00.000Z',
+    consentExpiresAt: '2027-12-20T11:59:00.000Z',
+    checkedAt: '2026-12-20T12:00:00.000Z',
+  };
+
+  await createPreview('synthetic-user', consentSnapshot, fake.database);
+
+  const state = fake.providerItem();
+  assert.ok(state);
+  assert.ok(state.consentCheckedAt instanceof Date);
+  assert.equal(
+    (state.consentCheckedAt as Date).toISOString(),
+    '2026-12-20T12:00:00.000Z',
+  );
+});
+
+test('a sync without consent metadata keeps the last verified time and movements', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const consentCheckedAt = new Date('2026-12-10T10:00:00.000Z');
+  const consentExpiresAt = new Date('2027-12-10T10:00:00.000Z');
+  const fake = fakeDatabase([], {
+    userId: 'synthetic-user',
+    providerItemId: 'synthetic-item',
+    itemStatus: 'UPDATED',
+    consentExpiresAt,
+    consentCheckedAt,
+  });
+  const partialSnapshot = snapshot(['movement-after-metadata-outage']);
+  partialSnapshot.item = null;
+
+  const preview = await createPreview(
+    'synthetic-user',
+    partialSnapshot,
+    fake.database,
+  );
+
+  const state = fake.providerItem();
+  assert.ok(state);
+  assert.equal(preview.transactions.length, 1);
+  assert.ok(state.lastSyncedAt instanceof Date);
+  assert.equal(state.itemStatus, 'UPDATED');
+  assert.equal(state.consentExpiresAt, consentExpiresAt);
+  assert.equal(state.consentCheckedAt, consentCheckedAt);
+});
 
 test('provider preview detects archived, voided, and recurring imported ledger rows as duplicates', async () => {
   const createPreview = await loadPreview();
@@ -348,6 +428,7 @@ test('late previews do not overwrite a newer sync or connection revision', async
     lastError: string | null;
     itemStatus: string | null;
     consentExpiresAt: Date | null;
+    consentCheckedAt: Date | null;
     billsUnavailable: boolean;
     pendingCount: number;
   };
@@ -389,6 +470,7 @@ test('late previews do not overwrite a newer sync or connection revision', async
     lastError: null,
     itemStatus: null,
     consentExpiresAt: null,
+    consentCheckedAt: null,
     billsUnavailable: false,
     pendingCount: 0,
   };

@@ -14,6 +14,7 @@ const healthy: ProviderConnection = {
   lastError: null,
   itemStatus: 'UPDATED',
   consentExpiresAt: '2027-12-21T12:00:00.000Z',
+  consentCheckedAt: '2026-12-21T12:00:00.000Z',
   consentExpired: false,
   billsUnavailable: false,
   pendingCount: 0,

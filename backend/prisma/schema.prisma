@@ -311,6 +311,7 @@ model OpenFinanceProviderItem {
   lastError      String?   @db.VarChar(32)
   itemStatus     String?
   consentExpiresAt DateTime?
+  consentCheckedAt DateTime?
   billsUnavailable Boolean @default(false)
   pendingCount   Int       @default(0)
   pausedAt       DateTime?

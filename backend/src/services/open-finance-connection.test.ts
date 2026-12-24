@@ -11,6 +11,7 @@ import {
 } from '@/lib/pluggy-adapter';
 import { prisma } from '@/lib/prisma';
 import {
+  getProviderConnection,
   setProviderPaused,
   shouldSkipProviderSync,
   syncProviderConnection,
@@ -107,6 +108,161 @@ test('an active reservation reports in progress without starting another read', 
     assert.equal(providerCalls, 0);
   } finally {
     delegate.findUnique = originalFindUnique;
+    envNames.forEach((name, index) => {
+      if (previousEnv[index] === undefined) delete process.env[name];
+      else process.env[name] = previousEnv[index];
+    });
+  }
+});
+
+test('the connection response exposes the last successful consent check', async () => {
+  const userId = 'synthetic-user';
+  const itemId = 'synthetic-item';
+  const consentCheckedAt = new Date('2026-12-20T12:00:00.000Z');
+  const delegate = prisma.openFinanceProviderItem as unknown as {
+    findUnique: (args: unknown) => Promise<unknown>;
+  };
+  const originalFindUnique = delegate.findUnique;
+  const envNames = [
+    'OPEN_FINANCE_ENABLED',
+    'OPEN_FINANCE_USER_ID',
+    'PLUGGY_ITEM_ID',
+  ];
+  const previousEnv = envNames.map((name) => process.env[name]);
+  process.env.OPEN_FINANCE_ENABLED = 'true';
+  process.env.OPEN_FINANCE_USER_ID = userId;
+  process.env.PLUGGY_ITEM_ID = itemId;
+  delegate.findUnique = async () => ({
+    userId,
+    providerItemId: itemId,
+    pausedAt: null,
+    lastSyncedAt: null,
+    lastAttemptAt: null,
+    lastError: null,
+    itemStatus: 'UPDATED',
+    consentExpiresAt: new Date('2027-12-20T12:00:00.000Z'),
+    consentCheckedAt,
+    billsUnavailable: false,
+    pendingCount: 0,
+  });
+
+  try {
+    const state = await getProviderConnection(userId);
+    assert.ok(state.available);
+    assert.equal(state.consentCheckedAt, consentCheckedAt.toISOString());
+  } finally {
+    delegate.findUnique = originalFindUnique;
+    envNames.forEach((name, index) => {
+      if (previousEnv[index] === undefined) delete process.env[name];
+      else process.env[name] = previousEnv[index];
+    });
+  }
+});
+
+test('a losing concurrent request returns the winner’s persisted transient failure', async () => {
+  type Item = {
+    userId: string;
+    providerItemId: string;
+    pausedAt: Date | null;
+    connectionRevision: number;
+    lastAttemptAt: Date | null;
+    lastSyncedAt: Date | null;
+    lastError: string | null;
+  };
+  type ItemDelegate = {
+    findUnique: (args: unknown) => Promise<Item>;
+    updateMany: (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) => Promise<{ count: number }>;
+  };
+
+  const userId = 'synthetic-user';
+  const itemId = 'synthetic-item';
+  const initialItem: Item = {
+    userId,
+    providerItemId: itemId,
+    pausedAt: null,
+    connectionRevision: 0,
+    lastAttemptAt: null,
+    lastSyncedAt: null,
+    lastError: null,
+  };
+  let item = { ...initialItem };
+  const delegate = prisma.openFinanceProviderItem as unknown as ItemDelegate;
+  const originalFindUnique = delegate.findUnique;
+  const originalUpdateMany = delegate.updateMany;
+  const initialReadsDone = deferred<void>();
+  const losingReservation = deferred<void>();
+  const failureRecorded = deferred<void>();
+  let initialReads = 0;
+  let providerCalls = 0;
+  const envNames = [
+    'OPEN_FINANCE_ENABLED',
+    'OPEN_FINANCE_USER_ID',
+    'PLUGGY_ITEM_ID',
+  ];
+  const previousEnv = envNames.map((name) => process.env[name]);
+  process.env.OPEN_FINANCE_ENABLED = 'true';
+  process.env.OPEN_FINANCE_USER_ID = userId;
+  process.env.PLUGGY_ITEM_ID = itemId;
+
+  delegate.findUnique = async (args) => {
+    if ((args as { select?: unknown }).select) {
+      await failureRecorded.promise;
+      return { ...item };
+    }
+    const observed = { ...item };
+    initialReads += 1;
+    if (initialReads === 2) initialReadsDone.resolve();
+    await initialReadsDone.promise;
+    return observed;
+  };
+  delegate.updateMany = async ({ where, data }) => {
+    const expectedAttemptAt = where.lastAttemptAt;
+    const attemptMatches =
+      expectedAttemptAt === null
+        ? item.lastAttemptAt === null
+        : expectedAttemptAt instanceof Date &&
+          item.lastAttemptAt?.getTime() === expectedAttemptAt.getTime();
+    if (
+      where.providerItemId !== itemId ||
+      where.userId !== userId ||
+      where.pausedAt !== null ||
+      where.connectionRevision !== item.connectionRevision ||
+      !attemptMatches
+    ) {
+      if (expectedAttemptAt === null && data.lastError === null) {
+        losingReservation.resolve();
+      }
+      return { count: 0 };
+    }
+    item = { ...item, ...data } as Item;
+    if (data.lastError === 'rate_limited') failureRecorded.resolve();
+    return { count: 1 };
+  };
+
+  const fetchSnapshot = async () => {
+    providerCalls += 1;
+    await losingReservation.promise;
+    throw new PluggyApiError('Synthetic provider failure', 429);
+  };
+  const requests = [
+    syncProviderConnection(userId, fetchSnapshot),
+    syncProviderConnection(userId, fetchSnapshot),
+  ];
+
+  try {
+    const results = await Promise.all(requests);
+    assert.equal(providerCalls, 1);
+    assert.deepEqual(results, [
+      { status: 'failed', reason: 'rate_limited' },
+      { status: 'failed', reason: 'rate_limited' },
+    ]);
+    assert.equal(item.lastError, 'rate_limited');
+  } finally {
+    delegate.findUnique = originalFindUnique;
+    delegate.updateMany = originalUpdateMany;
     envNames.forEach((name, index) => {
       if (previousEnv[index] === undefined) delete process.env[name];
       else process.env[name] = previousEnv[index];

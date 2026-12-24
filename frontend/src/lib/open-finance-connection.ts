@@ -5,6 +5,7 @@ export type ProviderConnection = {
   lastError: string | null;
   itemStatus: string | null;
   consentExpiresAt: string | null;
+  consentCheckedAt: string | null;
   consentExpired: boolean;
   billsUnavailable: boolean;
   pendingCount: number;

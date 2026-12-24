@@ -82,6 +82,12 @@ export function OpenFinanceConnectionCard() {
           {new Date(connection.consentExpiresAt).toLocaleDateString('pt-BR')}.
         </p>
       ) : null}
+      <p className='text-sm text-muted-foreground'>
+        Última verificação do consentimento:{' '}
+        {connection.consentCheckedAt
+          ? new Date(connection.consentCheckedAt).toLocaleString('pt-BR')
+          : 'não registrada'}.
+      </p>
       {getConnectionNotices(connection).map((notice) => (
         <p key={notice} className='text-sm text-amber-400'>
           {notice}

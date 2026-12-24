@@ -73,6 +73,7 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
         lastError: null,
         itemStatus: null,
         consentExpiresAt: null,
+        consentCheckedAt: '2026-12-20T12:00:00.000Z',
         consentExpired: false,
         billsUnavailable: false,
         pendingCount: 0,
@@ -103,6 +104,10 @@ test('the card pauses, resumes and only disconnects after confirmation', async (
       createElement(QueryClientProvider, { client }, createElement(OpenFinanceConnectionCard)),
     ));
     await settle();
+    assert.match(
+      host.textContent!,
+      /Última verificação do consentimento: 20\/12\/2026/,
+    );
 
     await click('Pausar sincronização');
     assert.match(host.textContent!, /Pausada/);
@@ -158,6 +163,7 @@ test('resuming after the app recorded a paused daily sync retries it in the same
         lastError: null,
         itemStatus: null,
         consentExpiresAt: null,
+        consentCheckedAt: null,
         consentExpired: false,
         billsUnavailable: false,
         pendingCount,
@@ -172,6 +178,7 @@ test('resuming after the app recorded a paused daily sync retries it in the same
         lastError: null,
         itemStatus: null,
         consentExpiresAt: null,
+        consentCheckedAt: null,
         consentExpired: false,
         billsUnavailable: false,
         pendingCount,
@@ -268,6 +275,7 @@ for (const [name, holdFirstRead, syncFails] of [
         lastError: null,
         itemStatus: null,
         consentExpiresAt: null,
+        consentCheckedAt: null,
         consentExpired: false,
         billsUnavailable: false,
         pendingCount,

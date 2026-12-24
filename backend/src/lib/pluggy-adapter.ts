@@ -32,6 +32,7 @@ export type PluggyItemState = {
   status: string | null;
   lastUpdatedAt: string | null;
   consentExpiresAt: string | null;
+  checkedAt: string;
 };
 
 export type PluggyClientConfig = {
@@ -285,6 +286,7 @@ export function createPluggyClient(config: PluggyClientConfig) {
       consentExpiresAt: Number.isNaN(Date.parse(String(item.consentExpiresAt)))
         ? null
         : text(item.consentExpiresAt),
+      checkedAt: new Date(now()).toISOString(),
     };
   }
 

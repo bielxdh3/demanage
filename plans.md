@@ -90,7 +90,7 @@ Checklist vivo das features. Agents devem **sempre** ler este arquivo e seguir a
 
 ## P2+ — Backlog (não fazer sem pedido explícito)
 
-- [x] **Issue #126 — estado e controle da conexão** — Retentativa com backoff, sincronização diária incremental ao abrir o app (sem escrita no ledger), última consulta/falha/consentimento, pausar e desconectar preservando o histórico; validado com respostas sintéticas.
+- [x] **Issue #126 — estado e controle da conexão** — Retentativa com backoff, sincronização diária incremental ao abrir o app (sem escrita no ledger), última consulta/falha e data da última verificação do consentimento, pausar e desconectar preservando o histórico; validado com respostas sintéticas.
 - [x] **Issue #126 — contrato sintético offline de importação** — Fixture e testes cobrem identidade estável entre páginas/reentregas, sinal do valor pela direção e `billId` nulo quando ausente; sem integração real.
 - [x] **Issue #126 — importação gratuita por arquivo OFX/CSV** — Leitura local de extratos e faturas, revisão por linha, deduplicação sintética e conciliação com despesas/entradas existentes; conciliação confirma sob lock que valor e cartão continuam iguais à revisão, e pede nova revisão se o cartão divergir; sem conexão com provedor.
 - [x] **Issue #126 — BYOK sintético local** — Credenciais `fake_` cifradas por usuário e demonstração local de saldos, transações e faturas; sem chamadas reais ao provedor e sem escrita no ledger.
