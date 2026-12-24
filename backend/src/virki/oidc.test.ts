@@ -277,6 +277,20 @@ test('rejects a callback whose state was not created for this browser', async ()
   assert.equal(issuer.tokenRequests, 0);
 });
 
+test('adds the Google identity-provider hint only to an explicitly hinted login', async () => {
+  const { service } = setup();
+  const flow = await Reflect.apply(service.beginLogin, service, [
+    'browser-preauth-value',
+    'google',
+  ]);
+  const url = new URL(flow.authorizationUrl);
+
+  assert.equal(url.searchParams.get('idp_hint'), 'google');
+  assert.ok(url.searchParams.get('state'));
+  assert.ok(url.searchParams.get('nonce'));
+  assert.ok(url.searchParams.get('code_challenge'));
+});
+
 test('rejects an ID token with a nonce that differs from the stored flow', async () => {
   const { issuer, service } = setup([
     account({ virkiSubject: 'virki-subject-1' }),
@@ -409,6 +423,7 @@ test('links an identity only through the authenticated explicit link flow', asyn
   const { issuer, service } = setup([user]);
   const binding = 'current-local-session-jwt';
   const flow = await service.beginLink(user.id, user.sessionVersion, binding);
+  assert.equal(new URL(flow.authorizationUrl).searchParams.has('idp_hint'), false);
   issuer.issueCode(flow.authorizationUrl, 'confirmed-link-code', {
     sub: 'new-virki-subject',
     email: user.email,
