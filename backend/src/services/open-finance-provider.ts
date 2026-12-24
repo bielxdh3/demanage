@@ -7,7 +7,7 @@ import {
   notFound,
   serviceUnavailable,
 } from '@/http/errors';
-import { dayKeyOfDate } from '@/lib/civil-date';
+import { dayKeyInSaoPaulo, dayKeyOfDate } from '@/lib/civil-date';
 import {
   type ExistingLedgerRecord,
   normalizePluggyTransaction,
@@ -17,8 +17,10 @@ import {
   isOpenFinanceProviderEnabled,
   isOpenFinanceProviderOwner,
   type PluggyAccount,
+  PluggyApiError,
   pluggyClientFromEnv,
   type PluggyRecord,
+  PluggyRequestCancelledError,
   type PluggySnapshot,
 } from '@/lib/pluggy-adapter';
 import { prisma } from '@/lib/prisma';
@@ -57,6 +59,162 @@ function assertProviderAccess(userId: string) {
     throw serviceUnavailable('Item do provedor Open Finance não configurado');
   }
   return itemId;
+}
+
+const PAUSED_MESSAGE = 'A sincronização deste banco está pausada';
+
+export class ProviderSyncAttemptLostError extends Error {
+  constructor() {
+    super('A tentativa de sincronização foi substituída');
+  }
+}
+
+const PREVIEW_INVALIDATED_MESSAGE =
+  'A conexão foi alterada ou a autorização venceu durante a prévia. Atualize e tente novamente.';
+const SYNC_IN_PROGRESS_MESSAGE =
+  'A sincronização diária está em andamento. Tente novamente após a conclusão.';
+const MIN_SYNC_INTERVAL_MS = 60 * 60 * 1000;
+
+export type ProviderConnectionVersion = {
+  lastAttemptAt: Date | null;
+  connectionRevision: number;
+};
+
+export function providerSyncDisposition(
+  lastAttemptAt: Date | null | undefined,
+  lastSyncedAt: Date | null | undefined,
+  lastError: string | null | undefined,
+  now: Date,
+  consentCheckCompletedAt?: Date | null,
+): 'fresh' | 'in_progress' | null {
+  if (lastError) return null;
+
+  const attemptIsRecent =
+    lastAttemptAt !== null &&
+    lastAttemptAt !== undefined &&
+    dayKeyInSaoPaulo(lastAttemptAt) === dayKeyInSaoPaulo(now) &&
+    now.getTime() - lastAttemptAt.getTime() < MIN_SYNC_INTERVAL_MS;
+  const completedAttempt =
+    lastAttemptAt !== null &&
+    lastAttemptAt !== undefined &&
+    ((lastSyncedAt !== null &&
+      lastSyncedAt !== undefined &&
+      lastAttemptAt.getTime() === lastSyncedAt.getTime()) ||
+      (consentCheckCompletedAt !== null &&
+        consentCheckCompletedAt !== undefined &&
+        lastAttemptAt.getTime() === consentCheckCompletedAt.getTime()));
+  const succeededToday =
+    completedAttempt &&
+    dayKeyInSaoPaulo(lastAttemptAt) === dayKeyInSaoPaulo(now);
+
+  if (succeededToday) return 'fresh';
+  return attemptIsRecent ? 'in_progress' : null;
+}
+
+export async function isProviderConnectionVersionCurrent(
+  userId: string,
+  providerItemId: string,
+  expectedVersion: ProviderConnectionVersion | null,
+) {
+  const item = await prisma.openFinanceProviderItem.findUnique({
+    where: { providerItemId },
+    select: {
+      userId: true,
+      pausedAt: true,
+      lastAttemptAt: true,
+      connectionRevision: true,
+    },
+  });
+  if (expectedVersion === null) return item === null;
+  return Boolean(
+    item &&
+    item.userId === userId &&
+    !item.pausedAt &&
+    item.connectionRevision === expectedVersion.connectionRevision &&
+    (item.lastAttemptAt?.getTime() ?? null) ===
+      (expectedVersion.lastAttemptAt?.getTime() ?? null),
+  );
+}
+
+/** Short reason code for a failed read; never carries provider payloads. */
+export function providerFailureOf(error: unknown) {
+  const status = error instanceof PluggyApiError ? error.status : null;
+  if (status === 429) return 'rate_limited';
+  if (status === 401 || status === 403) return 'unauthorized';
+  if (status === 404) return 'item_not_found';
+  return 'unavailable';
+}
+
+/** Columns mirroring what the provider last confirmed about the item. */
+function itemFields(item: PluggySnapshot['item']) {
+  if (!item) return {};
+  return {
+    itemStatus: item.status,
+    ...(item.consentExpiresAt
+      ? { consentExpiresAt: new Date(item.consentExpiresAt) }
+      : {}),
+    consentCheckedAt: new Date(item.checkedAt),
+    // Null means the provider has not listed the resources: keep what it last said.
+    ...(typeof item.hasResourcesPendingAuthorization === 'boolean'
+      ? {
+          resourcesPendingAuthorization: item.hasResourcesPendingAuthorization,
+        }
+      : {}),
+  };
+}
+
+export function providerConsentExpired(item: PluggySnapshot['item']) {
+  if (!item?.consentExpiresAt) return false;
+  const expiresAt = Date.parse(item.consentExpiresAt);
+  const checkedAt = Date.parse(item.checkedAt);
+  return (
+    Number.isFinite(expiresAt) &&
+    Number.isFinite(checkedAt) &&
+    expiresAt <= checkedAt
+  );
+}
+
+export type ProviderFailureRecordResult =
+  'recorded' | 'stale' | 'persistence_error';
+
+export async function recordProviderFailure(
+  userId: string,
+  providerItemId: string,
+  error: unknown,
+  expectedVersion: ProviderConnectionVersion | null,
+): Promise<ProviderFailureRecordResult> {
+  const expectedAttemptAt = expectedVersion?.lastAttemptAt ?? null;
+  const data = {
+    lastAttemptAt: new Date(
+      Math.max(Date.now(), (expectedAttemptAt?.getTime() ?? -1) + 1),
+    ),
+    lastError: providerFailureOf(error),
+    consentCheckCompletedAt: null,
+    ...itemFields(error instanceof PluggyApiError ? error.item : null),
+  };
+  try {
+    if (expectedVersion === null) {
+      const created = await prisma.openFinanceProviderItem.createMany({
+        data: { userId, providerItemId, connectionRevision: 0, ...data },
+        skipDuplicates: true,
+      });
+      if (created.count === 1) return 'recorded';
+    }
+    // A read overtaken by a pause or disconnect leaves no trace on the item.
+    const updated = await prisma.openFinanceProviderItem.updateMany({
+      where: {
+        providerItemId,
+        userId,
+        pausedAt: null,
+        connectionRevision: expectedVersion?.connectionRevision ?? 0,
+        lastAttemptAt: expectedAttemptAt,
+      },
+      data,
+    });
+    return updated.count === 1 ? 'recorded' : 'stale';
+  } catch {
+    return 'persistence_error';
+  }
 }
 
 function centsOf(amount: { toFixed: (digits: number) => string }) {
@@ -182,11 +340,39 @@ export async function getPluggyProviderPreview(userId: string) {
   const configuredItemId = assertProviderAccess(userId);
   const existingItem = await prisma.openFinanceProviderItem.findUnique({
     where: { providerItemId: configuredItemId },
-    select: { userId: true },
+    select: {
+      userId: true,
+      pausedAt: true,
+      lastAttemptAt: true,
+      lastSyncedAt: true,
+      lastError: true,
+      consentExpiresAt: true,
+      consentCheckCompletedAt: true,
+      connectionRevision: true,
+    },
   });
   if (existingItem && existingItem.userId !== userId) {
     throw conflict('Este item já está vinculado a outro usuário');
   }
+  if (existingItem?.pausedAt) throw conflict(PAUSED_MESSAGE);
+  if (
+    existingItem &&
+    providerSyncDisposition(
+      existingItem.lastAttemptAt,
+      existingItem.lastSyncedAt,
+      existingItem.lastError,
+      new Date(),
+      existingItem.consentCheckCompletedAt,
+    ) === 'in_progress'
+  ) {
+    throw conflict(SYNC_IN_PROGRESS_MESSAGE);
+  }
+  const expectedVersion = existingItem
+    ? {
+        lastAttemptAt: existingItem.lastAttemptAt,
+        connectionRevision: existingItem.connectionRevision,
+      }
+    : null;
   let client: ReturnType<typeof pluggyClientFromEnv>;
   try {
     client = getProviderClient();
@@ -196,8 +382,25 @@ export async function getPluggyProviderPreview(userId: string) {
 
   let snapshot: Awaited<ReturnType<typeof client.getSnapshot>>;
   try {
-    snapshot = await client.getSnapshot();
-  } catch {
+    snapshot = await client.getSnapshot({
+      knownConsentExpiresAt: existingItem?.consentExpiresAt?.toISOString(),
+      shouldContinue: () =>
+        isProviderConnectionVersionCurrent(
+          userId,
+          configuredItemId,
+          expectedVersion,
+        ),
+    });
+  } catch (error) {
+    if (error instanceof PluggyRequestCancelledError) {
+      throw conflict(PREVIEW_INVALIDATED_MESSAGE);
+    }
+    await recordProviderFailure(
+      userId,
+      configuredItemId,
+      error,
+      expectedVersion,
+    );
     throw serviceUnavailable(
       'Não foi possível consultar o provedor Open Finance',
     );
@@ -207,13 +410,26 @@ export async function getPluggyProviderPreview(userId: string) {
       'Item do provedor Open Finance não corresponde à configuração',
     );
   }
-  return createPluggyProviderPreview(userId, snapshot);
+  try {
+    return await createPluggyProviderPreview(
+      userId,
+      snapshot,
+      prisma,
+      expectedVersion,
+    );
+  } catch (error) {
+    if (error instanceof ProviderSyncAttemptLostError) {
+      throw conflict(PREVIEW_INVALIDATED_MESSAGE);
+    }
+    throw error;
+  }
 }
 
 export async function createPluggyProviderPreview(
   userId: string,
   snapshot: PluggySnapshot,
   database: typeof prisma = prisma,
+  expectedVersion?: ProviderConnectionVersion | null,
 ) {
   const expenses = await database.expense.findMany({
     where: {
@@ -280,26 +496,71 @@ export async function createPluggyProviderPreview(
   ];
 
   const syncedAt = new Date();
+  const expectedAttemptAt = expectedVersion?.lastAttemptAt;
+  const syncRecordedAt = expectedAttemptAt
+    ? new Date(Math.max(syncedAt.getTime(), expectedAttemptAt.getTime() + 1))
+    : syncedAt;
+  const consentExpired = providerConsentExpired(snapshot.item);
   const accountMappings = new Map<string, PluggyAccountMap>();
   let evaluatedTransactions: EvaluatedProviderTransaction[] = [];
   try {
     await database.$transaction(async (tx) => {
-      const currentItem = await tx.openFinanceProviderItem.findUnique({
-        where: { providerItemId: snapshot.itemId },
-        select: { userId: true },
-      });
-      if (currentItem && currentItem.userId !== userId) {
-        throw conflict('Este item já está vinculado a outro usuário');
+      // Matching timestamps distinguish a completed read from an active
+      // reservation without changing the provider's checkedAt value.
+      const state = {
+        ...(!consentExpired ? { lastSyncedAt: syncRecordedAt } : {}),
+        lastAttemptAt: syncRecordedAt,
+        lastError: null,
+        consentCheckCompletedAt: consentExpired ? syncRecordedAt : null,
+        ...itemFields(snapshot.item),
+        ...(!consentExpired
+          ? { billsUnavailable: Boolean(snapshot.billsUnavailable?.length) }
+          : {}),
+      };
+      // Writing first locks the row, so a pause or disconnect either already
+      // shows in the result or waits for this commit and then overwrites it.
+      if (expectedVersion !== undefined) {
+        if (expectedVersion === null) {
+          const item = await tx.openFinanceProviderItem.createMany({
+            data: {
+              userId,
+              providerItemId: snapshot.itemId,
+              connectionRevision: 0,
+              ...state,
+            },
+            skipDuplicates: true,
+          });
+          if (item.count !== 1) throw new ProviderSyncAttemptLostError();
+        } else {
+          const item = await tx.openFinanceProviderItem.updateMany({
+            where: {
+              providerItemId: snapshot.itemId,
+              userId,
+              pausedAt: null,
+              connectionRevision: expectedVersion.connectionRevision,
+              lastAttemptAt: expectedVersion.lastAttemptAt,
+            },
+            data: state,
+          });
+          if (item.count !== 1) throw new ProviderSyncAttemptLostError();
+        }
+      } else {
+        const item = await tx.openFinanceProviderItem.upsert({
+          where: { providerItemId: snapshot.itemId },
+          create: {
+            userId,
+            providerItemId: snapshot.itemId,
+            ...state,
+          },
+          update: state,
+          select: { userId: true, pausedAt: true },
+        });
+        // Throwing rolls the write back.
+        if (item.userId !== userId) {
+          throw conflict('Este item já está vinculado a outro usuário');
+        }
+        if (item.pausedAt) throw conflict(PAUSED_MESSAGE);
       }
-      await tx.openFinanceProviderItem.upsert({
-        where: { providerItemId: snapshot.itemId },
-        create: {
-          userId,
-          providerItemId: snapshot.itemId,
-          lastSyncedAt: syncedAt,
-        },
-        update: { lastSyncedAt: syncedAt },
-      });
       for (const account of snapshot.accounts) {
         const mapping = await tx.openFinanceProviderAccount.upsert({
           where: {
@@ -437,9 +698,24 @@ export async function createPluggyProviderPreview(
           skipDuplicates: true,
         });
       }
+      if (!consentExpired) {
+        await tx.openFinanceProviderItem.update({
+          where: { providerItemId: snapshot.itemId },
+          data: {
+            pendingCount: evaluatedTransactions.filter(({ decision }) =>
+              ['new', 'review_match', 'needs_card'].includes(decision.status),
+            ).length,
+          },
+        });
+      }
     });
   } catch (error) {
-    if (error instanceof AppError) throw error;
+    if (
+      error instanceof AppError ||
+      error instanceof ProviderSyncAttemptLostError
+    ) {
+      throw error;
+    }
     throw serviceUnavailable(
       'Não foi possível registrar a prévia Open Finance',
     );
