@@ -298,6 +298,7 @@ async function loadLedger(
       providerFingerprint: true,
       isInvoice: true,
       splits: { select: { id: true, amount: true, cardId: true } },
+      payments: { select: { month: true, amount: true, paidAt: true } },
       obligationVersions: {
         select: {
           id: true,
@@ -370,6 +371,11 @@ async function loadLedger(
               : [],
         }),
       ),
+      payments: expense.payments.map(({ month, amount, paidAt }) => ({
+        month,
+        amountCents: centsOf(amount),
+        paidAt,
+      })),
       isInvoice: expense.isInvoice,
       hasPaymentSplits: expense.splits.length > 0,
       archivedAt: expense.archivedAt?.toISOString() ?? null,

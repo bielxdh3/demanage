@@ -24,6 +24,7 @@ type LedgerRow = {
     sequence: number;
     splitParts: Array<{ amountCents: number; cardId: string | null }>;
   }>;
+  payments?: Array<{ month: string; amount: number; paidAt: string }>;
   providerImportKey?: string | null;
   receipt?: { amount: number; receivedAt: string };
   receiptsByMonth?: Array<{
@@ -92,6 +93,7 @@ function row(
     createdAt?: string;
     splitParts?: LedgerRow['splitParts'];
     splitVersions?: LedgerRow['splitVersions'];
+    payments?: LedgerRow['payments'];
     providerImportKey?: string | null;
     receipt?: { amount: number; receivedAt: string };
     receiptsByMonth?: LedgerRow['receiptsByMonth'];
@@ -111,6 +113,7 @@ function row(
     createdAt: options.createdAt,
     splitParts: options.splitParts,
     splitVersions: options.splitVersions,
+    payments: options.payments,
     providerImportKey: options.providerImportKey,
     receipt: options.receipt,
     receiptsByMonth: options.receiptsByMonth,
@@ -212,6 +215,11 @@ function fakeDatabase(rows: LedgerRow[]) {
             percent: String((amountCents / (record.amount * 100)) * 100),
           })),
           createdAt: new Date('2026-12-01T12:00:00.000Z'),
+        })),
+        payments: (record.payments ?? []).map((payment) => ({
+          month: payment.month,
+          amount: payment.amount,
+          paidAt: new Date(payment.paidAt),
         })),
         receipts: [
           ...(record.receipt
@@ -595,6 +603,82 @@ test('provider preview uses the recurring split version effective on the movemen
       ['wrong-historical-part', 'new', []],
       ['current-pix-part', 'review_recurring', ['monthly-split']],
       ['off-schedule-pix-part', 'new', []],
+    ],
+  );
+});
+
+test('provider preview holds a recurring PIX split paid after its due date', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const paidAtSnapshot = snapshot([
+    'paid-after-due',
+    'same-value-other-date',
+    'other-value-same-date',
+  ]);
+  const [paidAfterDue, otherDate, otherAmount] =
+    paidAtSnapshot.transactions[0].records;
+  paidAfterDue.amount = 30;
+  paidAfterDue.date = '2026-12-12';
+  otherDate.amount = 30;
+  otherDate.date = '2026-12-13';
+  otherAmount.amount = 31;
+  otherAmount.date = '2026-12-12';
+
+  const result = await createPreview(
+    'synthetic-user',
+    paidAtSnapshot,
+    fakeDatabase([
+      row('monthly-split', 'expense', 'mensal', undefined, {
+        amount: 100,
+        hasPaymentSplits: true,
+        providerImportKey: null,
+        dueDay: 10,
+        startsAt: '2026-10-01T12:00:00.000Z',
+        createdAt: '2026-10-01T12:00:00.000Z',
+        splitParts: [
+          { amountCents: 3000, cardId: null },
+          { amountCents: 7000, cardId: 'card-1' },
+        ],
+        splitVersions: [
+          {
+            effectiveMonth: '2026-10',
+            sequence: 1,
+            splitParts: [
+              { amountCents: 2000, cardId: null },
+              { amountCents: 8000, cardId: 'card-1' },
+            ],
+          },
+          {
+            effectiveMonth: '2026-12',
+            sequence: 2,
+            splitParts: [
+              { amountCents: 3000, cardId: null },
+              { amountCents: 7000, cardId: 'card-1' },
+            ],
+          },
+        ],
+        payments: [
+          {
+            month: '2026-12',
+            amount: 30,
+            paidAt: '2026-12-13T02:30:00.000Z',
+          },
+        ],
+      }),
+    ]).database,
+  );
+
+  assert.deepEqual(
+    result.transactions.map(({ id, reconciliation, candidates }) => [
+      id,
+      reconciliation,
+      candidates.map(({ id: candidateId }) => candidateId),
+    ]),
+    [
+      ['paid-after-due', 'review_recurring', ['monthly-split']],
+      ['same-value-other-date', 'new', []],
+      ['other-value-same-date', 'new', []],
     ],
   );
 });

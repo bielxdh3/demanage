@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 
-import { dayKeyInSaoPaulo } from '@/lib/civil-date';
+import { addDaysToKey, dayKeyInSaoPaulo } from '@/lib/civil-date';
 import { prisma } from '@/lib/prisma';
 import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
 import { setReceiptState } from '@/services/entries';
 import { parseCreateExpense } from '@/services/expense-input';
-import { createExpense } from '@/services/expenses';
+import { createExpense, payExpense } from '@/services/expenses';
 import {
   getPluggyProviderPreview,
   importPluggyTransaction,
@@ -404,6 +404,92 @@ test('a recurring PIX split is held in preview and cannot be imported as a new e
     },
     [movement('recurring-pix-part', 'DEBIT', 30, '2027-01-10')],
   );
+});
+
+test('a recurring PIX split paid after its due date is held and cannot be imported as new', async () => {
+  const today = dayKeyInSaoPaulo(new Date());
+  const paymentMonth =
+    Number(today.slice(-2)) > 1
+      ? today.slice(0, 7)
+      : addDaysToKey(today, -1).slice(0, 7);
+  const dueDay = Number(today.slice(-2)) > 1 ? 1 : 28;
+  const providerRecords: ReturnType<typeof movement>[] = [];
+
+  await withSyntheticOwner(async (owner) => {
+    const card = await prisma.card.create({
+      data: {
+        userId: owner.id,
+        name: 'Cartão recorrente sintético',
+        closingDay: 1,
+      },
+    });
+    const recurring = await createExpense(
+      owner.id,
+      parseCreateExpense({
+        name: 'Despesa mensal dividida',
+        amount: 100,
+        category: 'outro',
+        frequency: 'mensal',
+        startsAt: `${paymentMonth}-01`,
+        dueDay,
+        splits: [
+          { kind: 'pix', percent: 30 },
+          { kind: 'card', cardId: card.id, percent: 70 },
+        ],
+      }),
+    );
+    await payExpense(owner.id, recurring.id, paymentMonth);
+    const payment = await prisma.expensePayment.findUniqueOrThrow({
+      where: {
+        expenseId_month: { expenseId: recurring.id, month: paymentMonth },
+      },
+      select: { paidAt: true },
+    });
+    providerRecords.push(
+      movement(
+        'paid-recurring-pix-part',
+        'DEBIT',
+        30,
+        dayKeyInSaoPaulo(payment.paidAt),
+      ),
+    );
+
+    const preview = await getPluggyProviderPreview(owner.id);
+    const pixPart = preview.transactions.find(
+      ({ id }) => id === 'paid-recurring-pix-part',
+    );
+    assert.ok(pixPart);
+    assert.equal(pixPart.reconciliation, 'review_recurring');
+    assert.deepEqual(
+      pixPart.candidates.map(({ id, kind, name }) => ({ id, kind, name })),
+      [
+        {
+          id: recurring.id,
+          kind: 'expense',
+          name: 'Despesa mensal dividida',
+        },
+      ],
+    );
+
+    await assert.rejects(
+      importPluggyTransaction(owner.id, {
+        ...confirmation(preview, pixPart),
+        reconciliation: 'new',
+        candidateId: null,
+      }),
+      /Revise a importação/,
+    );
+    assert.equal(
+      await prisma.expense.count({ where: { userId: owner.id } }),
+      1,
+    );
+    assert.equal(
+      await prisma.openFinanceImportAudit.count({
+        where: { userId: owner.id, action: { in: ['imported', 'linked'] } },
+      }),
+      0,
+    );
+  }, providerRecords);
 });
 
 test('equal purchases on separate cards stay importable after the first confirmation', async () => {

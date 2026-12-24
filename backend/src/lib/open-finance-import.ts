@@ -159,6 +159,7 @@ export type ExistingLedgerRecord = {
   providerFingerprint?: string | null;
   receiptRecorded?: boolean;
   receiptAmountsByMonth?: Array<{ month: string; amountCents: number }>;
+  payments?: Array<{ month: string; amountCents: number; paidAt: Date }>;
   splitParts?: Array<{ amountCents: number; cardId: string | null }>;
   splitVersions?: Array<{
     effectiveMonth: string;
@@ -234,11 +235,10 @@ function recurringExpenseOccursOnDate(
   );
 }
 
-function splitPartsForDate(record: ExistingLedgerRecord, date: string) {
+function splitPartsForMonth(record: ExistingLedgerRecord, month: string) {
   if (record.frequency === 'unica' || !record.splitVersions?.length) {
     return record.splitParts ?? [];
   }
-  const month = date.slice(0, 7);
   return (
     record.splitVersions
       .filter((version) => version.effectiveMonth <= month)
@@ -248,6 +248,26 @@ function splitPartsForDate(record: ExistingLedgerRecord, date: string) {
           left.sequence - right.sequence,
       )
       .at(-1)?.splitParts ?? []
+  );
+}
+
+function splitPartMatchesAccount(
+  record: ExistingLedgerRecord,
+  month: string,
+  amountCents: number,
+  accountType: 'BANK' | 'CREDIT',
+  cardId: string | null,
+) {
+  const splitParts = splitPartsForMonth(record, month);
+  return (
+    splitParts.length > 1 &&
+    splitParts.some(
+      (part) =>
+        part.amountCents === amountCents &&
+        (accountType === 'CREDIT'
+          ? part.cardId === cardId
+          : part.cardId === null),
+    )
   );
 }
 
@@ -264,15 +284,35 @@ function splitPartMatchesMovement(
       : recurringExpenseOccursOnDate(record, date);
   if (!occurrenceMatches) return false;
 
-  const splitParts = splitPartsForDate(record, date);
+  return splitPartMatchesAccount(
+    record,
+    date.slice(0, 7),
+    amountCents,
+    accountType,
+    cardId,
+  );
+}
+
+function paidSplitPartMatchesMovement(
+  record: ExistingLedgerRecord,
+  date: string,
+  amountCents: number,
+  accountType: 'BANK' | 'CREDIT',
+  cardId: string | null,
+) {
   return (
-    splitParts.length > 1 &&
-    splitParts.some(
-      (part) =>
-        part.amountCents === amountCents &&
-        (accountType === 'CREDIT'
-          ? part.cardId === cardId
-          : part.cardId === null),
+    record.frequency !== 'unica' &&
+    (record.payments ?? []).some(
+      (payment) =>
+        payment.amountCents === amountCents &&
+        dayKeyInSaoPaulo(payment.paidAt) === date &&
+        splitPartMatchesAccount(
+          record,
+          payment.month,
+          amountCents,
+          accountType,
+          cardId,
+        ),
     )
   );
 }
@@ -414,6 +454,13 @@ export function reconcileProviderTransaction(
           ({ month }) => month === date.slice(0, 7),
         )?.amountCents ?? record.amountCents) === amountCents) ||
         splitPartMatchesMovement(
+          record,
+          date,
+          amountCents,
+          context.accountType,
+          context.cardId,
+        ) ||
+        paidSplitPartMatchesMovement(
           record,
           date,
           amountCents,
