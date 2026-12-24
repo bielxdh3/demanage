@@ -31,6 +31,7 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
   const queryClient = new QueryClient();
   queryClient.setQueryData(queryKeys.expenses, []);
   queryClient.setQueryData(queryKeys.entries, []);
+  queryClient.setQueryData(queryKeys.openFinanceConnection, {});
   let previewFails = false;
   let importFails = false;
   let previewCurrencyCode: string | null = 'USD';
@@ -263,6 +264,11 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
     await settle();
     await click('Revisar importação');
     assert.deepEqual(previewRefreshes, [true]);
+    assert.equal(
+      queryClient.getQueryState(queryKeys.openFinanceConnection)?.isInvalidated,
+      true,
+      'the daily sync card on this page shows the pending count of this read',
+    );
     const accounts = dom.querySelector(
       'ul[aria-label="Contas conectadas"]',
     )?.textContent;

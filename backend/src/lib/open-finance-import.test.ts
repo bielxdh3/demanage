@@ -1092,3 +1092,56 @@ test('a lone invoice hint stays importable after review, a named invoice payment
   );
   assert.equal(status('Supermercado'), 'new');
 });
+
+test('a subscription edited before its start is matched at the price billing charges', () => {
+  // Created to start in February, edited in December and again in March: the
+  // first version has the later month but the lower sequence.
+  const version = (
+    effectiveMonth: string,
+    sequence: number,
+    amountCents: number,
+  ) => ({
+    effectiveMonth,
+    sequence,
+    splitParts: [{ amountCents, cardId: 'card-1' }],
+  });
+  const subscription = Object.assign(
+    ledger({
+      amountCents: 12_000,
+      date: '',
+      frequency: 'mensal',
+      cardId: 'card-1',
+      splitParts: [{ amountCents: 12_000, cardId: 'card-1' }],
+    }),
+    {
+      createdAt: new Date('2026-11-01T12:00:00.000Z'),
+      startsAt: new Date('2027-02-01T12:00:00.000Z'),
+      endsAt: null,
+      dueDay: 10,
+      splitVersions: [
+        version('2027-02', 1, 10_000),
+        version('2026-12', 2, 11_000),
+        version('2027-03', 3, 12_000),
+      ],
+    },
+  );
+  const status = (amount: string) =>
+    reconcileProviderTransaction(
+      {
+        ...normalizeProviderTransaction({
+          provider: 'pluggy',
+          accountId: 'synthetic-account',
+          transactionId: 'future-start-charge',
+          direction: 'debit',
+          amountMagnitude: amount,
+          date: '2027-02-10',
+          status: 'POSTED',
+          currency: 'BRL',
+        }),
+      },
+      { accountType: 'CREDIT', cardId: 'card-1', existing: [subscription] },
+    ).status;
+
+  assert.equal(status('110.00'), 'review_recurring');
+  assert.equal(status('100.00'), 'new');
+});
