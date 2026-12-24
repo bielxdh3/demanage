@@ -297,7 +297,7 @@ function splitPartMatchesMovement(
   );
 }
 
-function paidSplitPartMatchesMovement(
+function paidPaymentMatchesMovement(
   record: ExistingLedgerRecord,
   date: string,
   amountCents: number,
@@ -306,18 +306,25 @@ function paidSplitPartMatchesMovement(
 ) {
   return (
     record.frequency !== 'unica' &&
-    (record.payments ?? []).some(
-      (payment) =>
+    (record.payments ?? []).some((payment) => {
+      const paymentSplitParts = splitPartsForMonth(record, payment.month);
+      const accountMatches =
+        paymentSplitParts.length > 1
+          ? splitPartMatchesAccount(
+              record,
+              payment.month,
+              amountCents,
+              accountType,
+              cardId,
+            )
+          : accountType === 'BANK';
+
+      return (
         payment.amountCents === amountCents &&
         dayKeyInSaoPaulo(payment.paidAt) === date &&
-        splitPartMatchesAccount(
-          record,
-          payment.month,
-          amountCents,
-          accountType,
-          cardId,
-        ),
-    )
+        accountMatches
+      );
+    })
   );
 }
 
@@ -479,7 +486,7 @@ export function reconcileProviderTransaction(
           context.accountType,
           context.cardId,
         ) ||
-        paidSplitPartMatchesMovement(
+        paidPaymentMatchesMovement(
           record,
           date,
           amountCents,

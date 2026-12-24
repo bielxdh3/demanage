@@ -950,6 +950,44 @@ test('a recurring split uses the occurrence and allocation effective on the move
   assert.equal(status('2026-12-09', '30.00', 'BANK', null), 'new');
 });
 
+test('a full recurring cash payment is retained by its paid amount and date after a raise', () => {
+  const recurringExpense = ledger({
+    amountCents: 12_000,
+    date: '',
+    frequency: 'mensal',
+    payments: [
+      {
+        month: '2026-12',
+        amountCents: 10_000,
+        paidAt: new Date('2026-12-13T02:30:00.000Z'),
+      },
+    ],
+  });
+  const result = reconcileProviderTransaction(
+    posted('debit', '100.00', 'paid-full-recurring', '2026-12-12'),
+    { ...bank, existing: [recurringExpense] },
+  );
+
+  assert.deepEqual(result, {
+    status: 'review_recurring',
+    candidates: [{ id: 'record-1', kind: 'expense' }],
+  });
+  assert.equal(
+    reconcileProviderTransaction(
+      posted('debit', '100.00', 'same-amount-other-date', '2026-12-13'),
+      { ...bank, existing: [recurringExpense] },
+    ).status,
+    'new',
+  );
+  assert.equal(
+    reconcileProviderTransaction(
+      posted('debit', '110.00', 'other-amount-same-date', '2026-12-12'),
+      { ...bank, existing: [recurringExpense] },
+    ).status,
+    'new',
+  );
+});
+
 test('a bank debit equal to a provider bill is held for confirmation', () => {
   const result = reconcileProviderTransaction(posted('debit'), {
     ...bank,
