@@ -23,16 +23,24 @@ const OVERLAP_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function shouldSkipProviderSync(
   lastAttemptAt: Date | null | undefined,
+  lastSyncedAt: Date | null | undefined,
   lastError: string | null | undefined,
   now: Date,
 ) {
-  return (
-    !lastError &&
+  const attemptIsRecent =
     lastAttemptAt !== null &&
     lastAttemptAt !== undefined &&
     dayKeyInSaoPaulo(lastAttemptAt) === dayKeyInSaoPaulo(now) &&
-    now.getTime() - lastAttemptAt.getTime() < MIN_SYNC_INTERVAL_MS
-  );
+    now.getTime() - lastAttemptAt.getTime() < MIN_SYNC_INTERVAL_MS;
+  const succeededToday =
+    lastAttemptAt !== null &&
+    lastAttemptAt !== undefined &&
+    lastSyncedAt !== null &&
+    lastSyncedAt !== undefined &&
+    lastAttemptAt.getTime() === lastSyncedAt.getTime() &&
+    dayKeyInSaoPaulo(lastSyncedAt) === dayKeyInSaoPaulo(now);
+
+  return !lastError && (attemptIsRecent || succeededToday);
 }
 
 function configuredItemId(userId: string) {
@@ -193,7 +201,12 @@ export async function syncProviderConnection(
   const { providerItemId, item } = own;
   if (item?.pausedAt) return { status: 'paused' as const };
   if (
-    shouldSkipProviderSync(item?.lastAttemptAt, item?.lastError, new Date())
+    shouldSkipProviderSync(
+      item?.lastAttemptAt,
+      item?.lastSyncedAt,
+      item?.lastError,
+      new Date(),
+    )
   ) {
     return { status: 'fresh' as const };
   }

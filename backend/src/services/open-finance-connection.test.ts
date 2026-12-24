@@ -26,18 +26,64 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-test('the one-hour sync window stays within the same Sao Paulo day', () => {
+test('a successful sync is reused after an app reopens later the same Sao Paulo day', () => {
+  const successfulAt = new Date('2026-12-20T12:00:00.000Z');
+  const reopenedAt = new Date('2026-12-20T14:15:00.000Z');
+
+  assert.ok(reopenedAt.getTime() - successfulAt.getTime() > 60 * 60 * 1000);
+  assert.equal(
+    shouldSkipProviderSync(successfulAt, successfulAt, null, reopenedAt),
+    true,
+  );
+});
+
+test('a successful sync on the prior Sao Paulo day does not skip today', () => {
   const justAfterMidnight = new Date('2026-12-20T03:10:00.000Z');
   const beforeMidnight = new Date('2026-12-20T02:45:00.000Z');
-  const earlierSameDay = new Date('2026-12-20T03:00:00.000Z');
 
   assert.equal(
-    shouldSkipProviderSync(beforeMidnight, null, justAfterMidnight),
+    shouldSkipProviderSync(
+      beforeMidnight,
+      beforeMidnight,
+      null,
+      justAfterMidnight,
+    ),
+    false,
+  );
+});
+
+test('a recent reservation still blocks a duplicate before it finishes', () => {
+  const attemptAt = new Date('2026-12-20T12:00:00.000Z');
+  const retriedAt = new Date('2026-12-20T12:30:00.000Z');
+
+  assert.equal(shouldSkipProviderSync(attemptAt, null, null, retriedAt), true);
+});
+
+test('resume and a failure still allow another same-day sync', () => {
+  const successfulAt = new Date('2026-12-20T12:00:00.000Z');
+  const reopenedAt = new Date('2026-12-20T14:15:00.000Z');
+
+  assert.equal(
+    shouldSkipProviderSync(null, successfulAt, null, reopenedAt),
     false,
   );
   assert.equal(
-    shouldSkipProviderSync(earlierSameDay, null, justAfterMidnight),
-    true,
+    shouldSkipProviderSync(
+      successfulAt,
+      successfulAt,
+      'rate_limited',
+      reopenedAt,
+    ),
+    false,
+  );
+  assert.equal(
+    shouldSkipProviderSync(
+      new Date('2026-12-20T13:00:00.000Z'),
+      successfulAt,
+      null,
+      reopenedAt,
+    ),
+    false,
   );
 });
 
@@ -103,7 +149,9 @@ test('a transient provider failure stays retryable when its status cannot be rec
     if (failFailureRecord && data.lastError) {
       failFailureRecord = false;
       failedRecordAttempts += 1;
-      throw new Error('Synthetic database failure while recording provider error');
+      throw new Error(
+        'Synthetic database failure while recording provider error',
+      );
     }
     const expectedAttemptAt = where.lastAttemptAt;
     const attemptMatches =

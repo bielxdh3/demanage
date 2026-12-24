@@ -112,9 +112,7 @@ export function providerFailureOf(error: unknown) {
 }
 
 export type ProviderFailureRecordResult =
-  | 'recorded'
-  | 'stale'
-  | 'persistence_error';
+  'recorded' | 'stale' | 'persistence_error';
 
 export async function recordProviderFailure(
   userId: string,
@@ -417,16 +415,18 @@ export async function createPluggyProviderPreview(
 
   const syncedAt = new Date();
   const expectedAttemptAt = expectedVersion?.lastAttemptAt;
-  const lastAttemptAt = expectedAttemptAt
+  const syncRecordedAt = expectedAttemptAt
     ? new Date(Math.max(syncedAt.getTime(), expectedAttemptAt.getTime() + 1))
     : syncedAt;
   const accountMappings = new Map<string, PluggyAccountMap>();
   let evaluatedTransactions: EvaluatedProviderTransaction[] = [];
   try {
     await database.$transaction(async (tx) => {
+      // Matching timestamps mark a completed sync; reservations and failures
+      // only advance lastAttemptAt.
       const state = {
-        lastSyncedAt: syncedAt,
-        lastAttemptAt,
+        lastSyncedAt: syncRecordedAt,
+        lastAttemptAt: syncRecordedAt,
         lastError: null,
         ...(snapshot.item
           ? {
