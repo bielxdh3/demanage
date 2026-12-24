@@ -35,6 +35,7 @@ type TokenClaims = {
   sub?: string;
   email?: string;
   email_verified?: boolean;
+  name?: string;
   nonce?: string;
   iss?: string;
   aud?: string | string[];
@@ -184,6 +185,13 @@ class MemoryFlowStore implements VirkiFlowStore {
 }
 
 class MemoryUserStore implements VirkiUserStore {
+  readonly createdAccounts: Array<{
+    name: string;
+    email: string;
+    issuer: string;
+    subject: string;
+  }> = [];
+
   constructor(readonly users: VirkiAccount[]) {}
 
   async findByVirkiIdentity(issuer: string, subject: string) {
@@ -198,6 +206,24 @@ class MemoryUserStore implements VirkiUserStore {
     return this.users.some(
       (user) => user.email.toLowerCase() === email.toLowerCase(),
     );
+  }
+
+  async createPasswordlessAccount(input: {
+    name: string;
+    email: string;
+    issuer: string;
+    subject: string;
+  }) {
+    this.createdAccounts.push(input);
+    const user = account({
+      id: `created-user-${this.createdAccounts.length}`,
+      name: input.name,
+      email: input.email,
+      virkiIssuer: input.issuer,
+      virkiSubject: input.subject,
+    });
+    this.users.push(user);
+    return user;
   }
 
   async linkVirkiIdentity(
@@ -235,16 +261,22 @@ function account(overrides: Partial<VirkiAccount> = {}): VirkiAccount {
   };
 }
 
-function setup(users: VirkiAccount[] = [], issuerConfig = config) {
+function setup(
+  users: VirkiAccount[] = [],
+  issuerConfig = config,
+  autoSignup = false,
+) {
   const issuer = new SimulatedVirkiIssuer(issuerConfig);
   const store = new MemoryFlowStore();
   const userStore = new MemoryUserStore(users);
-  const service = createVirkiOidcService({
+  const dependencies = {
     config: issuerConfig,
     fetch: issuer.fetch,
     flows: store,
     users: userStore,
-  });
+    autoSignup,
+  };
+  const service = createVirkiOidcService(dependencies);
   return { issuer, service, userStore };
 }
 
@@ -383,7 +415,7 @@ test('rejects a reused authorization code even when a new state is valid', async
 
 test('does not auto-link an unlinked Virki subject to an email match', async () => {
   const user = account();
-  const { issuer, service } = setup([user]);
+  const { issuer, service, userStore } = setup([user], config, true);
   const flow = await startLogin(service);
   issuer.issueCode(flow.authorizationUrl, 'unlinked-code', {
     sub: 'new-virki-subject',
@@ -398,6 +430,74 @@ test('does not auto-link an unlinked Virki subject to an email match', async () 
 
   assert.deepEqual(result, { kind: 'unlinked', emailMatch: true });
   assert.equal(user.virkiSubject, null);
+  assert.equal(userStore.createdAccounts.length, 0);
+});
+
+test('creates and signs in a passwordless account only when auto-signup is enabled', async () => {
+  const { issuer, service, userStore } = setup([], config, true);
+  const flow = await startLogin(service);
+  issuer.issueCode(flow.authorizationUrl, 'auto-signup-code', {
+    sub: 'new-virki-subject',
+    email: '  nova@example.test  ',
+    email_verified: true,
+    name: 'Nova Pessoa',
+  });
+
+  const result = await service.completeCallback(
+    callbackFor(flow.state, 'auto-signup-code'),
+    flow.binding,
+  );
+
+  assert.equal(result.kind, 'login');
+  assert.equal(userStore.createdAccounts.length, 1);
+  assert.deepEqual(userStore.createdAccounts[0], {
+    name: 'Nova Pessoa',
+    email: 'nova@example.test',
+    issuer: config.issuer,
+    subject: 'new-virki-subject',
+  });
+  assert.equal(userStore.users[0]?.virkiIssuer, config.issuer);
+  assert.equal(userStore.users[0]?.virkiSubject, 'new-virki-subject');
+});
+
+test('does not create an account when a new Virki subject has no verified email', async () => {
+  for (const claims of [
+    { email: 'nova@example.test', email_verified: false },
+    { email: 'nova@example.test' },
+    { email_verified: true },
+  ]) {
+    const { issuer, service, userStore } = setup([], config, true);
+    const flow = await startLogin(service);
+    const code = `unverified-${userStore.createdAccounts.length}-${Math.random()}`;
+    issuer.issueCode(flow.authorizationUrl, code, {
+      sub: 'new-virki-subject',
+      ...claims,
+    });
+
+    const result = await service.completeCallback(
+      callbackFor(flow.state, code),
+      flow.binding,
+    );
+
+    assert.deepEqual(result, { kind: 'unlinked', emailMatch: false });
+    assert.equal(userStore.createdAccounts.length, 0);
+  }
+});
+
+test('keeps automatic signup disabled by default for a verified unknown subject', async () => {
+  const { issuer, service, userStore } = setup();
+  const flow = await startLogin(service);
+  issuer.issueCode(flow.authorizationUrl, 'auto-signup-disabled-code', {
+    sub: 'new-virki-subject',
+  });
+
+  const result = await service.completeCallback(
+    callbackFor(flow.state, 'auto-signup-disabled-code'),
+    flow.binding,
+  );
+
+  assert.deepEqual(result, { kind: 'unlinked', emailMatch: false });
+  assert.equal(userStore.createdAccounts.length, 0);
 });
 
 test('does not authenticate a subject from a different OIDC issuer', async () => {
