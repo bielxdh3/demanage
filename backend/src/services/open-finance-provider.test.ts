@@ -277,6 +277,70 @@ test('a sync without consent metadata keeps the last verified time and movements
   assert.equal(state.consentCheckedAt, consentCheckedAt);
 });
 
+test('a manual preview leaves an active daily sync reservation available', async () => {
+  const getPreview = await loadLivePreview();
+  if (!getPreview) return;
+
+  const userId = 'synthetic-user';
+  const itemId = 'synthetic-item';
+  const reservedAt = new Date();
+  const item = {
+    userId,
+    providerItemId: itemId,
+    pausedAt: null,
+    connectionRevision: 0,
+    lastAttemptAt: reservedAt,
+    lastSyncedAt: null,
+    lastError: null,
+  };
+  const delegate = prisma.openFinanceProviderItem as unknown as {
+    findUnique: (args: unknown) => Promise<unknown>;
+  };
+  const originalFindUnique = delegate.findUnique;
+  const originalFetch = globalThis.fetch;
+  const envNames = [
+    'OPEN_FINANCE_ENABLED',
+    'OPEN_FINANCE_USER_ID',
+    'PLUGGY_ITEM_ID',
+    'PLUGGY_CLIENT_ID',
+    'PLUGGY_CLIENT_SECRET',
+  ];
+  const previousEnv = envNames.map((name) => process.env[name]);
+  let providerCalls = 0;
+  process.env.OPEN_FINANCE_ENABLED = 'true';
+  process.env.OPEN_FINANCE_USER_ID = userId;
+  process.env.PLUGGY_ITEM_ID = itemId;
+  process.env.PLUGGY_CLIENT_ID = 'synthetic-client';
+  process.env.PLUGGY_CLIENT_SECRET = 'synthetic-secret';
+  delegate.findUnique = async (args) => {
+    const select = (args as { select: Record<string, boolean> }).select;
+    assert.equal(select.lastSyncedAt, true);
+    assert.equal(select.lastError, true);
+    return item;
+  };
+  globalThis.fetch = async () => {
+    providerCalls += 1;
+    return new Response('{}', { status: 400 });
+  };
+
+  try {
+    await assert.rejects(
+      getPreview(userId),
+      /sincronização diária está em andamento/,
+    );
+    assert.equal(providerCalls, 0);
+    assert.equal(item.lastAttemptAt, reservedAt);
+    assert.equal(item.lastError, null);
+  } finally {
+    delegate.findUnique = originalFindUnique;
+    globalThis.fetch = originalFetch;
+    envNames.forEach((name, index) => {
+      if (previousEnv[index] === undefined) delete process.env[name];
+      else process.env[name] = previousEnv[index];
+    });
+  }
+});
+
 test('provider preview detects archived, voided, and recurring imported ledger rows as duplicates', async () => {
   const createPreview = await loadPreview();
   if (!createPreview) return;

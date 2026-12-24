@@ -68,9 +68,10 @@ test('a rate limited or failing provider is retried with backoff', async () => {
   assert.deepEqual(provider.waits, [3000, 2000]);
 });
 
-test('an HTTP-date Retry-After uses the fixed clock and stays under the ceiling', async () => {
+test('Retry-After uses the fixed clock and stays under the ceiling', async () => {
   const now = Date.parse('2026-12-24T12:00:00.000Z');
   const cases = [
+    ['0', 0],
     ['Thu, 24 Dec 2026 12:00:05 GMT', 5000],
     ['Thu, 24 Dec 2026 12:00:30 GMT', 10_000],
     ['Thu, 24 Dec 2026 11:59:55 GMT', 0],
@@ -149,6 +150,43 @@ test('the snapshot reports the item consent and an incremental window', async ()
       '/v2/transactions?accountId=bank&dateFrom=2026-12-13',
     ),
   );
+});
+
+test('an expired consent stops financial reads and is checked again for renewal', async () => {
+  const checkedAt = Date.parse('2026-12-24T12:00:00.000Z');
+  const provider = fakeProvider(
+    {
+      '/items/synthetic-item': [
+        {
+          body: {
+            status: 'UPDATED',
+            consentExpiresAt: '2026-12-24T11:59:00.000Z',
+          },
+        },
+        {
+          body: {
+            status: 'UPDATED',
+            consentExpiresAt: '2026-12-24T12:01:00.000Z',
+          },
+        },
+      ],
+      '/accounts': [accounts],
+      '/v2/transactions': [noTransactions],
+      '/bills': [{ body: { totalPages: 0, results: [] } }],
+    },
+    undefined,
+    () => checkedAt,
+  );
+
+  const expired = await provider.client.getSnapshot();
+  assert.deepEqual(expired.accounts, []);
+  assert.deepEqual(expired.transactions, []);
+  assert.deepEqual(expired.bills, []);
+  assert.deepEqual(provider.calls, ['/items/synthetic-item']);
+
+  const renewed = await provider.client.getSnapshot();
+  assert.equal(renewed.accounts.length, 2);
+  assert.ok(provider.calls.some((path) => path.startsWith('/accounts?')));
 });
 
 test('a connector without bills keeps balances and transactions', async () => {

@@ -41,7 +41,7 @@ function snapshot(itemId: string): PluggySnapshot {
     item: {
       status: 'UPDATED',
       lastUpdatedAt: '2026-12-21T10:00:00.000Z',
-      consentExpiresAt: '2000-01-01T00:00:00.000Z',
+      consentExpiresAt: '2030-01-01T00:00:00.000Z',
       checkedAt: '2026-12-21T10:00:00.000Z',
     },
     billsUnavailable: [],
@@ -105,15 +105,23 @@ test('other users and a disabled flag see no connection and sync nothing', async
   });
 });
 
-test('the daily sync is incremental, reports consent and writes no ledger row', async () => {
+test('the daily sync records expired consent without adding bank data', async () => {
   await withOwner(async (userId, itemId) => {
     const windows: Array<string | undefined> = [];
     const fetchSnapshot = async (since?: string) => {
       windows.push(since);
-      return snapshot(itemId);
+      const expired = snapshot(itemId);
+      expired.item = {
+        ...expired.item!,
+        consentExpiresAt: '2000-01-01T00:00:00.000Z',
+      };
+      expired.accounts = [];
+      expired.transactions = [];
+      expired.bills = [];
+      return expired;
     };
     const first = await syncProviderConnection(userId, fetchSnapshot);
-    assert.deepEqual(first, { status: 'synced', pendingCount: 1 });
+    assert.deepEqual(first, { status: 'synced', pendingCount: 0 });
 
     // Within the minimum interval nothing is requested again.
     assert.deepEqual(await syncProviderConnection(userId, fetchSnapshot), {
@@ -132,7 +140,7 @@ test('the daily sync is incremental, reports consent and writes no ledger row', 
 
     const state = await getProviderConnection(userId);
     assert.ok(state.available);
-    assert.equal(state.pendingCount, 1);
+    assert.equal(state.pendingCount, 0);
     assert.equal(state.consentCheckedAt, '2026-12-21T10:00:00.000Z');
     assert.equal(state.consentExpired, true);
     assert.equal(state.lastError, null);
@@ -520,6 +528,75 @@ test('a fresh sync starts after pause and resume before the old read completes',
     } finally {
       pendingFirstRead.resolve(snapshot(itemId));
       await first;
+    }
+  });
+});
+
+test('a failed preview cannot replace an active daily sync reservation', async () => {
+  await withOwner(async (userId, itemId) => {
+    const envNames = ['PLUGGY_CLIENT_ID', 'PLUGGY_CLIENT_SECRET'];
+    const previousEnv = envNames.map((name) => process.env[name]);
+    const originalFetch = globalThis.fetch;
+    let providerCalls = 0;
+    process.env.PLUGGY_CLIENT_ID = 'synthetic-client';
+    process.env.PLUGGY_CLIENT_SECRET = 'synthetic-secret';
+    globalThis.fetch = async (input) => {
+      providerCalls += 1;
+      const url = new URL(String(input));
+      if (url.pathname === '/auth') {
+        return Response.json({ apiKey: 'synthetic-api-key' });
+      }
+      if (url.pathname === `/items/${itemId}`) {
+        return Response.json({
+          status: 'UPDATED',
+          consentExpiresAt: '2030-01-01T00:00:00.000Z',
+        });
+      }
+      if (url.pathname === '/accounts') {
+        return new Response('{}', { status: 400 });
+      }
+      throw new Error(`Unexpected provider request: ${url.pathname}`);
+    };
+
+    const providerStarted = deferred<void>();
+    const pendingSnapshot = deferred<PluggySnapshot>();
+    const dailySnapshot = snapshot(itemId);
+    dailySnapshot.item = {
+      ...dailySnapshot.item!,
+      consentExpiresAt: '2030-01-01T00:00:00.000Z',
+    };
+    const dailySync = syncProviderConnection(userId, async () => {
+      providerStarted.resolve();
+      return pendingSnapshot.promise;
+    });
+
+    try {
+      await providerStarted.promise;
+      const previewFailure = await getPluggyProviderPreview(userId).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      assert.ok(previewFailure instanceof Error);
+
+      pendingSnapshot.resolve(dailySnapshot);
+      assert.deepEqual(await dailySync, {
+        status: 'synced',
+        pendingCount: 1,
+      });
+      assert.equal(providerCalls, 0);
+      const state = await getProviderConnection(userId);
+      assert.ok(state.available);
+      assert.notEqual(state.lastSyncedAt, null);
+      assert.equal(state.lastError, null);
+      assert.equal(state.pendingCount, 1);
+    } finally {
+      pendingSnapshot.resolve(dailySnapshot);
+      await Promise.allSettled([dailySync]);
+      globalThis.fetch = originalFetch;
+      envNames.forEach((name, index) => {
+        if (previousEnv[index] === undefined) delete process.env[name];
+        else process.env[name] = previousEnv[index];
+      });
     }
   });
 });

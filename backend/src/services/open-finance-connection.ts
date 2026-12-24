@@ -14,10 +14,10 @@ import {
   type ProviderConnectionVersion,
   providerFailureOf,
   ProviderSyncAttemptLostError,
+  providerSyncDisposition,
   recordProviderFailure,
 } from '@/services/open-finance-provider';
 
-const MIN_SYNC_INTERVAL_MS = 60 * 60 * 1000;
 // Re-reads a week so movements posted late or changed by the bank show up.
 const OVERLAP_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -31,31 +31,6 @@ export function shouldSkipProviderSync(
     providerSyncDisposition(lastAttemptAt, lastSyncedAt, lastError, now) !==
     null
   );
-}
-
-function providerSyncDisposition(
-  lastAttemptAt: Date | null | undefined,
-  lastSyncedAt: Date | null | undefined,
-  lastError: string | null | undefined,
-  now: Date,
-): 'fresh' | 'in_progress' | null {
-  if (lastError) return null;
-
-  const attemptIsRecent =
-    lastAttemptAt !== null &&
-    lastAttemptAt !== undefined &&
-    dayKeyInSaoPaulo(lastAttemptAt) === dayKeyInSaoPaulo(now) &&
-    now.getTime() - lastAttemptAt.getTime() < MIN_SYNC_INTERVAL_MS;
-  const succeededToday =
-    lastAttemptAt !== null &&
-    lastAttemptAt !== undefined &&
-    lastSyncedAt !== null &&
-    lastSyncedAt !== undefined &&
-    lastAttemptAt.getTime() === lastSyncedAt.getTime() &&
-    dayKeyInSaoPaulo(lastSyncedAt) === dayKeyInSaoPaulo(now);
-
-  if (succeededToday) return 'fresh';
-  return attemptIsRecent ? 'in_progress' : null;
 }
 
 function configuredItemId(userId: string) {

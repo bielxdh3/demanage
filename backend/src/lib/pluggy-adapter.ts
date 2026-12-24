@@ -72,13 +72,16 @@ const NO_BILLS_STATUSES = [400, 403, 404];
 
 function retryDelayMs(response: Response, attempt: number, now: number) {
   const retryAfter = response.headers.get('retry-after');
-  const seconds = Number(retryAfter);
+  const seconds =
+    retryAfter !== null && /^\d+$/.test(retryAfter.trim())
+      ? Number(retryAfter)
+      : Number.NaN;
   const retryDate =
     retryAfter !== null && Number.isNaN(seconds)
       ? Date.parse(retryAfter)
       : Number.NaN;
   const delay =
-    seconds > 0
+    Number.isFinite(seconds)
       ? seconds * 1000
       : Number.isNaN(retryDate)
         ? 1000 * attempt
@@ -373,6 +376,19 @@ export function createPluggyClient(config: PluggyClientConfig) {
     } catch (error) {
       if (error instanceof PluggyRequestCancelledError) throw error;
       item = null;
+    }
+    if (
+      item?.consentExpiresAt &&
+      Date.parse(item.consentExpiresAt) <= Date.parse(item.checkedAt)
+    ) {
+      return {
+        itemId: config.itemId,
+        accounts: [],
+        transactions: [],
+        bills: [],
+        item,
+        billsUnavailable: [],
+      };
     }
     const accounts = await getAccounts(options.shouldContinue);
     const transactions: PluggyAccountRecords<PluggyRecord>[] = [];

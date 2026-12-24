@@ -7,7 +7,7 @@ import {
   notFound,
   serviceUnavailable,
 } from '@/http/errors';
-import { dayKeyOfDate } from '@/lib/civil-date';
+import { dayKeyInSaoPaulo, dayKeyOfDate } from '@/lib/civil-date';
 import {
   type ExistingLedgerRecord,
   normalizePluggyTransaction,
@@ -71,11 +71,39 @@ export class ProviderSyncAttemptLostError extends Error {
 
 const PREVIEW_INVALIDATED_MESSAGE =
   'A conexão foi atualizada durante a prévia. Atualize e tente novamente.';
+const SYNC_IN_PROGRESS_MESSAGE =
+  'A sincronização diária está em andamento. Tente novamente após a conclusão.';
+const MIN_SYNC_INTERVAL_MS = 60 * 60 * 1000;
 
 export type ProviderConnectionVersion = {
   lastAttemptAt: Date | null;
   connectionRevision: number;
 };
+
+export function providerSyncDisposition(
+  lastAttemptAt: Date | null | undefined,
+  lastSyncedAt: Date | null | undefined,
+  lastError: string | null | undefined,
+  now: Date,
+): 'fresh' | 'in_progress' | null {
+  if (lastError) return null;
+
+  const attemptIsRecent =
+    lastAttemptAt !== null &&
+    lastAttemptAt !== undefined &&
+    dayKeyInSaoPaulo(lastAttemptAt) === dayKeyInSaoPaulo(now) &&
+    now.getTime() - lastAttemptAt.getTime() < MIN_SYNC_INTERVAL_MS;
+  const succeededToday =
+    lastAttemptAt !== null &&
+    lastAttemptAt !== undefined &&
+    lastSyncedAt !== null &&
+    lastSyncedAt !== undefined &&
+    lastAttemptAt.getTime() === lastSyncedAt.getTime() &&
+    dayKeyInSaoPaulo(lastSyncedAt) === dayKeyInSaoPaulo(now);
+
+  if (succeededToday) return 'fresh';
+  return attemptIsRecent ? 'in_progress' : null;
+}
 
 export async function isProviderConnectionVersionCurrent(
   userId: string,
@@ -279,6 +307,8 @@ export async function getPluggyProviderPreview(userId: string) {
       userId: true,
       pausedAt: true,
       lastAttemptAt: true,
+      lastSyncedAt: true,
+      lastError: true,
       connectionRevision: true,
     },
   });
@@ -286,6 +316,17 @@ export async function getPluggyProviderPreview(userId: string) {
     throw conflict('Este item já está vinculado a outro usuário');
   }
   if (existingItem?.pausedAt) throw conflict(PAUSED_MESSAGE);
+  if (
+    existingItem &&
+    providerSyncDisposition(
+      existingItem.lastAttemptAt,
+      existingItem.lastSyncedAt,
+      existingItem.lastError,
+      new Date(),
+    ) === 'in_progress'
+  ) {
+    throw conflict(SYNC_IN_PROGRESS_MESSAGE);
+  }
   const expectedVersion = existingItem
     ? {
         lastAttemptAt: existingItem.lastAttemptAt,
