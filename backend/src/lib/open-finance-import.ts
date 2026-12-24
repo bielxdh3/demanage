@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
-import { dayKeyInSaoPaulo, parseDayKey } from '@/lib/civil-date';
+import { chargeOccurrences } from '@/lib/billing/charges';
+import { addDaysToKey, dayKeyInSaoPaulo, parseDayKey } from '@/lib/civil-date';
 
 export {
   createPluggyClient,
@@ -150,11 +151,20 @@ export type ExistingLedgerRecord = {
   date: string;
   frequency: 'unica' | 'mensal' | 'semanal';
   cardId: string | null;
+  dueDay?: number | null;
+  startsAt?: Date | null;
+  endsAt?: Date | null;
+  createdAt?: Date;
   providerImportKey?: string | null;
   providerFingerprint?: string | null;
   receiptRecorded?: boolean;
   receiptAmountsByMonth?: Array<{ month: string; amountCents: number }>;
   splitParts?: Array<{ amountCents: number; cardId: string | null }>;
+  splitVersions?: Array<{
+    effectiveMonth: string;
+    sequence: number;
+    splitParts: Array<{ amountCents: number; cardId: string | null }>;
+  }>;
   isInvoice?: boolean;
   hasPaymentSplits?: boolean;
   archivedAt?: string | null;
@@ -192,6 +202,78 @@ function candidatesOf(
 function hasRealPaymentSplits(record: ExistingLedgerRecord) {
   return (
     record.hasPaymentSplits === true && (record.splitParts?.length ?? 0) > 0
+  );
+}
+
+function recurringExpenseOccursOnDate(
+  record: ExistingLedgerRecord,
+  date: string,
+) {
+  if (record.frequency === 'unica' || !record.createdAt) return false;
+  if (!parseDayKey(date)) return false;
+
+  return (
+    chargeOccurrences(
+      {
+        amount: record.amountCents / 100,
+        cardId: record.cardId,
+        isInvoice: record.isInvoice === true,
+        frequency: record.frequency,
+        dueDay: record.dueDay,
+        startsAt: record.startsAt ?? null,
+        endsAt: record.endsAt ?? null,
+        occurredAt: null,
+        createdAt: record.createdAt,
+      },
+      {
+        periodStartKey: addDaysToKey(date, -1),
+        closingKey: date,
+        includePeriodStart: false,
+      },
+    ) > 0
+  );
+}
+
+function splitPartsForDate(record: ExistingLedgerRecord, date: string) {
+  if (record.frequency === 'unica' || !record.splitVersions?.length) {
+    return record.splitParts ?? [];
+  }
+  const month = date.slice(0, 7);
+  return (
+    record.splitVersions
+      .filter((version) => version.effectiveMonth <= month)
+      .sort(
+        (left, right) =>
+          left.effectiveMonth.localeCompare(right.effectiveMonth) ||
+          left.sequence - right.sequence,
+      )
+      .at(-1)?.splitParts ?? []
+  );
+}
+
+function splitPartMatchesMovement(
+  record: ExistingLedgerRecord,
+  date: string,
+  amountCents: number,
+  accountType: 'BANK' | 'CREDIT',
+  cardId: string | null,
+) {
+  const occurrenceMatches =
+    record.frequency === 'unica'
+      ? record.date.slice(0, 10) === date
+      : recurringExpenseOccursOnDate(record, date);
+  if (!occurrenceMatches) return false;
+
+  const splitParts = splitPartsForDate(record, date);
+  return (
+    splitParts.length > 1 &&
+    splitParts.some(
+      (part) =>
+        part.amountCents === amountCents &&
+        (accountType === 'CREDIT'
+          ? part.cardId === cardId
+          : part.cardId === null),
+    )
   );
 }
 
@@ -330,18 +412,14 @@ export function reconcileProviderTransaction(
       ((record.frequency !== 'unica' &&
         (record.receiptAmountsByMonth?.find(
           ({ month }) => month === date.slice(0, 7),
-        )?.amountCents ??
-          record.amountCents) ===
-          amountCents) ||
-        (record.date.slice(0, 10) === date &&
-          hasRealPaymentSplits(record) &&
-          record.splitParts?.some(
-            (part) =>
-              part.amountCents === amountCents &&
-              (context.accountType === 'CREDIT'
-                ? part.cardId === context.cardId
-                : part.cardId === null),
-          ))),
+        )?.amountCents ?? record.amountCents) === amountCents) ||
+        splitPartMatchesMovement(
+          record,
+          date,
+          amountCents,
+          context.accountType,
+          context.cardId,
+        )),
   );
   if (alreadyCounted.length > 0) {
     return {

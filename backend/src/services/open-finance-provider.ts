@@ -8,6 +8,7 @@ import {
   notFound,
   serviceUnavailable,
 } from '@/http/errors';
+import { parseObligationVersions } from '@/lib/billing/obligation-versions';
 import { dayKeyOfDate } from '@/lib/civil-date';
 import {
   type ExistingLedgerRecord,
@@ -287,12 +288,29 @@ async function loadLedger(
       occurredAt: true,
       cardId: true,
       frequency: true,
+      dueDay: true,
+      startsAt: true,
+      endsAt: true,
+      createdAt: true,
       archivedAt: true,
       voidedAt: true,
       providerImportKey: true,
       providerFingerprint: true,
       isInvoice: true,
       splits: { select: { id: true, amount: true, cardId: true } },
+      obligationVersions: {
+        select: {
+          id: true,
+          expenseId: true,
+          sequence: true,
+          effectiveMonth: true,
+          amount: true,
+          cardId: true,
+          splits: true,
+          createdAt: true,
+        },
+        orderBy: { sequence: 'asc' },
+      },
     },
   });
   const entries = await database.entry.findMany({
@@ -325,6 +343,10 @@ async function loadLedger(
       date: expense.occurredAt ? dayKeyOfDate(expense.occurredAt) : '',
       frequency: expense.frequency,
       cardId: expense.cardId,
+      dueDay: expense.dueDay,
+      startsAt: expense.startsAt,
+      endsAt: expense.endsAt,
+      createdAt: expense.createdAt,
       providerImportKey: expense.providerImportKey,
       providerFingerprint: expense.providerFingerprint,
       // One 100% card row is normal; only multiple rows are a split payment.
@@ -335,6 +357,19 @@ async function loadLedger(
               cardId,
             }))
           : [],
+      splitVersions: parseObligationVersions(expense.obligationVersions).map(
+        ({ effectiveMonth, sequence, splits }) => ({
+          effectiveMonth,
+          sequence,
+          splitParts:
+            splits.length > 1
+              ? splits.map(({ amount, cardId }) => ({
+                  amountCents: Math.round(Number(amount) * 100),
+                  cardId,
+                }))
+              : [],
+        }),
+      ),
       isInvoice: expense.isInvoice,
       hasPaymentSplits: expense.splits.length > 0,
       archivedAt: expense.archivedAt?.toISOString() ?? null,

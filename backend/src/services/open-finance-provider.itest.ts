@@ -335,6 +335,77 @@ test('a manual one-card expense created through the service can be linked to its
   );
 });
 
+test('a recurring PIX split is held in preview and cannot be imported as a new expense', async () => {
+  await withSyntheticOwner(
+    async (owner) => {
+      const card = await prisma.card.create({
+        data: {
+          userId: owner.id,
+          name: 'Cartão recorrente sintético',
+          closingDay: 1,
+        },
+      });
+      const recurring = await createExpense(
+        owner.id,
+        parseCreateExpense({
+          name: 'Despesa mensal dividida',
+          amount: 100,
+          category: 'outro',
+          frequency: 'mensal',
+          startsAt: '2027-01-01',
+          dueDay: 10,
+          splits: [
+            { kind: 'pix', percent: 30 },
+            { kind: 'card', cardId: card.id, percent: 70 },
+          ],
+        }),
+      );
+      const preview = await getPluggyProviderPreview(owner.id);
+      const pixPart = preview.transactions.find(
+        ({ id }) => id === 'recurring-pix-part',
+      );
+      assert.ok(pixPart);
+      assert.equal(pixPart.reconciliation, 'review_recurring');
+      assert.deepEqual(
+        pixPart.candidates.map(({ id, kind, name }) => ({ id, kind, name })),
+        [
+          {
+            id: recurring.id,
+            kind: 'expense',
+            name: 'Despesa mensal dividida',
+          },
+        ],
+      );
+
+      await assert.rejects(
+        importPluggyTransaction(owner.id, {
+          ...confirmation(preview, pixPart),
+          reconciliation: 'new',
+          candidateId: null,
+        }),
+        /Revise a importação/,
+      );
+      assert.equal(
+        await prisma.expense.count({ where: { userId: owner.id } }),
+        1,
+      );
+      assert.equal(
+        await prisma.expense.count({
+          where: { userId: owner.id, providerImportKey: { not: null } },
+        }),
+        0,
+      );
+      assert.equal(
+        await prisma.openFinanceImportAudit.count({
+          where: { userId: owner.id, action: { in: ['imported', 'linked'] } },
+        }),
+        0,
+      );
+    },
+    [movement('recurring-pix-part', 'DEBIT', 30, '2027-01-10')],
+  );
+});
+
 test('equal purchases on separate cards stay importable after the first confirmation', async () => {
   await withSyntheticOwner(
     async (owner) => {

@@ -614,6 +614,7 @@ function posted(
   direction: 'credit' | 'debit',
   amountMagnitude = '100.00',
   transactionId = 'tx-1',
+  date = '2026-12-10',
 ) {
   return normalizeProviderTransaction({
     provider: 'pluggy',
@@ -621,7 +622,7 @@ function posted(
     transactionId,
     direction,
     amountMagnitude,
-    date: '2026-12-10',
+    date,
     currency: 'BRL',
     status: 'POSTED',
   });
@@ -855,6 +856,65 @@ test('a real split is retained only for the payment account that owns its part',
   assert.equal(status('30.00', 'BANK', null), 'review_recurring');
   assert.equal(status('70.00', 'CREDIT', 'card-2'), 'new');
   assert.equal(status('70.00', 'BANK', null), 'new');
+});
+
+test('a recurring split uses the occurrence and allocation effective on the movement date', () => {
+  const monthlySplit = Object.assign(
+    ledger({
+      amountCents: 10_000,
+      date: '',
+      frequency: 'mensal',
+      hasPaymentSplits: true,
+      splitParts: [
+        { amountCents: 3000, cardId: null },
+        { amountCents: 7000, cardId: 'card-1' },
+      ],
+    }),
+    {
+      createdAt: new Date('2026-10-01T12:00:00.000Z'),
+      startsAt: new Date('2026-10-01T12:00:00.000Z'),
+      endsAt: null,
+      dueDay: 10,
+      splitVersions: [
+        {
+          effectiveMonth: '2026-10',
+          sequence: 1,
+          splitParts: [
+            { amountCents: 2000, cardId: null },
+            { amountCents: 8000, cardId: 'card-1' },
+          ],
+        },
+        {
+          effectiveMonth: '2026-12',
+          sequence: 2,
+          splitParts: [
+            { amountCents: 3000, cardId: null },
+            { amountCents: 7000, cardId: 'card-1' },
+          ],
+        },
+      ],
+    },
+  );
+  const status = (
+    date: string,
+    amount: string,
+    accountType: 'BANK' | 'CREDIT',
+    cardId: string | null,
+  ) =>
+    reconcileProviderTransaction(
+      posted('debit', amount, `tx-${date}-${amount}`, date),
+      { accountType, cardId, existing: [monthlySplit] },
+    ).status;
+
+  assert.equal(status('2026-11-10', '20.00', 'BANK', null), 'review_recurring');
+  assert.equal(status('2026-11-10', '30.00', 'BANK', null), 'new');
+  assert.equal(
+    status('2026-11-10', '80.00', 'CREDIT', 'card-1'),
+    'review_recurring',
+  );
+  assert.equal(status('2026-11-10', '80.00', 'CREDIT', 'card-2'), 'new');
+  assert.equal(status('2026-12-10', '30.00', 'BANK', null), 'review_recurring');
+  assert.equal(status('2026-12-09', '30.00', 'BANK', null), 'new');
 });
 
 test('a bank debit equal to a provider bill is held for confirmation', () => {

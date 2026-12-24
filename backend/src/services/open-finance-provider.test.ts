@@ -14,6 +14,16 @@ type LedgerRow = {
   voided: boolean;
   amount: number;
   hasPaymentSplits: boolean;
+  dueDay?: number | null;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  createdAt?: string;
+  splitParts?: Array<{ amountCents: number; cardId: string | null }>;
+  splitVersions?: Array<{
+    effectiveMonth: string;
+    sequence: number;
+    splitParts: Array<{ amountCents: number; cardId: string | null }>;
+  }>;
   providerImportKey?: string | null;
   receipt?: { amount: number; receivedAt: string };
   receiptsByMonth?: Array<{
@@ -76,6 +86,12 @@ function row(
   options: {
     amount?: number;
     hasPaymentSplits?: boolean;
+    dueDay?: number | null;
+    startsAt?: string | null;
+    endsAt?: string | null;
+    createdAt?: string;
+    splitParts?: LedgerRow['splitParts'];
+    splitVersions?: LedgerRow['splitVersions'];
     providerImportKey?: string | null;
     receipt?: { amount: number; receivedAt: string };
     receiptsByMonth?: LedgerRow['receiptsByMonth'];
@@ -89,6 +105,12 @@ function row(
     voided: state === 'voided',
     amount: options.amount ?? 10,
     hasPaymentSplits: options.hasPaymentSplits ?? false,
+    dueDay: options.dueDay,
+    startsAt: options.startsAt,
+    endsAt: options.endsAt,
+    createdAt: options.createdAt,
+    splitParts: options.splitParts,
+    splitVersions: options.splitVersions,
     providerImportKey: options.providerImportKey,
     receipt: options.receipt,
     receiptsByMonth: options.receiptsByMonth,
@@ -126,8 +148,8 @@ function fakeDatabase(rows: LedgerRow[]) {
     const clauses = Array.isArray(where.OR) ? where.OR : [];
     const includesImported = clauses.some(
       (clause) =>
-        (clause as { providerImportKey?: { not?: unknown } })
-          .providerImportKey?.not === null,
+        (clause as { providerImportKey?: { not?: unknown } }).providerImportKey
+          ?.not === null,
     );
     const includesRecurring = clauses.some(
       (clause) =>
@@ -148,10 +170,49 @@ function fakeDatabase(rows: LedgerRow[]) {
       .map((record) => ({
         id: record.id,
         amount: record.amount,
-        occurredAt: new Date('2026-12-10T12:00:00.000Z'),
-        date: new Date('2026-12-10T12:00:00.000Z'),
+        occurredAt:
+          record.kind === 'expense' && record.frequency !== 'unica'
+            ? null
+            : new Date('2026-12-10T12:00:00.000Z'),
+        date:
+          record.kind === 'entry' && record.frequency !== 'unica'
+            ? null
+            : new Date('2026-12-10T12:00:00.000Z'),
         cardId: null,
-        splits: record.hasPaymentSplits ? [{ id: `${record.id}-split` }] : [],
+        dueDay: record.dueDay ?? null,
+        startsAt: record.startsAt ? new Date(record.startsAt) : null,
+        endsAt: record.endsAt ? new Date(record.endsAt) : null,
+        createdAt: new Date(record.createdAt ?? '2026-12-01T12:00:00.000Z'),
+        splits: record.splitParts
+          ? record.splitParts.map(({ amountCents, cardId }, index) => ({
+              id: `${record.id}-split-${index}`,
+              amount: amountCents / 100,
+              cardId,
+            }))
+          : record.hasPaymentSplits
+            ? [
+                {
+                  id: `${record.id}-split`,
+                  amount: record.amount,
+                  cardId: null,
+                },
+              ]
+            : [],
+        obligationVersions: (record.splitVersions ?? []).map((version) => ({
+          id: `${record.id}-version-${version.sequence}`,
+          expenseId: record.id,
+          sequence: version.sequence,
+          effectiveMonth: version.effectiveMonth,
+          amount: record.amount,
+          cardId: null,
+          splits: version.splitParts.map(({ amountCents, cardId }) => ({
+            kind: cardId === null ? 'pix' : 'card',
+            cardId,
+            amount: (amountCents / 100).toFixed(2),
+            percent: String((amountCents / (record.amount * 100)) * 100),
+          })),
+          createdAt: new Date('2026-12-01T12:00:00.000Z'),
+        })),
         receipts: [
           ...(record.receipt
             ? [
@@ -431,6 +492,11 @@ test('provider preview does not suggest split expense totals or parts as exact b
     row('split-expense', 'expense', 'unica', undefined, {
       amount: 100,
       hasPaymentSplits: true,
+      providerImportKey: null,
+      splitParts: [
+        { amountCents: 3000, cardId: null },
+        { amountCents: 7000, cardId: 'card-1' },
+      ],
     }),
   ]);
   const splitSnapshot = snapshot(['full-expense-debit', 'cash-part-debit']);
@@ -451,7 +517,84 @@ test('provider preview does not suggest split expense totals or parts as exact b
     ]),
     [
       ['-100.00', 'new', []],
-      ['-30.00', 'new', []],
+      [
+        '-30.00',
+        'review_recurring',
+        [{ id: 'split-expense', kind: 'expense' }],
+      ],
+    ],
+  );
+});
+
+test('provider preview uses the recurring split version effective on the movement date', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const splitSnapshot = snapshot([
+    'historical-pix-part',
+    'wrong-historical-part',
+    'current-pix-part',
+    'off-schedule-pix-part',
+  ]);
+  const [historical, wrongHistorical, current, offSchedule] =
+    splitSnapshot.transactions[0].records;
+  historical.amount = 20;
+  historical.date = '2026-11-10';
+  wrongHistorical.amount = 30;
+  wrongHistorical.date = '2026-11-10';
+  current.amount = 30;
+  current.date = '2026-12-10';
+  offSchedule.amount = 30;
+  offSchedule.date = '2026-12-09';
+
+  const result = await createPreview(
+    'synthetic-user',
+    splitSnapshot,
+    fakeDatabase([
+      row('monthly-split', 'expense', 'mensal', undefined, {
+        amount: 100,
+        hasPaymentSplits: true,
+        providerImportKey: null,
+        dueDay: 10,
+        startsAt: '2026-10-01T12:00:00.000Z',
+        createdAt: '2026-10-01T12:00:00.000Z',
+        splitParts: [
+          { amountCents: 3000, cardId: null },
+          { amountCents: 7000, cardId: 'card-1' },
+        ],
+        splitVersions: [
+          {
+            effectiveMonth: '2026-10',
+            sequence: 1,
+            splitParts: [
+              { amountCents: 2000, cardId: null },
+              { amountCents: 8000, cardId: 'card-1' },
+            ],
+          },
+          {
+            effectiveMonth: '2026-12',
+            sequence: 2,
+            splitParts: [
+              { amountCents: 3000, cardId: null },
+              { amountCents: 7000, cardId: 'card-1' },
+            ],
+          },
+        ],
+      }),
+    ]).database,
+  );
+
+  assert.deepEqual(
+    result.transactions.map(({ id, reconciliation, candidates }) => [
+      id,
+      reconciliation,
+      candidates.map(({ id: candidateId }) => candidateId),
+    ]),
+    [
+      ['historical-pix-part', 'review_recurring', ['monthly-split']],
+      ['wrong-historical-part', 'new', []],
+      ['current-pix-part', 'review_recurring', ['monthly-split']],
+      ['off-schedule-pix-part', 'new', []],
     ],
   );
 });
