@@ -114,11 +114,9 @@ export function OpenFinanceConnectionCard() {
           {error}
         </p>
       ) : null}
-      {progressLabel ? (
-        <p role='status' className='sr-only'>
-          {progressLabel}
-        </p>
-      ) : null}
+      <p role='status' className='sr-only'>
+        {progressLabel}
+      </p>
       <div aria-busy={busy} className='flex flex-col gap-2 sm:flex-row'>
         <Button
           type='button'
