@@ -10,12 +10,12 @@ import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
 import { setReceiptState } from '@/services/entries';
 import { parseCreateExpense } from '@/services/expense-input';
 import { createExpense, payExpense } from '@/services/expenses';
+import { syncProviderConnection } from '@/services/open-finance-connection';
 import {
   getPluggyProviderPreview,
   importPluggyTransaction,
   mapPluggyAccountToCard,
 } from '@/services/open-finance-provider';
-import { syncProviderConnection } from '@/services/open-finance-connection';
 import { updateProfile } from '@/services/profile';
 
 function movement(
