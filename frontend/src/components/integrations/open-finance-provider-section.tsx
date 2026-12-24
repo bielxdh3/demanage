@@ -200,14 +200,15 @@ export function OpenFinanceProviderSection() {
       ) : null}
       <p role='status' className='text-sm text-emerald-400'>
         {notice}
+        {preview?.consentExpired ? (
+          <span className='block text-amber-400'>
+            A autorização do banco venceu, então nada foi consultado. Renove no
+            Meu Pluggy e revise de novo.
+          </span>
+        ) : null}
       </p>
 
-      {preview?.consentExpired ? (
-        <p role='status' className='text-sm text-amber-400'>
-          A autorização do banco venceu, então nada foi consultado. Renove no
-          Meu Pluggy e revise de novo.
-        </p>
-      ) : preview && summary ? (
+      {preview && !preview.consentExpired && summary ? (
         <>
           <p className='text-sm text-muted-foreground'>
             Última consulta:{' '}

@@ -540,10 +540,12 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
       'the two identical purchases have distinct accessible confirmation names',
     );
 
+    // A live region only announces reliably if it exists before its text does.
+    const liveRegion = dom.querySelector('section [role="status"]')!;
     consentExpired = true;
     await click('Revisar importação');
     const expired = dom.querySelector('section')?.textContent ?? '';
-    assert.match(expired, /autorização do banco venceu/);
+    assert.match(liveRegion.textContent ?? '', /autorização do banco venceu/);
     assert.doesNotMatch(expired, /não devolveu movimentações|Última consulta/);
   } finally {
     await act(async () => {
