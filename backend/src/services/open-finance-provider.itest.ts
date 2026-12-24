@@ -595,7 +595,7 @@ test('a confirmed historical salary credit stays held after a salary increase', 
       const salary = await prisma.entry.create({
         data: {
           userId: owner.id,
-          name: 'Salário sintético',
+          name: 'Salário',
           type: 'salario',
           frequency: 'mensal',
           receiveDay: 5,
