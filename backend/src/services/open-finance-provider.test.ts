@@ -20,6 +20,7 @@ type LedgerRow = {
   createdAt?: string;
   splitParts?: Array<{ amountCents: number; cardId: string | null }>;
   splitVersions?: Array<{
+      cardId?: string;
     effectiveMonth: string;
     sequence: number;
     amount?: number;
@@ -227,7 +228,7 @@ function fakeDatabase(
           sequence: version.sequence,
           effectiveMonth: version.effectiveMonth,
           amount: version.amount ?? record.amount,
-          cardId: null,
+          cardId: version.cardId ?? null,
           splits: version.splitParts.map(({ amountCents, cardId }) => ({
             kind: cardId === null ? 'pix' : 'card',
             cardId,
@@ -818,6 +819,75 @@ test('provider preview retains a historical full card allocation on its card', a
               sequence: 1,
               amount: 100,
               splitParts: [{ amountCents: 10_000, cardId: 'card-1' }],
+            },
+            {
+              effectiveMonth: '2026-12',
+              sequence: 2,
+              amount: 120,
+              splitParts: [{ amountCents: 12_000, cardId: 'card-1' }],
+            },
+          ],
+        }),
+      ],
+      {
+        'synthetic-account': 'card-1',
+        'synthetic-other-account': 'card-2',
+      },
+    ).database,
+  );
+
+  assert.deepEqual(
+    result.transactions.map(({ id, reconciliation }) => [id, reconciliation]),
+    [
+      ['historical-card-charge', 'review_recurring'],
+      ['same-amount-on-another-card', 'new'],
+    ],
+  );
+});
+
+test('provider preview retains a historical legacy card version without split rows', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const cardSnapshot = snapshot(
+    ['historical-card-charge', 'same-amount-on-another-card'],
+    'CREDIT',
+  );
+  for (const record of cardSnapshot.transactions[0].records) {
+    record.amount = 100;
+    record.date = '2026-11-10';
+  }
+  cardSnapshot.accounts.push({ id: 'synthetic-other-account', type: 'CREDIT' });
+  const [historicalCardCharge, sameAmountOnAnotherCard] =
+    cardSnapshot.transactions[0].records;
+  cardSnapshot.transactions = [
+    { accountId: 'synthetic-account', records: [historicalCardCharge] },
+    {
+      accountId: 'synthetic-other-account',
+      records: [sameAmountOnAnotherCard],
+    },
+  ];
+
+  const result = await createPreview(
+    'synthetic-user',
+    cardSnapshot,
+    fakeDatabase(
+      [
+        row('monthly-subscription', 'expense', 'mensal', undefined, {
+          amount: 120,
+          hasPaymentSplits: true,
+          providerImportKey: null,
+          dueDay: 10,
+          startsAt: '2026-10-01T12:00:00.000Z',
+          createdAt: '2026-10-01T12:00:00.000Z',
+          splitParts: [{ amountCents: 12_000, cardId: 'card-1' }],
+          splitVersions: [
+            {
+              effectiveMonth: '2026-10',
+              sequence: 1,
+              amount: 100,
+              cardId: 'card-1',
+              splitParts: [],
             },
             {
               effectiveMonth: '2026-12',

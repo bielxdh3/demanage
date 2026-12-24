@@ -384,16 +384,18 @@ async function loadLedger(
             }))
           : [],
       splitVersions: parseObligationVersions(expense.obligationVersions).map(
-        ({ effectiveMonth, sequence, splits }) => ({
+        ({ effectiveMonth, sequence, amount, cardId, splits }) => ({
           effectiveMonth,
           sequence,
-          splitParts:
-            splits.length > 0
-              ? splits.map(({ amount, cardId }) => ({
-                  amountCents: Math.round(Number(amount) * 100),
-                  cardId,
-                }))
-              : [],
+          // As in billing, a version without split rows charges its whole
+          // amount to its card (or to cash when it has none).
+          splitParts: (splits.length > 0
+            ? splits
+            : [{ amount, cardId }]
+          ).map((part) => ({
+            amountCents: Math.round(Number(part.amount) * 100),
+            cardId: part.cardId,
+          })),
         }),
       ),
       payments: expense.payments.map(({ month, amount, paidAt }) => ({
