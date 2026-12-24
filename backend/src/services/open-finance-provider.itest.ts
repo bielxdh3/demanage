@@ -803,7 +803,7 @@ test('a salary credit received outside its competence stays held after a salary 
           reconciliation: 'new',
           candidateId: null,
         }),
-        /Conciliação mudou/,
+        /A conciliação mudou/,
       );
       assert.equal(
         await prisma.entry.count({ where: { userId: owner.id } }),
