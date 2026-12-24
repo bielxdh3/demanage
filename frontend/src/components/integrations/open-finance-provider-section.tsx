@@ -258,6 +258,15 @@ export function OpenFinanceProviderSection() {
               {preview.transactions.map((row) => {
                 const view = getProviderRowView(row.reconciliation);
                 const [year, month, day] = row.date.split('-');
+                const sourceAccount = preview.accounts.find(
+                  ({ id }) => id === row.accountId,
+                );
+                const sourceAccountLabel = `Conta de origem: ${sourceAccount?.name ?? 'Conta sem nome'}`;
+                const creditPurchase =
+                  sourceAccount?.type === 'CREDIT' && Number(row.amount) < 0;
+                const destinationCardLabel = creditPurchase
+                  ? `Cartão de destino no deManage: ${cards.find(({ id }) => id === sourceAccount?.cardId)?.name ?? 'Nenhum cartão vinculado'}`
+                  : null;
                 const linking = row.reconciliation === 'review_match';
                 const pendingReceipt =
                   row.reconciliation === 'review_pending_receipt';
@@ -283,6 +292,14 @@ export function OpenFinanceProviderSection() {
                           row.currencyCode,
                         )}
                       </p>
+                      <p className='break-words text-xs text-muted-foreground'>
+                        {sourceAccountLabel}
+                      </p>
+                      {destinationCardLabel ? (
+                        <p className='break-words text-xs text-muted-foreground'>
+                          {destinationCardLabel}
+                        </p>
+                      ) : null}
                       <p className='text-xs text-muted-foreground'>
                         {view.label}
                       </p>
@@ -314,7 +331,7 @@ export function OpenFinanceProviderSection() {
                         variant='outline'
                         className='min-h-11 w-full sm:w-auto'
                         disabled={busy !== null}
-                        aria-label={`${view.action}: ${row.description}, ${day}/${month}${targetText ? `, ${targetText}` : ''}`}
+                        aria-label={`${view.action}: ${row.description}, ${day}/${month}, ${sourceAccountLabel}${destinationCardLabel ? `, ${destinationCardLabel}` : ''}${targetText ? `, ${targetText}` : ''}`}
                         onClick={() =>
                           void run(
                             row.providerImportKey,
@@ -325,10 +342,7 @@ export function OpenFinanceProviderSection() {
                                 // What this button offered; the server refuses if it changed.
                                 reconciliation: row.reconciliation,
                                 candidateId: row.candidates[0]?.id ?? null,
-                                cardId:
-                                  preview.accounts.find(
-                                    ({ id }) => id === row.accountId,
-                                  )?.cardId ?? null,
+                                cardId: sourceAccount?.cardId ?? null,
                               });
                               const ledgerKind =
                                 row.candidates[0]?.kind ??

@@ -8,7 +8,7 @@ import test from 'node:test';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 
-test('row confirmations reuse the reviewed snapshot and invalidate changed ledger domains', async () => {
+test('row confirmations reuse the reviewed snapshot, distinguish equal card purchases, and invalidate changed ledger domains', async () => {
   const browser = new Window({ url: 'http://localhost:5180/' });
   const dom = browser.document as unknown as Document;
   const globals = {
@@ -34,6 +34,7 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
   let previewFails = false;
   let importFails = false;
   let previewCurrencyCode: string | null = 'USD';
+  let showEqualCreditPurchases = false;
   let writes = 0;
   let sent: unknown;
   const previewRefreshes: boolean[] = [];
@@ -48,6 +49,29 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
     });
     if (config.url === '/open-finance/provider')
       return reply({ available: true });
+    if (config.url === '/cards')
+      return reply([
+        {
+          id: 'card-1',
+          name: 'Visa Azul',
+          limit: null,
+          closingDay: null,
+          expiresAt: null,
+          lastInvoicedOn: null,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          committed: 0,
+        },
+        {
+          id: 'card-2',
+          name: 'Mastercard Viagem',
+          limit: null,
+          closingDay: null,
+          expiresAt: null,
+          lastInvoicedOn: null,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          committed: 0,
+        },
+      ]);
     if (config.url === '/open-finance/provider/import') {
       if (importFails) throw new Error('rejected');
       writes += 1;
@@ -74,8 +98,54 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
             currencyCode: previewCurrencyCode,
             cardId: null,
           },
+          ...(showEqualCreditPurchases
+            ? [
+                {
+                  id: 'credit-account-1',
+                  type: 'CREDIT',
+                  name: 'Conta Banco Azul',
+                  balance: 0,
+                  currencyCode: previewCurrencyCode,
+                  cardId: 'card-1',
+                },
+                {
+                  id: 'credit-account-2',
+                  type: 'CREDIT',
+                  name: 'Conta Banco Viagem',
+                  balance: 0,
+                  currencyCode: previewCurrencyCode,
+                  cardId: 'card-2',
+                },
+              ]
+            : []),
         ],
         transactions: [
+          ...(showEqualCreditPurchases
+            ? [
+                {
+                  accountId: 'credit-account-1',
+                  date: '2026-12-19',
+                  description: 'Same purchase',
+                  amount: '-55.00',
+                  currencyCode: previewCurrencyCode,
+                  providerImportKey: 'key-credit-1',
+                  fingerprint: 'print-credit-1',
+                  reconciliation: 'new',
+                  candidates: [],
+                },
+                {
+                  accountId: 'credit-account-2',
+                  date: '2026-12-19',
+                  description: 'Same purchase',
+                  amount: '-55.00',
+                  currencyCode: previewCurrencyCode,
+                  providerImportKey: 'key-credit-2',
+                  fingerprint: 'print-credit-2',
+                  reconciliation: 'new',
+                  candidates: [],
+                },
+              ]
+            : []),
           {
             accountId: 'account-1',
             date: '2026-12-19',
@@ -352,6 +422,55 @@ test('row confirmations reuse the reviewed snapshot and invalidate changed ledge
       dom.activeElement,
       button('Revisar importação'),
       'focus moves to the persistent refresh action after the last actionable row',
+    );
+
+    showEqualCreditPurchases = true;
+    previewCurrencyCode = 'BRL';
+    const reviewButton = [...dom.querySelectorAll('button')].find((item) =>
+      item.textContent?.startsWith('Revisar'),
+    );
+    assert.ok(reviewButton);
+    await act(async () => {
+      reviewButton.click();
+    });
+    await settle();
+    const equalCreditRows = [...dom.querySelectorAll('li')].filter((item) =>
+      item.textContent?.includes('Same purchase'),
+    );
+    assert.equal(equalCreditRows.length, 2);
+    assert.ok(
+      equalCreditRows.every(
+        (item) =>
+          item.textContent?.includes('19/12/2026') &&
+          item.textContent.includes('55,00'),
+      ),
+      'both purchases have the same date and amount',
+    );
+    assert.match(
+      equalCreditRows[0]?.textContent ?? '',
+      /Conta de origem: Conta Banco Azul.*Cart.o de destino: Visa Azul/s,
+    );
+    assert.match(
+      equalCreditRows[1]?.textContent ?? '',
+      /Conta de origem: Conta Banco Viagem.*Cart.o de destino: Mastercard Viagem/s,
+    );
+    const duplicatePurchaseActions = equalCreditRows.map((item) =>
+      item.querySelector('button')?.getAttribute('aria-label'),
+    );
+    assert.ok(duplicatePurchaseActions[0]);
+    assert.ok(duplicatePurchaseActions[1]);
+    assert.match(
+      duplicatePurchaseActions[0] ?? '',
+      /Conta Banco Azul.*Visa Azul/,
+    );
+    assert.match(
+      duplicatePurchaseActions[1] ?? '',
+      /Conta Banco Viagem.*Mastercard Viagem/,
+    );
+    assert.notEqual(
+      duplicatePurchaseActions[0],
+      duplicatePurchaseActions[1],
+      'the two identical purchases have distinct accessible confirmation names',
     );
   } finally {
     await act(async () => {
