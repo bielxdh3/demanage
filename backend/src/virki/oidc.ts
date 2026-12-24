@@ -245,6 +245,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
       ...(idpHint ? { idp_hint: idpHint } : {}),
+      ...(mode === 'signup' ? { prompt: 'login' } : {}),
     });
     return { state, authorizationUrl: authorizationUrl.href };
   }

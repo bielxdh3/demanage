@@ -34,6 +34,17 @@ origem HTTPS canônica da API e a URI exata de callback. Habilite a conexão e
 conceda acesso ao usuário no Virki. O deManage usa Authorization Code com PKCE
 S256, `client_secret_basic` e os escopos `openid profile email`.
 
+Para permitir cadastro de pessoas sem conta ou concessão no Virki, a conexão
+OIDC do deManage no Hub precisa ter o opt-in `allowGoogleSignup` habilitado por
+um ADMIN. A opção vem desligada por padrão. Uma pessoa que já tem conta e
+concessão para essa conexão não depende desse opt-in para entrar. Para uma
+conta Google já vinculada, mas ainda sem concessão, ou para uma identidade
+Google nova, o opt-in permite conceder acesso somente à conexão do deManage.
+O suporte está no código do Virki ligado ao [PR #226](https://github.com/bielxdh3/Virki/pull/226);
+em 24/12/2026 ainda não há uma versão publicada que inclua `allowGoogleSignup`.
+Até existir uma versão com esse suporte, o cadastro de pessoas novas não pode
+ser habilitado em uma instalação publicada do Virki.
+
 Com as quatro variáveis OIDC completas e `VIRKI_GOOGLE_HINT=true`, a tela de
 login mostra **Entrar com Google (via Virki)**. Esse botão inicia o login e
 acrescenta `idp_hint=google` à solicitação de autorização. **Entrar com Virki**
@@ -42,9 +53,11 @@ conta nova.
 
 Quando `VIRKI_AUTO_SIGNUP=true` também está definido, a tela **Criar conta**
 mostra **Cadastrar com Google (via Virki)**. Esse botão inicia um estado OIDC
-próprio de cadastro. O `idp_hint=google` só pede ao Virki que escolha o Google;
-ele não comprova qual provedor autenticou a sessão. Para criar a conta, o ID
-token validado pelo deManage precisa conter a claim assinada
+próprio de cadastro e envia `idp_hint=google` com `prompt=login`, pedindo ao
+Virki uma autenticação nova e indicando o Google, inclusive quando já existe
+uma sessão central iniciada por senha. A pessoa precisa concluir a autenticação
+com Google; o hint e o prompt não comprovam qual provedor autenticou a sessão.
+Para criar a conta, o ID token validado pelo deManage precisa conter a claim assinada
 `virki_idp: "google"`, um e-mail verificado e um endereço ainda não cadastrado.
 O callback grava o par validado `iss` + `sub` e entra na conta criada sem senha
 local. Se o Google estiver desligado no Virki, o hint não for reconhecido ou a

@@ -472,6 +472,56 @@ test('creates an account only from the explicit signup flow with a signed Google
   assert.equal(userStore.users[0]?.virkiSubject, 'new-virki-subject');
 });
 
+test('requests Google reauthentication when signup starts with an existing password session', async () => {
+  const { issuer, service, userStore } = setup([], config, true);
+  const passwordSession = await startSignup(service);
+  const passwordSessionAuthorization = new URL(
+    passwordSession.authorizationUrl,
+  );
+
+  assert.equal(
+    passwordSessionAuthorization.searchParams.get('idp_hint'),
+    'google',
+  );
+  assert.equal(
+    passwordSessionAuthorization.searchParams.get('prompt'),
+    'login',
+  );
+
+  issuer.issueCode(passwordSession.authorizationUrl, 'password-session-code', {
+    sub: 'password-session-subject',
+    email: 'new-user@example.test',
+    email_verified: true,
+    virki_idp: 'password',
+  });
+  const passwordSessionResult = await service.completeCallback(
+    callbackFor(passwordSession.state, 'password-session-code'),
+    passwordSession.binding,
+  );
+
+  assert.deepEqual(passwordSessionResult, { kind: 'signup-rejected' });
+  assert.equal(userStore.createdAccounts.length, 0);
+
+  const googleReauthentication = await startSignup(service);
+  issuer.issueCode(
+    googleReauthentication.authorizationUrl,
+    'google-reauthentication-code',
+    {
+      sub: 'google-reauthenticated-subject',
+      email: 'new-user@example.test',
+      email_verified: true,
+      virki_idp: 'google',
+    },
+  );
+  const googleResult = await service.completeCallback(
+    callbackFor(googleReauthentication.state, 'google-reauthentication-code'),
+    googleReauthentication.binding,
+  );
+
+  assert.equal(googleResult.kind, 'login');
+  assert.equal(userStore.createdAccounts.length, 1);
+});
+
 test('does not create an account when a new Virki subject has no verified email', async () => {
   for (const claims of [
     { email: 'nova@example.test', email_verified: false },
