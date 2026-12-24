@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { normalizeProviderTransaction } from '@/lib/open-finance-import';
+import { createPluggyClient, PluggyApiError } from '@/lib/pluggy-adapter';
 import { prisma } from '@/lib/prisma';
 
 type LedgerRow = {
@@ -273,6 +274,73 @@ test('a sync without consent metadata keeps the last verified time and movements
   assert.equal(state.itemStatus, 'UPDATED');
   assert.equal(state.consentExpiresAt, consentExpiresAt);
   assert.equal(state.consentCheckedAt, consentCheckedAt);
+});
+
+test('partial item metadata preserves the known expiry for a later check', async () => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  let currentTime = Date.now();
+  const consentExpiresAt = new Date(currentTime + 60_000);
+  const fake = fakeDatabase([], {
+    userId: 'synthetic-user',
+    providerItemId: 'synthetic-item',
+    consentExpiresAt,
+  });
+  const partialSnapshot = snapshot([]);
+  partialSnapshot.item = {
+    status: 'UPDATED',
+    lastUpdatedAt: null,
+    consentExpiresAt: null,
+    checkedAt: new Date(currentTime).toISOString(),
+  };
+
+  await createPreview('synthetic-user', partialSnapshot, fake.database);
+
+  const storedConsentExpiresAt = fake.providerItem()?.consentExpiresAt;
+  assert.ok(storedConsentExpiresAt instanceof Date);
+  assert.equal(storedConsentExpiresAt.getTime(), consentExpiresAt.getTime());
+
+  const knownConsentExpiresAt = storedConsentExpiresAt.toISOString();
+  for (const nextMetadata of ['partial', 'unavailable'] as const) {
+    currentTime = consentExpiresAt.getTime() - 1;
+    let metadataRequests = 0;
+    let financialRequests = 0;
+    const client = createPluggyClient({
+      clientId: 'synthetic-client',
+      clientSecret: 'synthetic-secret',
+      itemId: 'synthetic-item',
+      now: () => currentTime,
+      sleep: async () => {},
+      fetcher: async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path === '/auth') {
+          return Response.json({ apiKey: 'synthetic-api-key' });
+        }
+        if (path === '/items/synthetic-item') {
+          metadataRequests += 1;
+          if (metadataRequests > 1 && nextMetadata === 'unavailable') {
+            return new Response('{}', { status: 503 });
+          }
+          return Response.json({ status: 'UPDATED' });
+        }
+        if (path === '/accounts') {
+          financialRequests += 1;
+          return Response.json({ totalPages: 0, results: [] });
+        }
+        throw new Error(`Unexpected provider request: ${path}`);
+      },
+    });
+
+    await client.getSnapshot({ knownConsentExpiresAt });
+    currentTime = consentExpiresAt.getTime() + 1;
+
+    await assert.rejects(
+      client.getSnapshot({ knownConsentExpiresAt }),
+      PluggyApiError,
+    );
+    assert.equal(financialRequests, 1);
+  }
 });
 
 test('an expired consent check preserves the last financial sync and pending state', async () => {

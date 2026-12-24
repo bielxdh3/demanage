@@ -496,9 +496,13 @@ export async function createPluggyProviderPreview(
         ...(snapshot.item
           ? {
               itemStatus: snapshot.item.status,
-              consentExpiresAt: snapshot.item.consentExpiresAt
-                ? new Date(snapshot.item.consentExpiresAt)
-                : null,
+              ...(snapshot.item.consentExpiresAt
+                ? {
+                    consentExpiresAt: new Date(
+                      snapshot.item.consentExpiresAt,
+                    ),
+                  }
+                : {}),
               consentCheckedAt: new Date(snapshot.item.checkedAt),
             }
           : {}),
