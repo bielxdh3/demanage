@@ -37,6 +37,9 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
   let previewCurrencyCode: string | null = 'USD';
   let showEqualCreditPurchases = false;
   let writes = 0;
+  let gate: Promise<void> | null = null;
+  let cardFails = false;
+  let consentExpired = false;
   let sent: unknown;
   const previewRefreshes: boolean[] = [];
   const importedKeys = new Set<string>();
@@ -48,6 +51,8 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
       statusText: 'OK',
       headers: {},
     });
+    if (config.method !== 'get' || config.url?.endsWith('/preview')) await gate;
+    if (cardFails && config.method === 'put') throw new Error('rejected');
     if (config.url === '/open-finance/provider')
       return reply({ available: true });
     if (config.url === '/cards')
@@ -88,6 +93,13 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
         (config.params as { refresh?: unknown } | undefined)?.refresh === true,
       );
       if (previewFails) throw new Error('bank offline');
+      if (consentExpired)
+        return reply({
+          syncedAt: '2026-12-21T12:00:00.000Z',
+          consentExpired: true,
+          accounts: [],
+          transactions: [],
+        });
       return reply({
         syncedAt: '2026-12-20T12:00:00.000Z',
         accounts: [
@@ -251,6 +263,29 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
     await settle();
   };
 
+  // happy-dom keeps focus on a button that becomes disabled; browsers drop it.
+  const failWhileBlurred = async (
+    target: HTMLButtonElement | HTMLSelectElement,
+    start: () => void,
+  ) => {
+    let release = () => {};
+    gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await act(async () => {
+      target.focus();
+      start();
+    });
+    assert.equal(target.disabled, true);
+    target.disabled = false;
+    target.blur();
+    target.disabled = true;
+    assert.ok(dom.activeElement !== target);
+    release();
+    gate = null;
+    await settle();
+  };
+
   try {
     await act(async () => {
       root.render(
@@ -262,6 +297,16 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
       );
     });
     await settle();
+    previewFails = true;
+    await failWhileBlurred(button('Revisar importação')!, () =>
+      button('Revisar importação')!.click(),
+    );
+    assert.ok(
+      dom.activeElement === button('Revisar importação'),
+      'focus returns to the review button when the read fails',
+    );
+    previewFails = false;
+    previewRefreshes.length = 0;
     await click('Revisar importação');
     assert.deepEqual(previewRefreshes, [true]);
     assert.equal(
@@ -308,7 +353,12 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
       'a credit is not linked while its entry has no receipt recorded',
     );
     importFails = true;
-    await click('Importar');
+    const failedButton = button('Importar')!;
+    await failWhileBlurred(failedButton, () => failedButton.click());
+    assert.ok(
+      dom.activeElement === failedButton,
+      'focus returns to the row button when its action fails',
+    );
     const failed = dom.querySelector('[role="alert"]');
     assert.ok(failed);
     assert.ok(
@@ -388,9 +438,8 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
       undefined,
       'stale row must not stay actionable',
     );
-    assert.equal(
-      dom.activeElement,
-      button('Revisar importação'),
+    assert.ok(
+      dom.activeElement === button('Revisar importação'),
       'focus moves to the persistent refresh action when the updated list is unavailable',
     );
     assert.equal(
@@ -424,9 +473,8 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
     importedKeys.clear();
     await click('Revisar importação');
     await clickInRow('Reembolso ficticio', 'Importar');
-    assert.equal(
-      dom.activeElement,
-      button('Revisar importação'),
+    assert.ok(
+      dom.activeElement === button('Revisar importação'),
       'focus moves to the persistent refresh action after the last actionable row',
     );
 
@@ -440,6 +488,19 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
       reviewButton.click();
     });
     await settle();
+    const select = dom.querySelector('select')!;
+    cardFails = true;
+    await failWhileBlurred(select, () => {
+      select.value = 'card-2';
+      select.dispatchEvent(
+        new browser.Event('change', { bubbles: true }) as unknown as Event,
+      );
+    });
+    assert.ok(
+      dom.activeElement === select,
+      'focus returns to the card select when linking fails',
+    );
+
     const equalCreditRows = [...dom.querySelectorAll('li')].filter((item) =>
       item.textContent?.includes('Same purchase'),
     );
@@ -478,6 +539,14 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
       duplicatePurchaseActions[1],
       'the two identical purchases have distinct accessible confirmation names',
     );
+
+    // A live region only announces reliably if it exists before its text does.
+    const liveRegion = dom.querySelector('section [role="status"]')!;
+    consentExpired = true;
+    await click('Revisar importação');
+    const expired = dom.querySelector('section')?.textContent ?? '';
+    assert.match(liveRegion.textContent ?? '', /autorização do banco venceu/);
+    assert.doesNotMatch(expired, /não devolveu movimentações|Última consulta/);
   } finally {
     await act(async () => {
       root.unmount();

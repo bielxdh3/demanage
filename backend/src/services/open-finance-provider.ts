@@ -1016,6 +1016,8 @@ export async function createPluggyProviderPreview(
     provider: 'pluggy',
     providerItemId: snapshot.itemId,
     syncedAt: syncedAt.toISOString(),
+    // Nothing was read from the bank: the empty lists below mean only that.
+    consentExpired,
     accounts,
     transactions,
     bills: snapshot.bills.map(({ accountId, records }) => ({

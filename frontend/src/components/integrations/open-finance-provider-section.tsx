@@ -16,6 +16,7 @@ import { invalidateDomain, queryKeys } from '@/lib/query-keys';
 
 type Preview = {
   syncedAt: string;
+  consentExpired?: boolean;
   accounts: Array<{
     id: string;
     type: string;
@@ -51,6 +52,7 @@ export function OpenFinanceProviderSection() {
   const reviewButtonRef = useRef<HTMLButtonElement | null>(null);
   const rowActionRefs = useRef(new Map<string, HTMLButtonElement>());
   const focusAfterPreviewRef = useRef<string | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
   // `key` is the action that failed, so a row failure is shown on that row.
   const [error, setError] = useState<{ key: string; message: string } | null>(
     null,
@@ -89,8 +91,17 @@ export function OpenFinanceProviderSection() {
   }
 
   useEffect(() => {
+    if (busy !== null) return;
     const completedKey = focusAfterPreviewRef.current;
-    if (completedKey === null || busy !== null) return;
+    const trigger = triggerRef.current;
+    triggerRef.current = null;
+    if (completedKey === null) {
+      // Disabling the control dropped its focus; give it back unless it moved.
+      const focused = document.activeElement;
+      if (trigger && (!focused || focused === document.body))
+        (trigger.isConnected ? trigger : reviewButtonRef.current)?.focus();
+      return;
+    }
     if (!preview) {
       reviewButtonRef.current?.focus();
       focusAfterPreviewRef.current = null;
@@ -112,6 +123,7 @@ export function OpenFinanceProviderSection() {
     refresh = false,
     focusAfterPreview = false,
   ) {
+    triggerRef.current = document.activeElement as HTMLElement | null;
     setBusy(key);
     setError(null);
     setNotice(null);
@@ -188,9 +200,15 @@ export function OpenFinanceProviderSection() {
       ) : null}
       <p role='status' className='text-sm text-emerald-400'>
         {notice}
+        {preview?.consentExpired ? (
+          <span className='block text-amber-400'>
+            A autorização do banco venceu, então nada foi consultado. Renove no
+            Meu Pluggy e revise de novo.
+          </span>
+        ) : null}
       </p>
 
-      {preview && summary ? (
+      {preview && !preview.consentExpired && summary ? (
         <>
           <p className='text-sm text-muted-foreground'>
             Última consulta:{' '}
