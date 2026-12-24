@@ -304,10 +304,15 @@ export async function syncProviderConnection(
         ).length;
     return { status: 'synced' as const, pendingCount };
   } catch (error) {
-    if (
-      error instanceof ProviderSyncAttemptLostError ||
-      error instanceof PluggyRequestCancelledError
-    ) {
+    if (error instanceof ProviderSyncAttemptLostError) {
+      return { status: 'fresh' as const };
+    }
+    if (error instanceof PluggyRequestCancelledError) {
+      await releaseProviderSyncReservation(
+        userId,
+        providerItemId,
+        expectedVersion,
+      );
       return { status: 'fresh' as const };
     }
     const failureRecord = await recordProviderFailure(

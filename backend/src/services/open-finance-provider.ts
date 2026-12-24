@@ -70,7 +70,7 @@ export class ProviderSyncAttemptLostError extends Error {
 }
 
 const PREVIEW_INVALIDATED_MESSAGE =
-  'A conexão foi atualizada durante a prévia. Atualize e tente novamente.';
+  'A conexão foi alterada ou a autorização venceu durante a prévia. Atualize e tente novamente.';
 const SYNC_IN_PROGRESS_MESSAGE =
   'A sincronização diária está em andamento. Tente novamente após a conclusão.';
 const MIN_SYNC_INTERVAL_MS = 60 * 60 * 1000;

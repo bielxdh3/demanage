@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createPluggyClient, PluggyApiError } from '@/lib/pluggy-adapter';
+import {
+  createPluggyClient,
+  PluggyApiError,
+  PluggyRequestCancelledError,
+} from '@/lib/pluggy-adapter';
 
 type Reply = {
   status?: number;
@@ -263,6 +267,43 @@ test('a consent expiring during metadata retries blocks the financial fallback',
     '/items/synthetic-item',
     '/items/synthetic-item',
     '/items/synthetic-item',
+  ]);
+});
+
+test('a financial retry stops when consent expires during provider backoff', async () => {
+  let currentTime = Date.parse('2026-12-24T11:59:59.000Z');
+  const provider = fakeProvider(
+    {
+      '/items/synthetic-item': [
+        {
+          body: {
+            status: 'UPDATED',
+            consentExpiresAt: '2026-12-24T12:00:00.000Z',
+          },
+        },
+      ],
+      '/accounts': [
+        { status: 429, headers: { 'retry-after': '1' } },
+        accounts,
+      ],
+      '/v2/transactions': [noTransactions],
+      '/bills': [{ body: { totalPages: 0, results: [] } }],
+    },
+    undefined,
+    () => currentTime,
+    (ms) => {
+      currentTime += ms;
+    },
+  );
+
+  await assert.rejects(
+    provider.client.getSnapshot({ shouldContinue: () => true }),
+    PluggyRequestCancelledError,
+  );
+  assert.deepEqual(provider.waits, [1000]);
+  assert.deepEqual(provider.calls, [
+    '/items/synthetic-item',
+    '/accounts?itemId=synthetic-item&page=1&pageSize=500',
   ]);
 });
 

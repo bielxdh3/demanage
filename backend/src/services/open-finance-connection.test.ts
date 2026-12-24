@@ -623,6 +623,89 @@ test('a transient provider failure stays retryable when its status cannot be rec
   }
 });
 
+test('a cancelled provider read releases its reservation without moving the cursor', async () => {
+  type Item = {
+    userId: string;
+    providerItemId: string;
+    pausedAt: Date | null;
+    connectionRevision: number;
+    lastAttemptAt: Date | null;
+    lastSyncedAt: Date | null;
+    lastError: string | null;
+    consentCheckCompletedAt: Date | null;
+  };
+  type ItemDelegate = {
+    findUnique: (args: unknown) => Promise<Item>;
+    updateMany: (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) => Promise<{ count: number }>;
+  };
+
+  const userId = 'synthetic-user';
+  const itemId = 'synthetic-item';
+  const lastSyncedAt = new Date('2026-12-20T12:00:00.000Z');
+  let item: Item = {
+    userId,
+    providerItemId: itemId,
+    pausedAt: null,
+    connectionRevision: 0,
+    lastAttemptAt: lastSyncedAt,
+    lastSyncedAt,
+    lastError: null,
+    consentCheckCompletedAt: null,
+  };
+  const delegate = prisma.openFinanceProviderItem as unknown as ItemDelegate;
+  const originalFindUnique = delegate.findUnique;
+  const originalUpdateMany = delegate.updateMany;
+  const envNames = [
+    'OPEN_FINANCE_ENABLED',
+    'OPEN_FINANCE_USER_ID',
+    'PLUGGY_ITEM_ID',
+  ];
+  const previousEnv = envNames.map((name) => process.env[name]);
+  process.env.OPEN_FINANCE_ENABLED = 'true';
+  process.env.OPEN_FINANCE_USER_ID = userId;
+  process.env.PLUGGY_ITEM_ID = itemId;
+  delegate.findUnique = async () => item;
+  delegate.updateMany = async ({ where, data }) => {
+    const expectedAttemptAt = where.lastAttemptAt;
+    const attemptMatches =
+      expectedAttemptAt instanceof Date &&
+      item.lastAttemptAt?.getTime() === expectedAttemptAt.getTime();
+    if (
+      where.providerItemId !== itemId ||
+      where.userId !== userId ||
+      where.pausedAt !== null ||
+      where.connectionRevision !== item.connectionRevision ||
+      !attemptMatches
+    ) {
+      return { count: 0 };
+    }
+    item = { ...item, ...data } as Item;
+    return { count: 1 };
+  };
+
+  try {
+    assert.deepEqual(
+      await syncProviderConnection(userId, async () => {
+        throw new PluggyRequestCancelledError();
+      }),
+      { status: 'fresh' },
+    );
+    assert.equal(item.lastAttemptAt, null);
+    assert.equal(item.lastSyncedAt?.getTime(), lastSyncedAt.getTime());
+    assert.equal(item.lastError, null);
+  } finally {
+    delegate.findUnique = originalFindUnique;
+    delegate.updateMany = originalUpdateMany;
+    envNames.forEach((name, index) => {
+      if (previousEnv[index] === undefined) delete process.env[name];
+      else process.env[name] = previousEnv[index];
+    });
+  }
+});
+
 test('expired consent checks keep the original dateFrom through renewal', async () => {
   type Item = {
     userId: string;

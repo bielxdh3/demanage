@@ -402,7 +402,19 @@ export function createPluggyClient(config: PluggyClientConfig) {
         billsUnavailable: [],
       };
     }
-    const accounts = await getAccounts(options.shouldContinue);
+    const effectiveConsentExpiresAt = item?.consentExpiresAt
+      ? Date.parse(item.consentExpiresAt)
+      : knownConsentExpiresAt;
+    const shouldContinueFinancialRead = async () => {
+      if (options.shouldContinue && !(await options.shouldContinue())) {
+        return false;
+      }
+      return (
+        !Number.isFinite(effectiveConsentExpiresAt) ||
+        effectiveConsentExpiresAt > now()
+      );
+    };
+    const accounts = await getAccounts(shouldContinueFinancialRead);
     const transactions: PluggyAccountRecords<PluggyRecord>[] = [];
     const bills: PluggyAccountRecords<PluggyRecord>[] = [];
     const billsUnavailable: string[] = [];
@@ -413,14 +425,14 @@ export function createPluggyClient(config: PluggyClientConfig) {
         records: await getTransactions(
           account.id,
           options.since,
-          options.shouldContinue,
+          shouldContinueFinancialRead,
         ),
       });
       if (account.type === 'CREDIT') {
         try {
           bills.push({
             accountId: account.id,
-            records: await getBills(account.id, options.shouldContinue),
+            records: await getBills(account.id, shouldContinueFinancialRead),
           });
         } catch (error) {
           if (
@@ -431,6 +443,10 @@ export function createPluggyClient(config: PluggyClientConfig) {
           billsUnavailable.push(account.id);
         }
       }
+    }
+
+    if (!(await shouldContinueFinancialRead())) {
+      throw new PluggyRequestCancelledError();
     }
 
     return {

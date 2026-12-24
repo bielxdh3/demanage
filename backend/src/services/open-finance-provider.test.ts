@@ -809,7 +809,7 @@ test('late previews do not overwrite a newer sync or connection revision', async
     gate.release.resolve();
     await assert.rejects(
       pauseSuccess,
-      /A conexão foi atualizada durante a prévia/,
+      /A conexão foi alterada ou a autorização venceu durante a prévia/,
     );
     assert.deepEqual(item, stateAfterPauseSuccess);
 
@@ -841,7 +841,7 @@ test('late previews do not overwrite a newer sync or connection revision', async
 
     await assert.rejects(
       stoppedPreview,
-      /A conexão foi atualizada durante a prévia/,
+      /A conexão foi alterada ou a autorização venceu durante a prévia/,
     );
     assert.deepEqual(
       providerRequests.filter((path) => path.startsWith('/v2/transactions')),
