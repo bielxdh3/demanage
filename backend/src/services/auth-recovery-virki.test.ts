@@ -14,6 +14,7 @@ test('password recovery removes the linked Virki identity', async () => {
   let written: Record<string, unknown> | undefined;
   const user = {
     id: 'recover-virki',
+    passwordHash: 'existing-local-password-hash',
     sessionVersion: 0,
     recoveryCodeHash: hashRecoveryCode(recoveryCode),
   };
