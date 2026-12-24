@@ -258,7 +258,7 @@ export function LoginPage() {
             Entrar
           </Button>
           <Button type='button' variant='outline' className='w-full'
-            disabled={submitting || virkiStarting || !email.trim() || !password}
+            disabled={submitting || virkiStarting !== null || !email.trim() || !password}
             onClick={() => void handleTrustedDeviceLogin()}>
             Entrar usando dispositivo confiável
           </Button>
