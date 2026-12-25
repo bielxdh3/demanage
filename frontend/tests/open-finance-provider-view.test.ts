@@ -84,3 +84,9 @@ test('focus advances to the next actionable provider row and stops after the las
   assert.equal(getNextProviderActionKey(rows, 'first'), 'last');
   assert.equal(getNextProviderActionKey(rows, 'last'), null);
 });
+
+test('a possible duplicate says so and stays importable on explicit choice', () => {
+  const view = getProviderRowView('review_possible_duplicate');
+  assert.match(view.label, /Possível duplicata/);
+  assert.equal(view.action, 'Importar mesmo assim (é outra movimentação)');
+});

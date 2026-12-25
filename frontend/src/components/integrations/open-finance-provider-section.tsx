@@ -292,8 +292,12 @@ export function OpenFinanceProviderSection() {
                 const linking = row.reconciliation === 'review_match';
                 const pendingReceipt =
                   row.reconciliation === 'review_pending_receipt';
+                const possibleDuplicate =
+                  row.reconciliation === 'review_possible_duplicate';
                 const target =
-                  linking || pendingReceipt ? row.candidates[0] : undefined;
+                  linking || pendingReceipt || possibleDuplicate
+                    ? row.candidates[0]
+                    : undefined;
                 const targetText = target?.name
                   ? `${target.kind === 'expense' ? 'despesa' : 'entrada'} “${target.name}”, de ${target.date?.split('-').reverse().join('/')}`
                   : null;
@@ -329,7 +333,9 @@ export function OpenFinanceProviderSection() {
                         <p className='break-words text-xs text-foreground'>
                           {pendingReceipt
                             ? `Entrada correspondente: ${targetText}`
-                            : `Será vinculado à ${targetText}`}
+                            : possibleDuplicate
+                              ? `Já registrado: ${targetText}`
+                              : `Será vinculado à ${targetText}`}
                         </p>
                       ) : null}
                       {failedRow === row.providerImportKey ? (

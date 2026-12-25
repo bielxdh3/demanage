@@ -93,6 +93,12 @@ function dayKeyOfProviderDate(value: unknown): string {
   if (typeof value !== 'string')
     throw new Error('Pluggy transaction date is invalid');
   if (parseDayKey(value)) return value;
+  // Pluggy sends ISO 8601 UTC. Exactly midnight means a date without a time,
+  // so converting it to São Paulo would move it to the previous day.
+  const dateOnly = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?(?:Z|\+00:00)$/.exec(
+    value,
+  )?.[1];
+  if (dateOnly && parseDayKey(dateOnly)) return dateOnly;
   const date = new Date(value);
   if (Number.isNaN(date.getTime()))
     throw new Error('Pluggy transaction date is invalid');
@@ -183,6 +189,7 @@ export type ReconciliationStatus =
   | 'review'
   | 'review_invoice_payment'
   | 'review_possible_bill'
+  | 'review_possible_duplicate'
   | 'review_match'
   | 'review_changed'
   | 'review_recurring'
@@ -501,6 +508,30 @@ export function reconcileProviderTransaction(
     return {
       status: 'review_recurring',
       candidates: candidatesOf(alreadyCounted),
+    };
+  }
+  // The provider can reissue item, account or transaction ids, which makes an
+  // imported movement look new. It may also be a second equal purchase, so the
+  // user decides and can still import it.
+  const sameAsImported = context.existing
+    .filter(
+      (record) =>
+        record.providerImportKey &&
+        record.providerImportKey !== transaction.providerImportKey &&
+        record.kind === expectedKind &&
+        record.amountCents === amountCents &&
+        record.date.slice(0, 10) === date &&
+        !record.archivedAt &&
+        !record.voidedAt &&
+        (context.accountType === 'CREDIT'
+          ? record.cardId === context.cardId
+          : record.cardId === null),
+    )
+    .sort((left, right) => left.id.localeCompare(right.id));
+  if (sameAsImported.length > 0) {
+    return {
+      status: 'review_possible_duplicate',
+      candidates: candidatesOf(sameAsImported),
     };
   }
   const possibleBill =

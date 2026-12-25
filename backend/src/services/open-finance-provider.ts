@@ -126,9 +126,13 @@ export type ProviderConnectionVersion = {
 
 /** Movements still waiting for the owner's decision. */
 export function isPendingReview(status: string) {
-  return ['new', 'review_match', 'review_possible_bill', 'needs_card'].includes(
-    status,
-  );
+  return [
+    'new',
+    'review_match',
+    'review_possible_bill',
+    'review_possible_duplicate',
+    'needs_card',
+  ].includes(status);
 }
 
 export function providerSyncDisposition(
@@ -1099,6 +1103,7 @@ export async function importPluggyTransaction(
     typeof fingerprint !== 'string' ||
     (reconciliation !== 'new' &&
       reconciliation !== 'review_possible_bill' &&
+      reconciliation !== 'review_possible_duplicate' &&
       reconciliation !== 'review_match') ||
     (candidateId !== null && typeof candidateId !== 'string') ||
     (cardId !== null && typeof cardId !== 'string')
@@ -1226,7 +1231,8 @@ export async function importPluggyTransaction(
     let ledger: { kind: 'expense' | 'entry'; id: string };
     let action: 'imported' | 'linked';
 
-    if (candidate) {
+    // Only a match links; a possible duplicate the user accepts is a new record.
+    if (candidate && reconciliation === 'review_match') {
       await linkLedgerRecord(tx, userId, candidate, provider);
       ledger = candidate;
       action = 'linked';

@@ -4,6 +4,7 @@ import test from 'node:test';
 import * as openFinanceImport from '@/lib/open-finance-import';
 import {
   type ExistingLedgerRecord,
+  normalizePluggyTransaction,
   normalizeProviderTransaction,
   reconcileProviderTransaction,
 } from '@/lib/open-finance-import';
@@ -644,12 +645,12 @@ function ledger(
 
 const bank = { accountType: 'BANK' as const, cardId: null };
 
-test('a record already linked to another provider movement is never suggested again', () => {
+test('a record already linked to another provider movement is never suggested for linking', () => {
   const result = reconcileProviderTransaction(posted('debit'), {
     ...bank,
     existing: [ledger({ providerImportKey: 'pluggy:other' })],
   });
-  assert.deepEqual(result, { status: 'new', candidates: [] });
+  assert.equal(result.status, 'review_possible_duplicate');
 });
 
 test('a single 100% card allocation does not hold an independent equal purchase', () => {
@@ -667,7 +668,12 @@ test('a single 100% card allocation does not hold an independent equal purchase'
       cardId,
       existing: [firstPurchase],
     });
-    assert.equal(result.status, 'new', `card ${cardId}`);
+    // Still importable: the same card asks first, another card is plainly new.
+    assert.equal(
+      result.status,
+      cardId === 'card-1' ? 'review_possible_duplicate' : 'new',
+      `card ${cardId}`,
+    );
   }
 });
 
@@ -1144,4 +1150,53 @@ test('a subscription edited before its start is matched at the price billing cha
 
   assert.equal(status('110.00'), 'review_recurring');
   assert.equal(status('100.00'), 'new');
+});
+
+test('a midnight UTC provider date keeps its calendar day; real instants convert to São Paulo', () => {
+  const dateOf = (date: string) =>
+    normalizePluggyTransaction('item-1', 'account-1', {
+      id: 'tx-1',
+      type: 'DEBIT',
+      amount: -10,
+      currencyCode: 'BRL',
+      status: 'POSTED',
+      description: 'Compra',
+      date,
+    }).date;
+
+  assert.equal(dateOf('2026-12-10T00:00:00.000Z'), '2026-12-10');
+  assert.equal(dateOf('2026-12-10T00:00:00Z'), '2026-12-10');
+  assert.equal(dateOf('2026-12-10'), '2026-12-10');
+  assert.equal(dateOf('2026-12-10T00:00:00.001Z'), '2026-12-09');
+  assert.equal(dateOf('2026-12-10T02:30:00.000Z'), '2026-12-09');
+  assert.equal(dateOf('2026-12-10T18:00:00.000Z'), '2026-12-10');
+});
+
+test('a movement whose provider ids changed is held as a possible duplicate, not new', () => {
+  const imported = ledger({ providerImportKey: 'pluggy:old-item' });
+  assert.deepEqual(
+    reconcileProviderTransaction(posted('debit'), {
+      ...bank,
+      existing: [imported],
+    }),
+    {
+      status: 'review_possible_duplicate',
+      candidates: [{ id: 'record-1', kind: 'expense' }],
+    },
+  );
+
+  // Value, date, kind and card must all match.
+  for (const other of [
+    { amountCents: 9_999 },
+    { date: '2026-12-11' },
+    { kind: 'entry' as const },
+    { cardId: 'card-1' },
+    { archivedAt: '2026-12-11T00:00:00.000Z' },
+  ]) {
+    const result = reconcileProviderTransaction(posted('debit'), {
+      ...bank,
+      existing: [{ ...imported, ...other }],
+    });
+    assert.equal(result.status, 'new', JSON.stringify(other));
+  }
 });

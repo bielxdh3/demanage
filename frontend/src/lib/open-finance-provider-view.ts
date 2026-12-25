@@ -13,6 +13,11 @@ const ROW_VIEWS: Record<string, { label: string; action: string | null }> = {
     label: 'Pode ser pagamento de fatura: importe só se for outra despesa',
     action: 'Importar como outra despesa',
   },
+  review_possible_duplicate: {
+    label:
+      'Possível duplicata: já há um lançamento importado com o mesmo valor, data e cartão',
+    action: 'Importar mesmo assim (é outra movimentação)',
+  },
   review_invoice_payment: {
     label: 'Pagamento de fatura: não vira nova despesa',
     action: null,
