@@ -322,6 +322,17 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
     ].find((item) =>
       item.textContent?.includes('Mercado ficticio'),
     )?.textContent;
+    // Long action labels must wrap inside a 320px wide screen.
+    const actions = [
+      ...dom.querySelectorAll('ul[aria-label="Movimentações do banco"] button'),
+    ];
+    assert.ok(actions.length > 0);
+    for (const action of actions) {
+      const classes = action.className.split(/\s+/);
+      assert.ok(classes.includes('whitespace-normal'), action.className);
+      assert.ok(classes.includes('h-auto'), action.className);
+      assert.ok(!classes.includes('whitespace-nowrap'), action.className);
+    }
     assert.match(accounts ?? '', /US\$/);
     assert.match(accounts ?? '', /123,45/);
     assert.doesNotMatch(accounts ?? '', /R\$/);

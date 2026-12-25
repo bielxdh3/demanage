@@ -33,7 +33,7 @@ export function VirkiReauthButton() {
     <Button
       type='button'
       variant='outline'
-      className='min-h-11 w-full'
+      className='h-auto min-h-11 w-full py-2 text-center whitespace-normal'
       disabled={starting}
       onClick={() => void handleClick()}
     >

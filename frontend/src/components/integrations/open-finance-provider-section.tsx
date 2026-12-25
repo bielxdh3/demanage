@@ -357,7 +357,7 @@ export function OpenFinanceProviderSection() {
                         }}
                         type='button'
                         variant='outline'
-                        className='min-h-11 w-full sm:w-auto'
+                        className='h-auto min-h-11 w-full py-2 text-center whitespace-normal sm:w-auto'
                         disabled={busy !== null}
                         aria-label={`${view.action}: ${row.description}, ${day}/${month}, ${sourceAccountLabel}${destinationCardLabel ? `, ${destinationCardLabel}` : ''}${targetText ? `, ${targetText}` : ''}`}
                         onClick={() =>
