@@ -37,6 +37,7 @@ const LOCAL_AUTH_PATHS = [
 ];
 const VIRKI_AUTH_PATHS = [
   '/auth/virki/start',
+  '/auth/virki/signup/start',
   '/auth/virki/link/start',
   '/auth/virki/callback',
 ];
@@ -154,6 +155,7 @@ export function createApp({ logRequests = true }: CreateAppOptions = {}) {
       '/auth/register',
       '/auth/recover-password',
       '/auth/virki/start',
+      '/auth/virki/signup/start',
     ],
     sessionCreationOrigin,
   );
