@@ -45,6 +45,8 @@ type Preview = {
   }>;
 };
 
+const MAX_LISTED_CANDIDATES = 5;
+
 export function OpenFinanceProviderSection() {
   const queryClient = useQueryClient();
   const [available, setAvailable] = useState(false);
@@ -297,9 +299,16 @@ export function OpenFinanceProviderSection() {
                 const possibleDuplicate =
                   row.reconciliation === 'review_possible_duplicate';
                 const target =
-                  linking || pendingReceipt || possibleDuplicate
-                    ? row.candidates[0]
-                    : undefined;
+                  linking || pendingReceipt ? row.candidates[0] : undefined;
+                // Every record to compare against, before any choice is made.
+                const listed =
+                  possibleDuplicate || row.reconciliation === 'ambiguous'
+                    ? row.candidates.slice(0, MAX_LISTED_CANDIDATES)
+                    : [];
+                const hidden = listed.length
+                  ? row.candidates.length - listed.length
+                  : 0;
+                const listId = `candidates-${row.providerImportKey}`;
                 const targetText = target?.name
                   ? `${target.kind === 'expense' ? 'despesa' : 'entrada'} “${target.name}”, de ${target.date?.split('-').reverse().join('/')}`
                   : null;
@@ -335,21 +344,26 @@ export function OpenFinanceProviderSection() {
                         <p className='break-words text-xs text-foreground'>
                           {pendingReceipt
                             ? `Entrada correspondente: ${targetText}`
-                            : possibleDuplicate
-                              ? `Já registrado: ${targetText}`
-                              : `Será vinculado à ${targetText}`}
+                            : `Será vinculado à ${targetText}`}
                         </p>
                       ) : null}
-                      {row.reconciliation === 'ambiguous' ? (
+                      {listed.length ? (
                         <ul
+                          id={listId}
                           aria-label={`Lançamentos parecidos com ${row.description}`}
                           className='space-y-1 text-xs text-foreground'
                         >
-                          {row.candidates.map((candidate) => (
+                          {listed.map((candidate) => (
                             <li key={candidate.id} className='break-words'>
-                              {describeProviderCandidate(candidate)}
+                              {describeProviderCandidate({
+                                ...candidate,
+                                // Only imported records make a possible duplicate.
+                                imported:
+                                  possibleDuplicate || candidate.imported,
+                              })}
                             </li>
                           ))}
+                          {hidden > 0 ? <li>e mais {hidden}</li> : null}
                         </ul>
                       ) : null}
                       {failedRow === row.providerImportKey ? (
@@ -373,6 +387,7 @@ export function OpenFinanceProviderSection() {
                         variant='outline'
                         className='h-auto min-h-11 w-full py-2 text-center whitespace-normal sm:w-auto'
                         disabled={busy !== null}
+                        aria-describedby={listed.length ? listId : undefined}
                         aria-label={`${view.action}: ${row.description}, ${day}/${month}, ${sourceAccountLabel}${destinationCardLabel ? `, ${destinationCardLabel}` : ''}${targetText ? `, ${targetText}` : ''}`}
                         onClick={() =>
                           void run(
