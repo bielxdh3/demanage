@@ -1330,3 +1330,38 @@ test('an expense split only between cards is not a bank expense', () => {
   assert.equal(statusOf(['card-1', 'card-2']), 'new');
   assert.equal(statusOf(['card-1', null]), 'review_possible_duplicate');
 });
+
+test('a manual record is never offered for linking while an imported duplicate also matches', () => {
+  for (const [accountType, cardId] of [
+    ['BANK', null],
+    ['CREDIT', 'card-1'],
+  ] as const) {
+    const manual = ledger({ id: 'manual', cardId });
+    const imported = ledger({
+      id: 'imported',
+      cardId,
+      providerImportKey: 'pluggy:old-item',
+    });
+    const result = reconcileProviderTransaction(posted('debit'), {
+      accountType,
+      cardId,
+      existing: [manual, imported],
+    });
+    assert.equal(result.status, 'ambiguous', accountType);
+    assert.deepEqual(
+      result.candidates.map(({ id }) => id),
+      ['imported', 'manual'],
+    );
+    // The bank still returns the imported one: only the manual record matches.
+    assert.equal(
+      reconcileProviderTransaction(posted('debit'), {
+        accountType,
+        cardId,
+        existing: [manual, imported],
+        providerKeys: new Set(['pluggy:old-item']),
+      }).status,
+      'review_match',
+      accountType,
+    );
+  }
+});

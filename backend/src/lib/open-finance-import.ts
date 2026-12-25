@@ -482,6 +482,40 @@ export function reconcileProviderTransaction(
     )
     .sort((left, right) => left.id.localeCompare(right.id));
 
+  // The provider can reissue item, account or transaction ids, which makes an
+  // imported movement look new. It may also be a second equal purchase, so the
+  // user decides and can still import it. An imported movement the bank still
+  // returns is a different one, so an equal purchase next to it stays new.
+  const sameAsImported = context.existing
+    .filter(
+      (record) =>
+        record.providerImportKey &&
+        record.providerImportKey !== transaction.providerImportKey &&
+        !context.providerKeys?.has(record.providerImportKey) &&
+        record.kind === expectedKind &&
+        record.amountCents === amountCents &&
+        (record.date.slice(0, 10) === date ||
+          record.date.slice(0, 10) === transaction.legacy?.date) &&
+        // Same origin, read from the record: a card purchase carries a card
+        // (any card, the account may have been remapped), a bank one does not.
+        // Archived and voided records count, as they do for the same id.
+        (context.accountType === 'CREDIT'
+          ? record.cardId !== null ||
+            (record.splitParts?.some((part) => part.cardId !== null) ?? false)
+          : // With splits, the aggregated card is empty for two cards too.
+            record.splitParts?.length
+            ? record.splitParts.some((part) => part.cardId === null)
+            : record.cardId === null),
+    )
+    .sort((left, right) => left.id.localeCompare(right.id));
+  // An imported duplicate and a manual record both match: nothing says which
+  // one this movement is, so neither a link nor a new record is offered.
+  if (candidates.length > 0 && sameAsImported.length > 0) {
+    return {
+      status: 'ambiguous',
+      candidates: candidatesOf([...sameAsImported, ...candidates]),
+    };
+  }
   if (candidates.length > 1)
     return { status: 'ambiguous', candidates: candidatesOf(candidates) };
   if (
@@ -530,32 +564,6 @@ export function reconcileProviderTransaction(
       candidates: candidatesOf(alreadyCounted),
     };
   }
-  // The provider can reissue item, account or transaction ids, which makes an
-  // imported movement look new. It may also be a second equal purchase, so the
-  // user decides and can still import it. An imported movement the bank still
-  // returns is a different one, so an equal purchase next to it stays new.
-  const sameAsImported = context.existing
-    .filter(
-      (record) =>
-        record.providerImportKey &&
-        record.providerImportKey !== transaction.providerImportKey &&
-        !context.providerKeys?.has(record.providerImportKey) &&
-        record.kind === expectedKind &&
-        record.amountCents === amountCents &&
-        (record.date.slice(0, 10) === date ||
-          record.date.slice(0, 10) === transaction.legacy?.date) &&
-        // Same origin, read from the record: a card purchase carries a card
-        // (any card, the account may have been remapped), a bank one does not.
-        // Archived and voided records count, as they do for the same id.
-        (context.accountType === 'CREDIT'
-          ? record.cardId !== null ||
-            (record.splitParts?.some((part) => part.cardId !== null) ?? false)
-          : // With splits, the aggregated card is empty for two cards too.
-            record.splitParts?.length
-            ? record.splitParts.some((part) => part.cardId === null)
-            : record.cardId === null),
-    )
-    .sort((left, right) => left.id.localeCompare(right.id));
   if (sameAsImported.length > 0) {
     return {
       status: 'review_possible_duplicate',
