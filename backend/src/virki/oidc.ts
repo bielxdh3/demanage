@@ -22,6 +22,7 @@ export type VirkiFlowData = {
   mode: 'login' | 'signup' | 'link';
   userId?: string;
   sessionVersion?: number;
+  reauth?: boolean;
 };
 
 export interface VirkiFlowStore {
@@ -50,7 +51,8 @@ export interface VirkiUserStore {
 }
 
 export type VirkiCallbackResult =
-  | { kind: 'login'; user: VirkiAccount }
+  /** `authTime`: when the person last proved who they are to Virki (seconds). */
+  | { kind: 'login'; user: VirkiAccount; authTime?: number }
   | { kind: 'unlinked'; emailMatch: boolean }
   | { kind: 'signup-rejected' }
   | { kind: 'linked'; user: VirkiAccount };
@@ -221,6 +223,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
     binding: string,
     linkContext?: { userId: string; sessionVersion: number },
     idpHint?: 'google',
+    reauth = false,
   ) {
     if (!binding) throw new Error('Missing Virki browser binding');
     const configuration = await getConfiguration();
@@ -234,6 +237,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       codeVerifier,
       mode,
       ...(linkContext ?? {}),
+      ...(reauth ? { reauth } : {}),
     });
 
     const authorizationUrl = oidc.buildAuthorizationUrl(configuration, {
@@ -245,14 +249,14 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
       ...(idpHint ? { idp_hint: idpHint } : {}),
-      ...(mode === 'signup' ? { prompt: 'login' } : {}),
+      ...(mode === 'signup' || reauth ? { prompt: 'login' } : {}),
     });
     return { state, authorizationUrl: authorizationUrl.href };
   }
 
   return {
-    beginLogin(binding: string, idpHint?: 'google') {
-      return beginFlow('login', binding, undefined, idpHint);
+    beginLogin(binding: string, idpHint?: 'google', reauth?: boolean) {
+      return beginFlow('login', binding, undefined, idpHint, reauth);
     },
 
     beginSignup(binding: string) {
@@ -305,6 +309,18 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       const claims = tokens.claims();
       if (!claims) throw new VirkiOidcError();
       const identity = verifiedIdentity(claims, deps.config, flow);
+      // Without `auth_time`, only a flow that forced the login proves it.
+      const authTime =
+        typeof claims.auth_time === 'number'
+          ? claims.auth_time
+          : flow.reauth || flow.mode === 'signup'
+            ? Math.floor(Date.now() / 1000)
+            : undefined;
+      const login = (account: VirkiAccount) => ({
+        kind: 'login' as const,
+        user: account,
+        ...(authTime === undefined ? {} : { authTime }),
+      });
 
       if (flow.mode === 'link') {
         const sessionVersion = flow.sessionVersion;
@@ -329,7 +345,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
         deps.config.issuer,
         identity.subject,
       );
-      if (user) return { kind: 'login', user };
+      if (user) return login(user);
       const emailMatch = identity.email
         ? await deps.users.hasVerifiedEmailMatch(identity.email)
         : false;
@@ -338,7 +354,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
           deps.config.issuer,
           identity.subject,
         );
-        if (linkedUser) return { kind: 'login', user: linkedUser };
+        if (linkedUser) return login(linkedUser);
         return { kind: 'unlinked', emailMatch };
       }
       if (flow.mode !== 'signup') {
@@ -356,7 +372,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
         issuer: deps.config.issuer,
         subject: identity.subject,
       });
-      if (created) return { kind: 'login', user: created };
+      if (created) return login(created);
       return {
         kind: 'unlinked',
         emailMatch: true,

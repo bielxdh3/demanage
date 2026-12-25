@@ -6,6 +6,7 @@ import {
   setAuthCookie,
   signAuthToken,
   toPublicUser,
+  virkiAuthAtOf,
 } from '@/lib/auth';
 import { createLogoutHandler } from '@/lib/logout-handler';
 import {
@@ -112,6 +113,7 @@ authRoutes.post('/auth/recovery-code', requireAuth, async (req, res) => {
   const recoveryCode = await rotateRecoveryCode(
     requireUserId(req),
     currentPassword,
+    virkiAuthAtOf(req),
   );
   res.json({ recoveryCode });
 });
@@ -144,7 +146,11 @@ authRoutes.patch('/auth/me', requireAuth, async (req, res) => {
 
 authRoutes.delete('/auth/me', requireAuth, async (req, res) => {
   const currentPassword = parseDeleteAccount(bodyOf(req));
-  await deleteAccount(requireUserId(req), currentPassword);
+  await deleteAccount(
+    requireUserId(req),
+    currentPassword,
+    virkiAuthAtOf(req),
+  );
 
   clearAuthCookie(res, req);
   res.json({ ok: true });

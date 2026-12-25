@@ -19,6 +19,8 @@ export type { PublicUser };
 type JwtPayload = {
   userId: string;
   sessionVersion?: number;
+  /** When the person last authenticated at Virki (seconds since epoch). */
+  virkiAuthAt?: number;
 };
 
 export async function hashPassword(password: string) {
@@ -33,14 +35,18 @@ export async function comparePassword(
   return bcrypt.compare(password, passwordHash);
 }
 
-export function signAuthToken(userId: string, sessionVersion: number) {
+export function signAuthToken(
+  userId: string,
+  sessionVersion: number,
+  virkiAuthAt?: number,
+) {
   const options: SignOptions = {
     algorithm: 'HS256',
     expiresIn: JWT_EXPIRES_IN as SignOptions['expiresIn'],
   };
 
   return jwt.sign(
-    { userId, sessionVersion } satisfies JwtPayload,
+    { userId, sessionVersion, virkiAuthAt } satisfies JwtPayload,
     JWT_SECRET,
     options,
   );
@@ -48,6 +54,14 @@ export function signAuthToken(userId: string, sessionVersion: number) {
 
 export function verifyAuthToken(token: string) {
   return jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as JwtPayload;
+}
+
+/** Call only behind `requireAuth`, which already validated the session. */
+export function virkiAuthAtOf(req: Request) {
+  const token: unknown = req.cookies?.[AUTH_COOKIE_NAME];
+  return typeof token === 'string'
+    ? verifyAuthToken(token).virkiAuthAt
+    : undefined;
 }
 
 export async function revokeAuthToken(token: string) {

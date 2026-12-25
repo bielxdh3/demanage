@@ -24,6 +24,22 @@ const INVALID_RECOVERY_MESSAGE = 'E-mail ou código de recuperação inválidos'
 const DUMMY_LOGIN_PASSWORD_HASH =
   '$2b$10$X.PHm9ikr7jqfq5BRg096emZR7SXrSmVLLYBol4HTz75XO30hQu4K';
 
+const VIRKI_REAUTH_WINDOW_SECONDS = 10 * 60;
+
+/** A passwordless account has no password to re-type, so sensitive actions
+ * need a Virki login made moments ago, not just a live session cookie. */
+function assertRecentVirkiAuth(virkiAuthAt: number | undefined) {
+  if (
+    virkiAuthAt === undefined ||
+    Date.now() / 1000 - virkiAuthAt > VIRKI_REAUTH_WINDOW_SECONDS
+  ) {
+    throw forbidden(
+      'Confirme sua identidade: entre novamente com o Virki e repita a ação',
+      'VIRKI_REAUTH_REQUIRED',
+    );
+  }
+}
+
 /** String do corpo, ou `''` quando ausente/não-string (nunca lança). */
 function stringField(value: unknown) {
   return typeof value === 'string' ? value : '';
@@ -147,6 +163,7 @@ export async function rotateRecoveryCodeInTransaction(
   userId: string,
   currentPassword: string | undefined,
   userStore: Pick<typeof prisma.user, 'findUnique' | 'updateMany'>,
+  virkiAuthAt?: number,
 ) {
   const user = await userStore.findUnique({
     where: { id: userId },
@@ -164,6 +181,7 @@ export async function rotateRecoveryCodeInTransaction(
   ) {
     throw unauthorized('Senha atual inválida');
   }
+  if (user.passwordHash === null) assertRecentVirkiAuth(virkiAuthAt);
 
   const recoveryCode = generateRecoveryCode();
   const { count } = await userStore.updateMany({
@@ -188,9 +206,16 @@ export async function rotateRecoveryCodeInTransaction(
 export async function rotateRecoveryCode(
   userId: string,
   currentPassword: string | undefined,
+  virkiAuthAt?: number,
 ) {
   const recoveryCode = await prisma.$transaction(
-    (tx) => rotateRecoveryCodeInTransaction(userId, currentPassword, tx.user),
+    (tx) =>
+      rotateRecoveryCodeInTransaction(
+        userId,
+        currentPassword,
+        tx.user,
+        virkiAuthAt,
+      ),
     { maxWait: 10_000, timeout: 15_000 },
   );
 
@@ -225,6 +250,7 @@ export async function deleteAccountInTransaction(
   userId: string,
   currentPassword: string | undefined,
   tx: AccountDeletionTx,
+  virkiAuthAt?: number,
 ) {
   const user = await tx.user.findUnique({
     where: { id: userId },
@@ -239,6 +265,8 @@ export async function deleteAccountInTransaction(
   ) {
     throw forbidden('Senha atual inválida', 'INVALID_PASSWORD');
   }
+
+  if (user.passwordHash === null) assertRecentVirkiAuth(virkiAuthAt);
 
   // Lock the row against a concurrent password reset or deletion; a stale
   // snapshot makes the CAS fail and the whole transaction roll back.
@@ -281,9 +309,11 @@ export async function deleteAccountInTransaction(
 export async function deleteAccount(
   userId: string,
   currentPassword: string | undefined,
+  virkiAuthAt?: number,
 ) {
   await prisma.$transaction(
-    (tx) => deleteAccountInTransaction(userId, currentPassword, tx),
+    (tx) =>
+      deleteAccountInTransaction(userId, currentPassword, tx, virkiAuthAt),
     { maxWait: 10_000, timeout: 30_000 },
   );
 

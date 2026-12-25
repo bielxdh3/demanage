@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 
 import { RecoveryCodePanel } from '@/components/auth/recovery-code-panel';
 import { TrustedDeviceSection } from '@/components/profile/trusted-device-section';
+import { VirkiReauthButton } from '@/components/profile/virki-reauth-button';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -120,7 +121,7 @@ export function RecoverySection({
             <DialogDescription>
               {hasLocalPassword
                 ? 'Digite sua senha atual para gerar um novo código de recuperação.'
-                : 'Sua sessão autenticada pelo Virki confirma esta ação.'}
+                : 'Exige uma entrada com o Virki feita há menos de 10 minutos. Se precisar, entre de novo, volte ao Perfil e repita a ação.'}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleGenerate} className='space-y-4'>
@@ -136,7 +137,9 @@ export function RecoverySection({
                   required
                 />
               </div>
-            ) : null}
+            ) : (
+              <VirkiReauthButton />
+            )}
             <DialogFooter>
               <Button
                 type='button'

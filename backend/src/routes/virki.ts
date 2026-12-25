@@ -182,7 +182,7 @@ async function startVirkiFlow(req: Request, res: Response, signup: boolean) {
     const service = serviceFor(config, autoSignup);
     const flow = signup
       ? await service.beginSignup(binding)
-      : await service.beginLogin(binding, idpHint);
+      : await service.beginLogin(binding, idpHint, body.reauth === true);
     res.cookie(PREAUTH_COOKIE, binding, cookieOptions());
     return res.json({ authorizationUrl: flow.authorizationUrl });
   } catch {
@@ -271,7 +271,11 @@ virkiRoutes.get('/auth/virki/callback', async (req, res) => {
       where: { id: result.user.id },
     });
     if (!user) return redirectToLogin(res, { virki: 'erro' });
-    setAuthCookie(res, signAuthToken(user.id, user.sessionVersion), req);
+    setAuthCookie(
+      res,
+      signAuthToken(user.id, user.sessionVersion, result.authTime),
+      req,
+    );
     return res.redirect(303, virkiResultUrl(result));
   } catch {
     return redirectToLogin(res, { virki: 'erro' });

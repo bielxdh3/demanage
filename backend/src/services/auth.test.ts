@@ -347,7 +347,21 @@ test('an authenticated passwordless account can be deleted without a nonexistent
     },
   } as unknown as Parameters<typeof deleteAccountInTransaction>[2];
 
-  await deleteAccountInTransaction('passwordless-user', '', tx);
+  await assert.rejects(
+    deleteAccountInTransaction('passwordless-user', '', tx),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.status === 403 &&
+      error.code === 'VIRKI_REAUTH_REQUIRED',
+  );
+  assert.equal(deleted, false);
+
+  await deleteAccountInTransaction(
+    'passwordless-user',
+    '',
+    tx,
+    Math.floor(Date.now() / 1000),
+  );
 
   assert.equal(deleted, true);
 });

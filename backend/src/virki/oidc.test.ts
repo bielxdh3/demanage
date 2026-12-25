@@ -37,6 +37,7 @@ type TokenClaims = {
   email_verified?: boolean;
   name?: string;
   virki_idp?: string;
+  auth_time?: number;
   nonce?: string;
   iss?: string;
   aud?: string | string[];
@@ -736,4 +737,42 @@ test('links an identity only through the authenticated explicit link flow', asyn
 
   assert.deepEqual(result, { kind: 'linked', user });
   assert.equal(user.virkiSubject, 'new-virki-subject');
+});
+
+test('only a provider-proven or forced authentication counts as a recent Virki login', async () => {
+  const account: VirkiAccount = {
+    id: 'user-1',
+    email: 'pessoa@example.test',
+    name: 'Pessoa',
+    sessionVersion: 0,
+    virkiIssuer: config.issuer,
+    virkiSubject: 'virki-subject-1',
+  };
+  const issuer = new SimulatedVirkiIssuer();
+  const service = createVirkiOidcService({
+    config,
+    fetch: issuer.fetch,
+    flows: new MemoryFlowStore(),
+    users: new MemoryUserStore([account]),
+  });
+  async function login(code: string, reauth: boolean, claims: TokenClaims) {
+    const flow = await service.beginLogin('binding', undefined, reauth);
+    assert.equal(
+      new URL(flow.authorizationUrl).searchParams.get('prompt'),
+      reauth ? 'login' : null,
+    );
+    issuer.issueCode(flow.authorizationUrl, code, claims);
+    const result = await service.completeCallback(
+      `${config.redirectUri}?code=${code}&state=${flow.state}`,
+      'binding',
+    );
+    assert.equal(result.kind, 'login');
+    return result.kind === 'login' ? result.authTime : undefined;
+  }
+  const now = Math.floor(Date.now() / 1000);
+
+  // A silent single sign-on proves nothing about who is at the browser.
+  assert.equal(await login('silent', false, {}), undefined);
+  assert.equal(await login('old', true, { auth_time: now - 3600 }), now - 3600);
+  assert.ok(((await login('forced', true, {})) ?? 0) >= now);
 });
