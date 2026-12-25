@@ -544,10 +544,13 @@ export function reconcileProviderTransaction(
         record.amountCents === amountCents &&
         (record.date.slice(0, 10) === date ||
           record.date.slice(0, 10) === transaction.legacy?.date) &&
-        !record.archivedAt &&
-        !record.voidedAt &&
-        // The account may have been remapped to another card since the import.
-        (context.accountType === 'CREDIT' || record.cardId === null),
+        // Same origin, read from the record: a card purchase carries a card
+        // (any card, the account may have been remapped), a bank one does not.
+        // Archived and voided records count, as they do for the same id.
+        (context.accountType === 'CREDIT'
+          ? record.cardId !== null ||
+            (record.splitParts?.some((part) => part.cardId !== null) ?? false)
+          : record.cardId === null),
     )
     .sort((left, right) => left.id.localeCompare(right.id));
   if (sameAsImported.length > 0) {

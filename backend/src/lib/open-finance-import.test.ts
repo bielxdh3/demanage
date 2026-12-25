@@ -1201,7 +1201,6 @@ test('a movement whose provider ids changed is held as a possible duplicate, not
     { date: '2026-12-11' },
     { kind: 'entry' as const },
     { cardId: 'card-1' }, // a bank movement never matches a card purchase
-    { archivedAt: '2026-12-11T00:00:00.000Z' },
   ]) {
     const result = reconcileProviderTransaction(posted('debit'), {
       ...bank,
@@ -1270,6 +1269,42 @@ test('a reissued card movement is held even if the account now points to another
       }).status,
       'review_possible_duplicate',
       cardId,
+    );
+  }
+});
+
+test('possible duplicates match the origin of the imported record, in every state', () => {
+  const imported = ledger({ providerImportKey: 'pluggy:old-item' });
+  const statusOf = (
+    accountType: 'BANK' | 'CREDIT',
+    overrides: Partial<ExistingLedgerRecord>,
+  ) =>
+    reconcileProviderTransaction(posted('debit'), {
+      accountType,
+      cardId: accountType === 'CREDIT' ? 'card-2' : null,
+      existing: [{ ...imported, ...overrides }],
+    }).status;
+  const mixed = {
+    hasPaymentSplits: true,
+    splitParts: [
+      { amountCents: 7000, cardId: 'card-1' },
+      { amountCents: 3000, cardId: null },
+    ],
+  };
+
+  // A bank expense from another read is not a card purchase.
+  assert.equal(statusOf('CREDIT', {}), 'new');
+  assert.equal(statusOf('CREDIT', { cardId: 'card-1' }), 'review_possible_duplicate');
+  assert.equal(statusOf('BANK', {}), 'review_possible_duplicate');
+  // Split by the user after the import: either origin is possible.
+  assert.equal(statusOf('CREDIT', mixed), 'review_possible_duplicate');
+  assert.equal(statusOf('BANK', mixed), 'review_possible_duplicate');
+  // Archiving or voiding does not make the movement new again, as with the same id.
+  for (const state of ['archivedAt', 'voidedAt'] as const) {
+    assert.equal(
+      statusOf('BANK', { [state]: '2026-12-11T00:00:00.000Z' }),
+      'review_possible_duplicate',
+      state,
     );
   }
 });
