@@ -1208,3 +1208,48 @@ test('a movement whose provider ids changed is held as a possible duplicate, not
     assert.equal(result.status, 'new', JSON.stringify(other));
   }
 });
+
+test('records imported under the previous date of a midnight movement are still recognised', () => {
+  const read = (id: string, date: string) =>
+    normalizePluggyTransaction('item-1', 'account-1', {
+      id,
+      type: 'DEBIT',
+      amount: -100,
+      currencyCode: 'BRL',
+      status: 'POSTED',
+      description: 'Compra',
+      date,
+    });
+  // What the old conversion stored: the São Paulo day before.
+  const before = read('tx-1', '2026-12-09');
+  const imported = ledger({
+    date: '2026-12-09',
+    providerImportKey: before.providerImportKey,
+    providerFingerprint: before.fingerprint,
+  });
+  const statusOf = (
+    transaction: ReturnType<typeof read>,
+    record = imported,
+  ) =>
+    reconcileProviderTransaction(transaction, {
+      ...bank,
+      existing: [record],
+    }).status;
+  const midnight = '2026-12-10T00:00:00.000Z';
+
+  assert.equal(statusOf(read('tx-1', midnight)), 'duplicate');
+  assert.equal(
+    statusOf(read('tx-reissued', midnight)),
+    'review_possible_duplicate',
+  );
+  // A real change at the bank still goes back to review.
+  assert.equal(
+    statusOf(read('tx-1', '2026-12-11T00:00:00.000Z')),
+    'review_changed',
+  );
+  // Only date-only movements ever had the earlier day.
+  assert.equal(
+    statusOf(read('tx-reissued', '2026-12-10T15:00:00.000Z')),
+    'new',
+  );
+});

@@ -1918,3 +1918,25 @@ test('late previews do not overwrite a newer sync or connection revision', async
     });
   }
 });
+
+test('provider preview collects the snapshot keys once, however many movements it has', async (t) => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const keys = Map.prototype.keys;
+  let collected = 0;
+  t.mock.method(Map.prototype, 'keys', function (this: Map<unknown, unknown>) {
+    if (String(this.entries().next().value?.[0]).startsWith('pluggy:')) {
+      collected += 1;
+    }
+    return keys.call(this);
+  });
+
+  await createPreview(
+    'synthetic-user',
+    snapshot(['one', 'two', 'three']),
+    fakeDatabase([]).database,
+  );
+
+  assert.equal(collected, 1);
+});

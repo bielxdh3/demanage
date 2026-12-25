@@ -905,6 +905,7 @@ export async function createPluggyProviderPreview(
           }
         }
 
+        const providerKeys = new Set(consolidatedTransactions.keys());
         evaluatedTransactions = [...consolidatedTransactions.values()].map(
           ({ accountId, record, transaction, hasConflictingData }) => {
             const mapping = accountMappings.get(accountId);
@@ -919,7 +920,7 @@ export async function createPluggyProviderPreview(
                     cardId: mapping.cardId,
                     existing,
                     billAmountsCents,
-                    providerKeys: new Set(consolidatedTransactions.keys()),
+                    providerKeys,
                   })
                 : { status: 'review' as const, candidates: [] };
             return { accountId, record, transaction, decision };
@@ -1011,6 +1012,8 @@ export async function createPluggyProviderPreview(
         ...transactionCardFields(record),
         providerImportKey: transaction.providerImportKey,
         fingerprint: transaction.fingerprint,
+        // The import decides again under the lock and needs the same input.
+        ...('legacy' in transaction ? { legacy: transaction.legacy } : {}),
         reconciliation: decision.status,
         candidates: decision.candidates,
       };

@@ -134,7 +134,7 @@ export function normalizePluggyTransaction(
       ? ((creditCardMetadata as Record<string, unknown>).billId as string)
       : null;
 
-  return normalizeProviderTransaction({
+  const source: ProviderTransaction = {
     provider: 'pluggy',
     itemId,
     accountId,
@@ -146,7 +146,24 @@ export function normalizePluggyTransaction(
     status: record.status,
     description: record.description,
     billId,
-  });
+  };
+  const normalized = normalizeProviderTransaction(source);
+  // Date-only movements used to be stored on the previous day (São Paulo
+  // midnight). Records imported then carry that day and its fingerprint.
+  const previousDate = dayKeyInSaoPaulo(new Date(record.date as string));
+  if (parseDayKey(record.date) || previousDate === source.date) {
+    return normalized;
+  }
+  return {
+    ...normalized,
+    legacy: {
+      date: previousDate,
+      fingerprint: normalizeProviderTransaction({
+        ...source,
+        date: previousDate,
+      }).fingerprint,
+    },
+  };
 }
 
 export type ExistingLedgerRecord = {
@@ -363,7 +380,7 @@ export function reconcileProviderTransaction(
     | 'direction'
     | 'signedAmount'
     | 'description'
-  >,
+  > & { legacy?: { date: string; fingerprint: string } },
   context: {
     accountType: 'BANK' | 'CREDIT';
     cardId: string | null;
@@ -382,7 +399,8 @@ export function reconcileProviderTransaction(
     const changed = identityMatches.some(
       (record) =>
         record.providerFingerprint &&
-        record.providerFingerprint !== transaction.fingerprint,
+        record.providerFingerprint !== transaction.fingerprint &&
+        record.providerFingerprint !== transaction.legacy?.fingerprint,
     );
     return {
       status: changed ? 'review_changed' : 'duplicate',
@@ -524,7 +542,8 @@ export function reconcileProviderTransaction(
         !context.providerKeys?.has(record.providerImportKey) &&
         record.kind === expectedKind &&
         record.amountCents === amountCents &&
-        record.date.slice(0, 10) === date &&
+        (record.date.slice(0, 10) === date ||
+          record.date.slice(0, 10) === transaction.legacy?.date) &&
         !record.archivedAt &&
         !record.voidedAt &&
         (context.accountType === 'CREDIT'
