@@ -550,7 +550,10 @@ export function reconcileProviderTransaction(
         (context.accountType === 'CREDIT'
           ? record.cardId !== null ||
             (record.splitParts?.some((part) => part.cardId !== null) ?? false)
-          : record.cardId === null),
+          : // With splits, the aggregated card is empty for two cards too.
+            record.splitParts?.length
+            ? record.splitParts.some((part) => part.cardId === null)
+            : record.cardId === null),
     )
     .sort((left, right) => left.id.localeCompare(right.id));
   if (sameAsImported.length > 0) {

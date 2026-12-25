@@ -56,14 +56,6 @@ export function verifyAuthToken(token: string) {
   return jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as JwtPayload;
 }
 
-/** Call only behind `requireAuth`, which already validated the session. */
-export function virkiAuthAtOf(req: Request) {
-  const token: unknown = req.cookies?.[AUTH_COOKIE_NAME];
-  return typeof token === 'string'
-    ? verifyAuthToken(token).virkiAuthAt
-    : undefined;
-}
-
 export async function revokeAuthToken(token: string) {
   let payload: JwtPayload;
   try {

@@ -1308,3 +1308,25 @@ test('possible duplicates match the origin of the imported record, in every stat
     );
   }
 });
+
+test('an expense split only between cards is not a bank expense', () => {
+  const statusOf = (splitCards: Array<string | null>) =>
+    reconcileProviderTransaction(posted('debit'), {
+      ...bank,
+      existing: [
+        ledger({
+          providerImportKey: 'pluggy:old-item',
+          // The aggregated card is empty whenever there is more than one.
+          cardId: null,
+          hasPaymentSplits: true,
+          splitParts: splitCards.map((cardId) => ({
+            amountCents: 5_000,
+            cardId,
+          })),
+        }),
+      ],
+    }).status;
+
+  assert.equal(statusOf(['card-1', 'card-2']), 'new');
+  assert.equal(statusOf(['card-1', null]), 'review_possible_duplicate');
+});

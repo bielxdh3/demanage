@@ -5,7 +5,11 @@ import { unauthorized } from '@/http/errors';
 import { AUTH_COOKIE_NAME, toPublicUser, verifyAuthToken } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 
-type TokenPayload = { userId: string; sessionVersion?: number };
+type TokenPayload = {
+  userId: string;
+  sessionVersion?: number;
+  virkiAuthAt?: number;
+};
 
 export type RequireAuthDeps = {
   verifyToken: (token: string) => TokenPayload;
@@ -54,6 +58,10 @@ export function createRequireAuth(deps: RequireAuthDeps = defaultDeps) {
       }
 
       req.user = toPublicUser(user, null);
+      req.authSession = {
+        sessionVersion: payload.sessionVersion,
+        virkiAuthAt: payload.virkiAuthAt,
+      };
       next();
     } catch (error) {
       next(error);
