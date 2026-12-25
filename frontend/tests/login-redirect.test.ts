@@ -27,11 +27,11 @@ test('the profile tells reauthentication and linking outcomes apart', async () =
   const module = await import('../src/lib/login-redirect');
   const messageOf = Reflect.get(module, 'virkiProfileMessage');
   assert.equal(typeof messageOf, 'function');
-  assert.match(messageOf('?virki=reauth-erro')?.text, /confirmar sua identidade/);
+  assert.match(messageOf('?virki=reauth-erro')?.text ?? '', /confirmar sua identidade/);
   assert.equal(messageOf('?virki=reauth-erro')?.failed, true);
   assert.equal(messageOf('?virki=confirmada')?.failed, false);
-  assert.match(messageOf('?virki=vinculada')?.text, /vinculada/);
+  assert.match(messageOf('?virki=vinculada')?.text ?? '', /vinculada/);
   // A return that matches no attempt cannot claim it was a link.
-  assert.doesNotMatch(messageOf('?virki=erro')?.text, /vínculo/);
+  assert.doesNotMatch(messageOf('?virki=erro')?.text ?? '', /vínculo/);
   assert.equal(messageOf(''), null);
 });
