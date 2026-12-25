@@ -232,14 +232,39 @@ function requireAuthToReauthenticate(
 }
 
 /** The browser may have switched accounts while the person was at Virki. */
-function holdsSessionOf(req: Request, userId: string) {
+function holdsSessionOf(req: Request, userId: string, sessionVersion: number) {
   const token: unknown = req.cookies?.[AUTH_COOKIE_NAME];
   if (typeof token !== 'string') return false;
   try {
-    return verifyAuthToken(token).userId === userId;
+    const claims = verifyAuthToken(token);
+    return (
+      claims.userId === userId &&
+      (claims.sessionVersion ?? 0) === sessionVersion
+    );
   } catch {
     return false;
   }
+}
+
+/**
+ * Signs with the session version the flow validated: a reset or revocation
+ * that lands before the cookie is issued refuses it instead of renewing it.
+ */
+export async function virkiSessionToken(
+  req: Request,
+  result: {
+    user: { id: string; sessionVersion: number };
+    authTime?: number;
+    reauth?: boolean;
+  },
+  findUser: (id: string) => Promise<{ sessionVersion: number } | null> = (id) =>
+    prisma.user.findUnique({ where: { id } }),
+) {
+  const { id, sessionVersion } = result.user;
+  const current = await findUser(id);
+  if (current?.sessionVersion !== sessionVersion) return null;
+  if (result.reauth && !holdsSessionOf(req, id, sessionVersion)) return null;
+  return signAuthToken(id, sessionVersion, result.authTime);
 }
 
 virkiRoutes.post('/auth/virki/start', requireAuthToReauthenticate, async (req, res) => {
@@ -317,19 +342,13 @@ virkiRoutes.get('/auth/virki/callback', async (req, res) => {
       return res.redirect(303, virkiResultUrl(result));
     }
 
-    const user = await prisma.user.findUnique({
-      where: { id: result.user.id },
-    });
-    if (!user || (result.reauth && !holdsSessionOf(req, user.id))) {
+    const token = await virkiSessionToken(req, result);
+    if (!token) {
       return result.reauth
         ? res.redirect(303, virkiResultUrl({ kind: 'reauth-failed' }))
         : redirectToLogin(res, { virki: 'erro' });
     }
-    setAuthCookie(
-      res,
-      signAuthToken(user.id, user.sessionVersion, result.authTime),
-      req,
-    );
+    setAuthCookie(res, token, req);
     return res.redirect(303, virkiResultUrl(result));
   } catch (error) {
     if (error instanceof VirkiOidcError && error.reauth) {

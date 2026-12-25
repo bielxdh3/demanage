@@ -9,7 +9,13 @@ import type { AddressInfo } from 'node:net';
 import test, { mock } from 'node:test';
 
 import { createApp } from '@/app';
+import {
+  AUTH_COOKIE_NAME,
+  signAuthToken,
+  verifyAuthToken,
+} from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import * as virkiRouteModule from '@/routes/virki';
 import { virkiResultUrl } from '@/routes/virki';
 import { JWT_SECRET } from '@/utils/var';
 import { encryptVirkiFlow } from '@/virki/flow-crypto';
@@ -229,4 +235,41 @@ test('reauthentication needs a session and its failures return to the profile', 
       else process.env[key!] = value;
     }
   }
+});
+
+test('the session is signed with the version the flow validated, or not at all', async () => {
+  const issue = Reflect.get(virkiRouteModule, 'virkiSessionToken');
+  assert.equal(typeof issue, 'function');
+  const account = { id: 'user-1', sessionVersion: 3 };
+  const cookie = (sessionVersion: number) =>
+    ({
+      cookies: {
+        [AUTH_COOKIE_NAME]: signAuthToken('user-1', sessionVersion),
+      },
+    }) as never;
+
+  for (const reauth of [true, false]) {
+    const result = { kind: 'login', user: account, authTime: 1, reauth };
+    const token = await issue(cookie(3), result, async () => account);
+    assert.equal(verifyAuthToken(String(token)).sessionVersion, 3);
+    assert.equal(verifyAuthToken(String(token)).virkiAuthAt, 1);
+    // A password reset or revocation landed after the flow was validated.
+    assert.equal(
+      await issue(cookie(3), result, async () => ({
+        ...account,
+        sessionVersion: 4,
+      })),
+      null,
+    );
+    assert.equal(await issue(cookie(3), result, async () => null), null);
+  }
+  // A reauthentication also needs the browser to still hold that session.
+  assert.equal(
+    await issue(
+      cookie(2),
+      { user: account, reauth: true },
+      async () => account,
+    ),
+    null,
+  );
 });
