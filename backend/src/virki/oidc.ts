@@ -22,7 +22,8 @@ export type VirkiFlowData = {
   mode: 'login' | 'signup' | 'link';
   userId?: string;
   sessionVersion?: number;
-  reauth?: boolean;
+  /** Set when the flow demands a new login: when it started (seconds). */
+  reauthAt?: number;
 };
 
 export interface VirkiFlowStore {
@@ -73,6 +74,7 @@ type VirkiOidcDependencies = {
 };
 
 const SCOPE = 'openid profile email';
+const CLOCK_SKEW_SECONDS = 30;
 
 function httpsUrl(value: string, label: string) {
   let url: URL;
@@ -237,7 +239,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       codeVerifier,
       mode,
       ...(linkContext ?? {}),
-      ...(reauth ? { reauth } : {}),
+      ...(reauth ? { reauthAt: Math.floor(Date.now() / 1000) } : {}),
     });
 
     const authorizationUrl = oidc.buildAuthorizationUrl(configuration, {
@@ -249,7 +251,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
       ...(idpHint ? { idp_hint: idpHint } : {}),
-      ...(mode === 'signup' || reauth ? { prompt: 'login' } : {}),
+      ...(mode === 'signup' || reauth ? { prompt: 'login', max_age: '0' } : {}),
     });
     return { state, authorizationUrl: authorizationUrl.href };
   }
@@ -309,13 +311,17 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       const claims = tokens.claims();
       if (!claims) throw new VirkiOidcError();
       const identity = verifiedIdentity(claims, deps.config, flow);
-      // Without `auth_time`, only a flow that forced the login proves it.
+      // Only Virki says when the person logged in. The browser can strip
+      // prompt/max_age from the URL, so a reauthentication checks the age.
       const authTime =
-        typeof claims.auth_time === 'number'
-          ? claims.auth_time
-          : flow.reauth || flow.mode === 'signup'
-            ? Math.floor(Date.now() / 1000)
-            : undefined;
+        typeof claims.auth_time === 'number' ? claims.auth_time : undefined;
+      if (
+        flow.reauthAt !== undefined &&
+        (authTime === undefined ||
+          authTime < flow.reauthAt - CLOCK_SKEW_SECONDS)
+      ) {
+        throw new VirkiOidcError();
+      }
       const login = (account: VirkiAccount) => ({
         kind: 'login' as const,
         user: account,

@@ -546,9 +546,8 @@ export function reconcileProviderTransaction(
           record.date.slice(0, 10) === transaction.legacy?.date) &&
         !record.archivedAt &&
         !record.voidedAt &&
-        (context.accountType === 'CREDIT'
-          ? record.cardId === context.cardId
-          : record.cardId === null),
+        // The account may have been remapped to another card since the import.
+        (context.accountType === 'CREDIT' || record.cardId === null),
     )
     .sort((left, right) => left.id.localeCompare(right.id));
   if (sameAsImported.length > 0) {

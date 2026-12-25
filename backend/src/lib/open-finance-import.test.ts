@@ -766,6 +766,8 @@ test('full card allocations link while real split parts stay held only by their 
         accountType: testCase.accountType,
         cardId: testCase.cardId,
         existing: [...testCase.existing],
+        // The imported movement is still returned by the bank.
+        providerKeys: new Set(['pluggy:tx-first']),
       },
     );
 
@@ -1193,12 +1195,12 @@ test('a movement whose provider ids changed is held as a possible duplicate, not
     'new',
   );
 
-  // Value, date, kind and card must all match.
+  // Value, date and kind must match.
   for (const other of [
     { amountCents: 9_999 },
     { date: '2026-12-11' },
     { kind: 'entry' as const },
-    { cardId: 'card-1' },
+    { cardId: 'card-1' }, // a bank movement never matches a card purchase
     { archivedAt: '2026-12-11T00:00:00.000Z' },
   ]) {
     const result = reconcileProviderTransaction(posted('debit'), {
@@ -1252,4 +1254,22 @@ test('records imported under the previous date of a midnight movement are still 
     statusOf(read('tx-reissued', '2026-12-10T15:00:00.000Z')),
     'new',
   );
+});
+
+test('a reissued card movement is held even if the account now points to another card', () => {
+  const imported = ledger({
+    cardId: 'card-1',
+    providerImportKey: 'pluggy:old-item',
+  });
+  for (const cardId of ['card-1', 'card-2']) {
+    assert.equal(
+      reconcileProviderTransaction(posted('debit'), {
+        accountType: 'CREDIT',
+        cardId,
+        existing: [imported],
+      }).status,
+      'review_possible_duplicate',
+      cardId,
+    );
+  }
 });

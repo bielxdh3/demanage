@@ -13,6 +13,7 @@ import {
   type VirkiFlowData,
   type VirkiFlowStore,
   type VirkiOidcConfig,
+  VirkiOidcError,
   type VirkiUserStore,
 } from './oidc';
 
@@ -761,6 +762,10 @@ test('only a provider-proven or forced authentication counts as a recent Virki l
       new URL(flow.authorizationUrl).searchParams.get('prompt'),
       reauth ? 'login' : null,
     );
+    assert.equal(
+      new URL(flow.authorizationUrl).searchParams.get('max_age'),
+      reauth ? '0' : null,
+    );
     issuer.issueCode(flow.authorizationUrl, code, claims);
     const result = await service.completeCallback(
       `${config.redirectUri}?code=${code}&state=${flow.state}`,
@@ -773,6 +778,12 @@ test('only a provider-proven or forced authentication counts as a recent Virki l
 
   // A silent single sign-on proves nothing about who is at the browser.
   assert.equal(await login('silent', false, {}), undefined);
-  assert.equal(await login('old', true, { auth_time: now - 3600 }), now - 3600);
-  assert.ok(((await login('forced', true, {})) ?? 0) >= now);
+  assert.equal(await login('old', false, { auth_time: now - 3600 }), now - 3600);
+  assert.ok(((await login('forced', true, { auth_time: now })) ?? 0) >= now);
+  // Dropping prompt/max_age from the URL leaves no fresh proof: refused.
+  await assert.rejects(login('stripped', true, {}), VirkiOidcError);
+  await assert.rejects(
+    login('stale', true, { auth_time: now - 3600 }),
+    VirkiOidcError,
+  );
 });

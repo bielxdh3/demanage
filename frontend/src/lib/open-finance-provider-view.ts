@@ -15,7 +15,7 @@ const ROW_VIEWS: Record<string, { label: string; action: string | null }> = {
   },
   review_possible_duplicate: {
     label:
-      'Possível duplicata: já há um lançamento importado com o mesmo valor, data e cartão',
+      'Possível duplicata: já há um lançamento importado com o mesmo valor e data',
     action: 'Importar mesmo assim (é outra movimentação)',
   },
   review_invoice_payment: {
