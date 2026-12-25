@@ -11,6 +11,8 @@ import test, { mock } from 'node:test';
 import { createApp } from '@/app';
 import { prisma } from '@/lib/prisma';
 import { virkiResultUrl } from '@/routes/virki';
+import { JWT_SECRET } from '@/utils/var';
+import { encryptVirkiFlow } from '@/virki/flow-crypto';
 
 const env = {
   VIRKI_ISSUER: 'https://virki.test',
@@ -160,6 +162,65 @@ test('Virki callback accepts a redirect URI published under the /api proxy prefi
     response.resume();
 
     assert.equal(consume.mock.callCount(), 1);
+  } finally {
+    prisma.$queryRaw = originalQueryRaw;
+    server.close();
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key!];
+      else process.env[key!] = value;
+    }
+  }
+});
+
+test('reauthentication needs a session and its failures return to the profile', async () => {
+  const previous = Object.keys(env).map((key) => [key, process.env[key]]);
+  Object.assign(process.env, env);
+  const originalQueryRaw = prisma.$queryRaw;
+  const state = 'reauth-state';
+  const stateHash = createHash('sha256').update(state).digest('hex');
+  const flow = encryptVirkiFlow(
+    stateHash,
+    {
+      nonce: 'n',
+      codeVerifier: 'v',
+      mode: 'login',
+      userId: 'user-1',
+      sessionVersion: 0,
+      reauthAt: Math.floor(Date.now() / 1000),
+    },
+    JWT_SECRET,
+  );
+  prisma.$queryRaw = (async () => [flow]) as never;
+  const server = createApp({ logRequests: false }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const port = (server.address() as AddressInfo).port;
+
+  try {
+    const start = await fetch(`http://127.0.0.1:${port}/auth/virki/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reauth: true }),
+    });
+    assert.equal(start.status, 401);
+
+    const req = request({
+      port,
+      host: '127.0.0.1',
+      // The person cancelled at Virki.
+      path: `/auth/virki/callback?state=${state}&error=access_denied`,
+      headers: { Host: 'demanage.test', 'X-Forwarded-Proto': 'https' },
+    });
+    req.end();
+    const [response] = (await once(req, 'response')) as [IncomingMessage];
+    response.resume();
+    assert.match(
+      response.headers.location ?? '',
+      /\/perfil\?virki=reauth-erro$/,
+    );
+    assert.doesNotMatch(
+      String(response.headers['set-cookie']),
+      /demanage-token=/,
+    );
   } finally {
     prisma.$queryRaw = originalQueryRaw;
     server.close();

@@ -121,7 +121,7 @@ export function RecoverySection({
             <DialogDescription>
               {hasLocalPassword
                 ? 'Digite sua senha atual para gerar um novo código de recuperação.'
-                : 'Exige uma entrada com o Virki feita há menos de 10 minutos. Se precisar, entre de novo, volte ao Perfil e repita a ação.'}
+                : 'Exige uma entrada com o Virki feita há menos de 10 minutos. Se precisar, entre de novo e repita a ação.'}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleGenerate} className='space-y-4'>

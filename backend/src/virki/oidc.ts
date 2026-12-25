@@ -53,13 +53,19 @@ export interface VirkiUserStore {
 
 export type VirkiCallbackResult =
   /** `authTime`: when the person last proved who they are to Virki (seconds). */
-  | { kind: 'login'; user: VirkiAccount; authTime?: number }
+  | {
+      kind: 'login';
+      user: VirkiAccount;
+      authTime?: number;
+      reauth?: boolean;
+    }
   | { kind: 'unlinked'; emailMatch: boolean }
   | { kind: 'signup-rejected' }
   | { kind: 'linked'; user: VirkiAccount };
 
 export class VirkiOidcError extends Error {
-  constructor() {
+  /** `reauth`: the refused flow was a signed-in person confirming identity. */
+  constructor(readonly reauth = false) {
     super('Invalid Virki sign-in response');
     this.name = 'VirkiOidcError';
   }
@@ -225,7 +231,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
     binding: string,
     linkContext?: { userId: string; sessionVersion: number },
     idpHint?: 'google',
-    reauth = false,
+    reauth?: { userId: string; sessionVersion: number },
   ) {
     if (!binding) throw new Error('Missing Virki browser binding');
     const configuration = await getConfiguration();
@@ -239,7 +245,13 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       codeVerifier,
       mode,
       ...(linkContext ?? {}),
-      ...(reauth ? { reauthAt: Math.floor(Date.now() / 1000) } : {}),
+      ...(reauth
+        ? {
+            userId: reauth.userId,
+            sessionVersion: reauth.sessionVersion,
+            reauthAt: Math.floor(Date.now() / 1000),
+          }
+        : {}),
     });
 
     const authorizationUrl = oidc.buildAuthorizationUrl(configuration, {
@@ -256,8 +268,130 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
     return { state, authorizationUrl: authorizationUrl.href };
   }
 
+  async function finishFlow(
+    callbackUrl: URL,
+    parameters: ReturnType<typeof callbackParameters>,
+    flow: VirkiFlowData,
+  ): Promise<VirkiCallbackResult> {
+    if (
+      parameters.codeCount !== 1 ||
+      parameters.errors.length !== 0
+    ) {
+      throw new VirkiOidcError();
+    }
+
+    const configuration = await getConfiguration();
+    let tokens: Awaited<ReturnType<typeof oidc.authorizationCodeGrant>>;
+    try {
+      tokens = await oidc.authorizationCodeGrant(configuration, callbackUrl, {
+        expectedState: parameters.state,
+        expectedNonce: flow.nonce,
+        pkceCodeVerifier: flow.codeVerifier,
+        idTokenExpected: true,
+      });
+    } catch {
+      throw new VirkiOidcError();
+    }
+    const claims = tokens.claims();
+    if (!claims) throw new VirkiOidcError();
+    const identity = verifiedIdentity(claims, deps.config, flow);
+    // Only Virki says when the person logged in. The browser can strip
+    // prompt/max_age from the URL, so a reauthentication checks the age.
+    const authTime =
+      typeof claims.auth_time === 'number' ? claims.auth_time : undefined;
+    if (
+      flow.reauthAt !== undefined &&
+      (authTime === undefined ||
+        authTime < flow.reauthAt - CLOCK_SKEW_SECONDS)
+    ) {
+      throw new VirkiOidcError();
+    }
+    const login = (account: VirkiAccount) => ({
+      kind: 'login' as const,
+      user: account,
+      ...(authTime === undefined ? {} : { authTime }),
+    });
+
+    // Confirming identity only ever renews the session that asked for it:
+    // no other account is signed in, linked or created.
+    if (flow.reauthAt !== undefined) {
+      const own = await deps.users.findByVirkiIdentity(
+        deps.config.issuer,
+        identity.subject,
+      );
+      if (
+        !own ||
+        own.id !== flow.userId ||
+        own.sessionVersion !== flow.sessionVersion
+      ) {
+        throw new VirkiOidcError();
+      }
+      return { ...login(own), reauth: true };
+    }
+
+    if (flow.mode === 'link') {
+      const sessionVersion = flow.sessionVersion;
+      if (
+        !flow.userId ||
+        typeof sessionVersion !== 'number' ||
+        !Number.isSafeInteger(sessionVersion)
+      ) {
+        throw new VirkiOidcError();
+      }
+      const user = await deps.users.linkVirkiIdentity(
+        flow.userId,
+        sessionVersion,
+        deps.config.issuer,
+        identity.subject,
+      );
+      if (!user) throw new VirkiOidcError();
+      return { kind: 'linked', user };
+    }
+
+    const user = await deps.users.findByVirkiIdentity(
+      deps.config.issuer,
+      identity.subject,
+    );
+    if (user) return login(user);
+    const emailMatch = identity.email
+      ? await deps.users.hasVerifiedEmailMatch(identity.email)
+      : false;
+    if (emailMatch) {
+      const linkedUser = await deps.users.findByVirkiIdentity(
+        deps.config.issuer,
+        identity.subject,
+      );
+      if (linkedUser) return login(linkedUser);
+      return { kind: 'unlinked', emailMatch };
+    }
+    if (flow.mode !== 'signup') {
+      return { kind: 'unlinked', emailMatch: false };
+    }
+    if (!deps.autoSignup || identity.virkiIdp !== 'google' || !identity.email)
+      return { kind: 'signup-rejected' };
+
+    const created = await deps.users.createPasswordlessAccount({
+      name:
+        identity.name ||
+        identity.email.slice(0, identity.email.indexOf('@')) ||
+        identity.email,
+      email: identity.email,
+      issuer: deps.config.issuer,
+      subject: identity.subject,
+    });
+    if (created) return login(created);
+    return {
+      kind: 'unlinked',
+      emailMatch: true,
+    };
+  }
+
   return {
-    beginLogin(binding: string, idpHint?: 'google', reauth?: boolean) {
+    beginLogin(
+      binding: string,
+      idpHint?: 'google',
+      reauth?: { userId: string; sessionVersion: number },
+    ) {
       return beginFlow('login', binding, undefined, idpHint, reauth);
     },
 
@@ -288,101 +422,13 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
 
       const parameters = callbackParameters(callbackUrl);
       const flow = await deps.flows.consume(parameters.state, binding);
-      if (
-        !flow ||
-        parameters.codeCount !== 1 ||
-        parameters.errors.length !== 0
-      ) {
-        throw new VirkiOidcError();
-      }
-
-      const configuration = await getConfiguration();
-      let tokens: Awaited<ReturnType<typeof oidc.authorizationCodeGrant>>;
+      if (!flow) throw new VirkiOidcError();
       try {
-        tokens = await oidc.authorizationCodeGrant(configuration, callbackUrl, {
-          expectedState: parameters.state,
-          expectedNonce: flow.nonce,
-          pkceCodeVerifier: flow.codeVerifier,
-          idTokenExpected: true,
-        });
-      } catch {
-        throw new VirkiOidcError();
+        return await finishFlow(callbackUrl, parameters, flow);
+      } catch (error) {
+        if (flow.reauthAt !== undefined) throw new VirkiOidcError(true);
+        throw error;
       }
-      const claims = tokens.claims();
-      if (!claims) throw new VirkiOidcError();
-      const identity = verifiedIdentity(claims, deps.config, flow);
-      // Only Virki says when the person logged in. The browser can strip
-      // prompt/max_age from the URL, so a reauthentication checks the age.
-      const authTime =
-        typeof claims.auth_time === 'number' ? claims.auth_time : undefined;
-      if (
-        flow.reauthAt !== undefined &&
-        (authTime === undefined ||
-          authTime < flow.reauthAt - CLOCK_SKEW_SECONDS)
-      ) {
-        throw new VirkiOidcError();
-      }
-      const login = (account: VirkiAccount) => ({
-        kind: 'login' as const,
-        user: account,
-        ...(authTime === undefined ? {} : { authTime }),
-      });
-
-      if (flow.mode === 'link') {
-        const sessionVersion = flow.sessionVersion;
-        if (
-          !flow.userId ||
-          typeof sessionVersion !== 'number' ||
-          !Number.isSafeInteger(sessionVersion)
-        ) {
-          throw new VirkiOidcError();
-        }
-        const user = await deps.users.linkVirkiIdentity(
-          flow.userId,
-          sessionVersion,
-          deps.config.issuer,
-          identity.subject,
-        );
-        if (!user) throw new VirkiOidcError();
-        return { kind: 'linked', user };
-      }
-
-      const user = await deps.users.findByVirkiIdentity(
-        deps.config.issuer,
-        identity.subject,
-      );
-      if (user) return login(user);
-      const emailMatch = identity.email
-        ? await deps.users.hasVerifiedEmailMatch(identity.email)
-        : false;
-      if (emailMatch) {
-        const linkedUser = await deps.users.findByVirkiIdentity(
-          deps.config.issuer,
-          identity.subject,
-        );
-        if (linkedUser) return login(linkedUser);
-        return { kind: 'unlinked', emailMatch };
-      }
-      if (flow.mode !== 'signup') {
-        return { kind: 'unlinked', emailMatch: false };
-      }
-      if (!deps.autoSignup || identity.virkiIdp !== 'google' || !identity.email)
-        return { kind: 'signup-rejected' };
-
-      const created = await deps.users.createPasswordlessAccount({
-        name:
-          identity.name ||
-          identity.email.slice(0, identity.email.indexOf('@')) ||
-          identity.email,
-        email: identity.email,
-        issuer: deps.config.issuer,
-        subject: identity.subject,
-      });
-      if (created) return login(created);
-      return {
-        kind: 'unlinked',
-        emailMatch: true,
-      };
     },
   };
 }

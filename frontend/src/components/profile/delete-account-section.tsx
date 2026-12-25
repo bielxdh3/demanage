@@ -97,7 +97,7 @@ export function DeleteAccountSection() {
             <DialogDescription>
               {hasLocalPassword
                 ? 'Todos os seus dados serão apagados e não poderão ser recuperados, nem com o código de recuperação.'
-                : 'Todos os seus dados serão apagados e não poderão ser recuperados. Exige uma entrada com o Virki feita há menos de 10 minutos. Se precisar, entre de novo, volte ao Perfil e repita a ação.'}
+                : 'Todos os seus dados serão apagados e não poderão ser recuperados. Exige uma entrada com o Virki feita há menos de 10 minutos. Se precisar, entre de novo e repita a ação.'}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleDelete} className='space-y-4'>

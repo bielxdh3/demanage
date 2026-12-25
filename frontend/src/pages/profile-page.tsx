@@ -8,11 +8,13 @@ import { ProfileSummary } from '@/components/profile/profile-summary';
 import { RecoverySection } from '@/components/profile/recovery-section';
 import { useCardsOverview } from '@/components/profile/use-cards-overview';
 import { VirkiLinkSection } from '@/components/profile/virki-link-section';
+import { virkiProfileMessage } from '@/lib/login-redirect';
 import { useAuthStore } from '@/stores/auth-store';
 
 export function ProfilePage() {
   const location = useLocation();
   const user = useAuthStore((state) => state.user);
+  const virkiMessage = virkiProfileMessage(location.search);
   const { cards, totalLimit, totalCommitted, isLoading, isError } =
     useCardsOverview();
 
@@ -52,14 +54,12 @@ export function ProfilePage() {
         hasRecoveryCode={Boolean(user?.hasRecoveryCode)}
       />
 
-      {new URLSearchParams(location.search).get('virki') === 'vinculada' ? (
-        <p role='status' className='text-sm text-emerald-400'>
-          Conta Virki vinculada com sucesso.
-        </p>
-      ) : null}
-      {new URLSearchParams(location.search).get('virki') === 'erro' ? (
-        <p role='alert' className='text-sm text-destructive'>
-          Não foi possível concluir o vínculo com Virki. Tente novamente.
+      {virkiMessage ? (
+        <p
+          role={virkiMessage.failed ? 'alert' : 'status'}
+          className={`text-sm ${virkiMessage.failed ? 'text-destructive' : 'text-emerald-400'}`}
+        >
+          {virkiMessage.text}
         </p>
       ) : null}
       <VirkiLinkSection linked={Boolean(user?.virkiLinked)} />

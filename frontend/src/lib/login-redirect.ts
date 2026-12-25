@@ -17,3 +17,28 @@ export function authenticatedRedirect(search: string, fallback: string): string 
     ? '/perfil?virki=erro'
     : fallback;
 }
+
+const VIRKI_PROFILE_MESSAGES: Record<
+  string,
+  { text: string; failed: boolean }
+> = {
+  vinculada: { text: 'Conta Virki vinculada com sucesso.', failed: false },
+  confirmada: {
+    text: 'Identidade confirmada com o Virki. Repita a ação.',
+    failed: false,
+  },
+  'reauth-erro': {
+    text: 'Não foi possível confirmar sua identidade: entre no Virki com a mesma conta deste perfil e tente de novo.',
+    failed: true,
+  },
+  erro: {
+    text: 'Não foi possível concluir a operação com o Virki. Tente novamente.',
+    failed: true,
+  },
+};
+
+/** What the profile says after returning from Virki. */
+export function virkiProfileMessage(search: string) {
+  const result = new URLSearchParams(search).get('virki') ?? '';
+  return VIRKI_PROFILE_MESSAGES[result] ?? null;
+}

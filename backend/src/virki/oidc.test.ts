@@ -757,7 +757,11 @@ test('only a provider-proven or forced authentication counts as a recent Virki l
     users: new MemoryUserStore([account]),
   });
   async function login(code: string, reauth: boolean, claims: TokenClaims) {
-    const flow = await service.beginLogin('binding', undefined, reauth);
+    const flow = await service.beginLogin(
+      'binding',
+      undefined,
+      reauth ? { userId: account.id, sessionVersion: 0 } : undefined,
+    );
     assert.equal(
       new URL(flow.authorizationUrl).searchParams.get('prompt'),
       reauth ? 'login' : null,
@@ -786,4 +790,50 @@ test('only a provider-proven or forced authentication counts as a recent Virki l
     login('stale', true, { auth_time: now - 3600 }),
     VirkiOidcError,
   );
+});
+
+test('a reauthentication is bound to the session user and never signs in anyone else', async () => {
+  const account = (id: string, subject: string): VirkiAccount => ({
+    id,
+    email: `${id}@example.test`,
+    name: id,
+    sessionVersion: 0,
+    virkiIssuer: config.issuer,
+    virkiSubject: subject,
+  });
+  const issuer = new SimulatedVirkiIssuer();
+  const users = new MemoryUserStore([
+    account('user-1', 'virki-subject-1'),
+    account('user-2', 'virki-subject-2'),
+  ]);
+  const service = createVirkiOidcService({
+    config,
+    fetch: issuer.fetch,
+    flows: new MemoryFlowStore(),
+    users,
+  });
+  async function reauth(code: string, sub: string, sessionVersion = 0) {
+    const flow = await service.beginLogin('binding', undefined, {
+      userId: 'user-1',
+      sessionVersion,
+    });
+    issuer.issueCode(flow.authorizationUrl, code, {
+      sub,
+      auth_time: Math.floor(Date.now() / 1000),
+    });
+    return service.completeCallback(
+      `${config.redirectUri}?code=${code}&state=${flow.state}`,
+      'binding',
+    );
+  }
+  const refused = (error: unknown) =>
+    error instanceof VirkiOidcError && error.reauth;
+
+  const own = await reauth('own', 'virki-subject-1');
+  assert.equal(own.kind, 'login');
+  assert.equal(own.kind === 'login' && own.reauth, true);
+  await assert.rejects(reauth('other', 'virki-subject-2'), refused);
+  await assert.rejects(reauth('nobody', 'virki-subject-9'), refused);
+  await assert.rejects(reauth('revoked', 'virki-subject-1', 7), refused);
+  assert.equal(users.createdAccounts.length, 0);
 });

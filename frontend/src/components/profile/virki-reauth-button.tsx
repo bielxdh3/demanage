@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
-import { markVirkiLoginStarted } from '@/stores/auth-store';
 
 /** Forces a fresh Virki login, required before sensitive actions on accounts
  * without a local password. */
@@ -19,7 +18,6 @@ export function VirkiReauthButton() {
         '/auth/virki/start',
         { reauth: true },
       );
-      markVirkiLoginStarted();
       window.location.assign(data.authorizationUrl);
     } catch (err) {
       toast.error(
