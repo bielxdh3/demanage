@@ -919,6 +919,7 @@ export async function createPluggyProviderPreview(
                     cardId: mapping.cardId,
                     existing,
                     billAmountsCents,
+                    providerKeys: new Set(consolidatedTransactions.keys()),
                   })
                 : { status: 'review' as const, candidates: [] };
             return { accountId, record, transaction, decision };
@@ -1214,6 +1215,9 @@ export async function importPluggyTransaction(
         existing: await loadLedger(tx, userId),
         billAmountsCents: billAmountsOf(
           preview.bills.flatMap(({ records }) => records),
+        ),
+        providerKeys: new Set(
+          preview.transactions.map((row) => row.providerImportKey),
         ),
       },
     );

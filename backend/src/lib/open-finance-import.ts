@@ -369,6 +369,8 @@ export function reconcileProviderTransaction(
     cardId: string | null;
     existing: ExistingLedgerRecord[];
     billAmountsCents?: number[];
+    /** Every movement the provider returned in this same read. */
+    providerKeys?: ReadonlySet<string>;
   },
 ): { status: ReconciliationStatus; candidates: ReconciliationCandidate[] } {
   const identityMatches = context.existing
@@ -512,12 +514,14 @@ export function reconcileProviderTransaction(
   }
   // The provider can reissue item, account or transaction ids, which makes an
   // imported movement look new. It may also be a second equal purchase, so the
-  // user decides and can still import it.
+  // user decides and can still import it. An imported movement the bank still
+  // returns is a different one, so an equal purchase next to it stays new.
   const sameAsImported = context.existing
     .filter(
       (record) =>
         record.providerImportKey &&
         record.providerImportKey !== transaction.providerImportKey &&
+        !context.providerKeys?.has(record.providerImportKey) &&
         record.kind === expectedKind &&
         record.amountCents === amountCents &&
         record.date.slice(0, 10) === date &&

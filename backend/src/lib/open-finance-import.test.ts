@@ -649,8 +649,10 @@ test('a record already linked to another provider movement is never suggested fo
   const result = reconcileProviderTransaction(posted('debit'), {
     ...bank,
     existing: [ledger({ providerImportKey: 'pluggy:other' })],
+    // The bank still returns the imported movement, so this is another one.
+    providerKeys: new Set(['pluggy:other']),
   });
-  assert.equal(result.status, 'review_possible_duplicate');
+  assert.deepEqual(result, { status: 'new', candidates: [] });
 });
 
 test('a single 100% card allocation does not hold an independent equal purchase', () => {
@@ -667,13 +669,9 @@ test('a single 100% card allocation does not hold an independent equal purchase'
       accountType: 'CREDIT',
       cardId,
       existing: [firstPurchase],
+      providerKeys: new Set(['pluggy:tx-first']),
     });
-    // Still importable: the same card asks first, another card is plainly new.
-    assert.equal(
-      result.status,
-      cardId === 'card-1' ? 'review_possible_duplicate' : 'new',
-      `card ${cardId}`,
-    );
+    assert.equal(result.status, 'new', `card ${cardId}`);
   }
 });
 
@@ -1183,6 +1181,16 @@ test('a movement whose provider ids changed is held as a possible duplicate, not
       status: 'review_possible_duplicate',
       candidates: [{ id: 'record-1', kind: 'expense' }],
     },
+  );
+
+  // Still returned by the bank: a second real purchase stays importable.
+  assert.equal(
+    reconcileProviderTransaction(posted('debit'), {
+      ...bank,
+      existing: [imported],
+      providerKeys: new Set(['pluggy:old-item']),
+    }).status,
+    'new',
   );
 
   // Value, date, kind and card must all match.
