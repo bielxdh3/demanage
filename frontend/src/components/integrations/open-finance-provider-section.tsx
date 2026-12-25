@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
 import { listCards } from '@/lib/cards-api';
 import {
+  describeProviderCandidate,
   formatProviderCurrency,
   getNextProviderActionKey,
   getProviderRowView,
@@ -39,6 +40,7 @@ type Preview = {
       kind: 'expense' | 'entry';
       name?: string;
       date?: string;
+      imported?: boolean;
     }>;
   }>;
 };
@@ -337,6 +339,18 @@ export function OpenFinanceProviderSection() {
                               ? `Já registrado: ${targetText}`
                               : `Será vinculado à ${targetText}`}
                         </p>
+                      ) : null}
+                      {row.reconciliation === 'ambiguous' ? (
+                        <ul
+                          aria-label={`Lançamentos parecidos com ${row.description}`}
+                          className='space-y-1 text-xs text-foreground'
+                        >
+                          {row.candidates.map((candidate) => (
+                            <li key={candidate.id} className='break-words'>
+                              {describeProviderCandidate(candidate)}
+                            </li>
+                          ))}
+                        </ul>
                       ) : null}
                       {failedRow === row.providerImportKey ? (
                         <p role='alert' className='text-sm text-destructive'>

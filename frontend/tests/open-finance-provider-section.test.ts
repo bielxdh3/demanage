@@ -203,6 +203,31 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
           },
           {
             accountId: 'account-1',
+            date: '2026-12-16',
+            description: 'Compra ambígua',
+            amount: '-9.00',
+            currencyCode: previewCurrencyCode,
+            providerImportKey: 'key-5',
+            fingerprint: 'print-5',
+            reconciliation: 'ambiguous',
+            candidates: [
+              {
+                id: 'expense-7',
+                kind: 'expense',
+                name: 'Padaria do banco',
+                date: '2026-12-16',
+                imported: true,
+              },
+              {
+                id: 'expense-8',
+                kind: 'expense',
+                name: 'Padaria anotada',
+                date: '2026-12-16',
+              },
+            ],
+          },
+          {
+            accountId: 'account-1',
             date: '2026-12-10',
             description: 'Crédito aguarda confirmação',
             amount: '56.78',
@@ -333,6 +358,12 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
       assert.ok(classes.includes('h-auto'), action.className);
       assert.ok(!classes.includes('whitespace-nowrap'), action.className);
     }
+    const ambiguous = [
+      ...dom.querySelectorAll('ul[aria-label="Movimentações do banco"] > li'),
+    ].find((item) => item.textContent?.includes('Compra ambígua'));
+    assert.match(ambiguous?.textContent ?? '', /Já importada do banco.*Padaria do banco/);
+    assert.match(ambiguous?.textContent ?? '', /Lançamento manual.*Padaria anotada/);
+    assert.equal(ambiguous?.querySelectorAll('button').length, 0);
     assert.match(accounts ?? '', /US\$/);
     assert.match(accounts ?? '', /123,45/);
     assert.doesNotMatch(accounts ?? '', /R\$/);

@@ -22,6 +22,8 @@ export type ProviderTransaction = {
   status?: string | null;
   description?: string | null;
   billId?: string | null;
+  /** Sets apart fingerprints written under a different reading of the source. */
+  fingerprintVersion?: number;
 };
 
 export function normalizeProviderTransaction(transaction: ProviderTransaction) {
@@ -54,6 +56,9 @@ export function normalizeProviderTransaction(transaction: ProviderTransaction) {
         transaction.status ?? null,
         description,
         transaction.billId ?? null,
+        ...(transaction.fingerprintVersion
+          ? [transaction.fingerprintVersion]
+          : []),
       ]),
     )
     .digest('hex');
@@ -147,15 +152,15 @@ export function normalizePluggyTransaction(
     description: record.description,
     billId,
   };
-  const normalized = normalizeProviderTransaction(source);
   // Date-only movements used to be stored on the previous day (São Paulo
-  // midnight). Records imported then carry that day and its fingerprint.
-  const previousDate = dayKeyInSaoPaulo(new Date(record.date as string));
-  if (parseDayKey(record.date) || previousDate === source.date) {
-    return normalized;
-  }
+  // midnight), and records imported then carry that day in their unversioned
+  // fingerprint. New ones are versioned, so a later date correction from the
+  // bank can never pass for the old reading.
+  const previousDate = parseDayKey(record.date)
+    ? (source.date as string)
+    : dayKeyInSaoPaulo(new Date(record.date as string));
   return {
-    ...normalized,
+    ...normalizeProviderTransaction({ ...source, fingerprintVersion: 2 }),
     legacy: {
       date: previousDate,
       fingerprint: normalizeProviderTransaction({
@@ -215,7 +220,10 @@ export type ReconciliationStatus =
   | 'new';
 
 type ReconciliationCandidate = Pick<ExistingLedgerRecord, 'id' | 'kind'> &
-  Partial<Pick<ExistingLedgerRecord, 'name' | 'date'>>;
+  Partial<Pick<ExistingLedgerRecord, 'name' | 'date'>> & {
+    /** Already linked to a bank movement. */
+    imported?: boolean;
+  };
 
 function candidatesOf(
   records: ExistingLedgerRecord[],
@@ -513,7 +521,13 @@ export function reconcileProviderTransaction(
   if (candidates.length > 0 && sameAsImported.length > 0) {
     return {
       status: 'ambiguous',
-      candidates: candidatesOf([...sameAsImported, ...candidates]),
+      candidates: [
+        ...candidatesOf(sameAsImported).map((found) => ({
+          ...found,
+          imported: true,
+        })),
+        ...candidatesOf(candidates),
+      ],
     };
   }
   if (candidates.length > 1)

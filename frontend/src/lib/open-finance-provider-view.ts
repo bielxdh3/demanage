@@ -41,6 +41,22 @@ const ROW_VIEWS: Record<string, { label: string; action: string | null }> = {
   },
 };
 
+export function describeProviderCandidate({
+  kind,
+  name,
+  date,
+  imported,
+}: {
+  kind: 'expense' | 'entry';
+  name?: string;
+  date?: string;
+  imported?: boolean;
+}) {
+  const origin = imported ? 'Já importada do banco' : 'Lançamento manual';
+  const record = kind === 'expense' ? 'despesa' : 'entrada';
+  return `${origin}: ${record} “${name ?? 'sem nome'}”, de ${date?.split('-').reverse().join('/') ?? 'data não informada'}`;
+}
+
 export function getProviderRowView(reconciliation: string) {
   return ROW_VIEWS[reconciliation] ?? { label: 'Revisão manual', action: null };
 }

@@ -1221,8 +1221,19 @@ test('records imported under the previous date of a midnight movement are still 
       description: 'Compra',
       date,
     });
-  // What the old conversion stored: the São Paulo day before.
-  const before = read('tx-1', '2026-12-09');
+  // What the old code stored: the São Paulo day before, unversioned.
+  const before = normalizeProviderTransaction({
+    provider: 'pluggy',
+    itemId: 'item-1',
+    accountId: 'account-1',
+    transactionId: 'tx-1',
+    direction: 'debit',
+    amountMagnitude: '100.00',
+    date: '2026-12-09',
+    currency: 'BRL',
+    status: 'POSTED',
+    description: 'Compra',
+  });
   const imported = ledger({
     date: '2026-12-09',
     providerImportKey: before.providerImportKey,
@@ -1352,6 +1363,11 @@ test('a manual record is never offered for linking while an imported duplicate a
       result.candidates.map(({ id }) => id),
       ['imported', 'manual'],
     );
+    // The screen needs to tell which of the two came from the bank.
+    assert.deepEqual(
+      result.candidates.map(({ imported: fromBank }) => fromBank ?? false),
+      [true, false],
+    );
     // The bank still returns the imported one: only the manual record matches.
     assert.equal(
       reconcileProviderTransaction(posted('debit'), {
@@ -1363,5 +1379,37 @@ test('a manual record is never offered for linking while an imported duplicate a
       'review_match',
       accountType,
     );
+  }
+});
+
+test('a one day correction after an import by the current code goes back to review', () => {
+  const read = (date: string) =>
+    normalizePluggyTransaction('item-1', 'account-1', {
+      id: 'tx-1',
+      type: 'DEBIT',
+      amount: -100,
+      currencyCode: 'BRL',
+      status: 'POSTED',
+      description: 'Compra',
+      date,
+    });
+  for (const [first, corrected] of [
+    ['2026-11-30T00:00:00.000Z', '2026-12-01T00:00:00.000Z'],
+    ['2026-11-30T15:00:00.000Z', '2026-12-01T00:00:00.000Z'],
+  ]) {
+    const imported = read(first);
+    const statusOf = (date: string) =>
+      reconcileProviderTransaction(read(date), {
+        ...bank,
+        existing: [
+          ledger({
+            date: imported.date ?? '',
+            providerImportKey: imported.providerImportKey,
+            providerFingerprint: imported.fingerprint,
+          }),
+        ],
+      }).status;
+    assert.equal(statusOf(first), 'duplicate', first);
+    assert.equal(statusOf(corrected), 'review_changed', first);
   }
 });
