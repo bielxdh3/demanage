@@ -503,7 +503,9 @@ export function reconcileProviderTransaction(
         record.kind === expectedKind &&
         record.amountCents === amountCents &&
         (record.date.slice(0, 10) === date ||
-          record.date.slice(0, 10) === transaction.legacy?.date) &&
+          // The previous day only for a record the old reading itself wrote.
+          (record.date.slice(0, 10) === transaction.legacy?.date &&
+            record.providerFingerprint === transaction.legacy?.fingerprint)) &&
         // Same origin, read from the record: a card purchase carries a card
         // (any card, the account may have been remapped), a bank one does not.
         // Archived and voided records count, as they do for the same id.

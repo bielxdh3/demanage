@@ -1413,3 +1413,38 @@ test('a one day correction after an import by the current code goes back to revi
     assert.equal(statusOf(corrected), 'review_changed', first);
   }
 });
+
+test('a recent import of the previous day does not block the right manual match', () => {
+  const read = (id: string, date: string) =>
+    normalizePluggyTransaction('item-1', 'account-1', {
+      id,
+      type: 'DEBIT',
+      amount: -100,
+      currencyCode: 'BRL',
+      status: 'POSTED',
+      description: 'Compra',
+      date,
+    });
+  // Imported by the current code, so its fingerprint is versioned.
+  const yesterday = read('tx-old', '2026-12-09T00:00:00.000Z');
+  const result = reconcileProviderTransaction(
+    read('tx-today', '2026-12-10T00:00:00.000Z'),
+    {
+      ...bank,
+      existing: [
+        ledger({
+          id: 'imported',
+          date: '2026-12-09',
+          providerImportKey: yesterday.providerImportKey,
+          providerFingerprint: yesterday.fingerprint,
+        }),
+        ledger({ id: 'manual' }),
+      ],
+    },
+  );
+  assert.equal(result.status, 'review_match');
+  assert.deepEqual(
+    result.candidates.map(({ id }) => id),
+    ['manual'],
+  );
+});
