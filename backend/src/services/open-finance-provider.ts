@@ -1085,6 +1085,17 @@ export async function mapPluggyAccountToCard(
   return { providerAccountId, cardId };
 }
 
+/** A candidate added or removed since the screen was drawn needs a new review. */
+export function sameCandidatesAsShown(
+  current: ReadonlyArray<{ id: string }>,
+  candidateIds: unknown,
+) {
+  if (!Array.isArray(candidateIds) || candidateIds.length !== current.length)
+    return false;
+  const shown = new Set<unknown>(candidateIds);
+  return current.every(({ id }) => shown.has(id));
+}
+
 /**
  * Writes one reviewed movement to the ledger. The client names the movement and
  * the action it was shown; amount, date and account come from the provider
@@ -1100,6 +1111,7 @@ export async function importPluggyTransaction(
     fingerprint,
     reconciliation,
     candidateId,
+    candidateIds,
     cardId,
   } = input;
   if (
@@ -1230,6 +1242,7 @@ export async function importPluggyTransaction(
       transaction.reconciliation !== reconciliation ||
       current.status !== reconciliation ||
       (candidate?.id ?? null) !== candidateId ||
+      !sameCandidatesAsShown(current.candidates, candidateIds) ||
       mapping.cardId !== cardId
     ) {
       throw conflict('A conciliação mudou. Revise a importação');

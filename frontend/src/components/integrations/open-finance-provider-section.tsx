@@ -62,6 +62,7 @@ export function OpenFinanceProviderSection() {
     null,
   );
   const [notice, setNotice] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     let active = true;
@@ -301,13 +302,18 @@ export function OpenFinanceProviderSection() {
                 const target =
                   linking || pendingReceipt ? row.candidates[0] : undefined;
                 // Every record to compare against, before any choice is made.
-                const listed =
+                const comparable =
                   possibleDuplicate || row.reconciliation === 'ambiguous'
-                    ? row.candidates.slice(0, MAX_LISTED_CANDIDATES)
+                    ? row.candidates
                     : [];
-                const hidden = listed.length
-                  ? row.candidates.length - listed.length
-                  : 0;
+                const showingAll = expanded.has(row.providerImportKey);
+                const listed = showingAll
+                  ? comparable
+                  : comparable.slice(0, MAX_LISTED_CANDIDATES);
+                const extra = Math.max(
+                  comparable.length - MAX_LISTED_CANDIDATES,
+                  0,
+                );
                 const listId = `candidates-${row.providerImportKey}`;
                 const targetText = target?.name
                   ? `${target.kind === 'expense' ? 'despesa' : 'entrada'} “${target.name}”, de ${target.date?.split('-').reverse().join('/')}`
@@ -363,8 +369,28 @@ export function OpenFinanceProviderSection() {
                               })}
                             </li>
                           ))}
-                          {hidden > 0 ? <li>e mais {hidden}</li> : null}
                         </ul>
+                      ) : null}
+                      {extra ? (
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          className='h-auto min-h-11 py-2 whitespace-normal'
+                          aria-expanded={showingAll}
+                          aria-controls={listId}
+                          onClick={() =>
+                            setExpanded((keys) => {
+                              const next = new Set(keys);
+                              if (!next.delete(row.providerImportKey))
+                                next.add(row.providerImportKey);
+                              return next;
+                            })
+                          }
+                        >
+                          {showingAll
+                            ? 'Mostrar menos'
+                            : `Mostrar mais ${extra}`}
+                        </Button>
                       ) : null}
                       {failedRow === row.providerImportKey ? (
                         <p role='alert' className='text-sm text-destructive'>
@@ -399,6 +425,9 @@ export function OpenFinanceProviderSection() {
                                 // What this button offered; the server refuses if it changed.
                                 reconciliation: row.reconciliation,
                                 candidateId: row.candidates[0]?.id ?? null,
+                                candidateIds: row.candidates.map(
+                                  ({ id }) => id,
+                                ),
                                 cardId: sourceAccount?.cardId ?? null,
                               });
                               const ledgerKind =

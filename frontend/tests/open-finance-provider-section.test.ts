@@ -391,19 +391,36 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
     const listed = [...(repeated?.querySelectorAll('li') ?? [])].map(
       (item) => item.textContent,
     );
-    assert.equal(listed.length, 6);
+    assert.equal(listed.length, 5);
     assert.equal(
       listed[1],
       'Já importada do banco: despesa “Importada 2”, de 15/12/2026',
     );
-    assert.equal(listed[5], 'e mais 2');
-    const anyway = repeated?.querySelector('button');
+    const [expand, anyway] = [...(repeated?.querySelectorAll('button') ?? [])];
+    assert.equal(expand?.textContent, 'Mostrar mais 2');
+    assert.equal(expand?.getAttribute('aria-expanded'), 'false');
+    await act(async () => expand.click());
+    assert.equal(expand.getAttribute('aria-expanded'), 'true');
+    assert.equal(expand.textContent, 'Mostrar menos');
+    const all = [...(repeated?.querySelectorAll('li') ?? [])];
+    assert.equal(all.length, 7);
+    assert.match(all[6]?.textContent ?? '', /Importada 7/);
     assert.match(anyway?.textContent ?? '', /Importar mesmo assim/);
     const describedBy = anyway?.getAttribute('aria-describedby') ?? '';
     assert.match(
       dom.getElementById(describedBy)?.textContent ?? '',
       /Importada 5/,
     );
+    await act(async () => anyway?.click());
+    await settle();
+    assert.deepEqual(
+      (sent as { candidateIds?: string[] }).candidateIds,
+      [1, 2, 3, 4, 5, 6, 7].map((index) => `expense-dup-${index}`),
+    );
+    writes = 0;
+    importedKeys.delete('key-6');
+    // Clears the invalidation this extra confirmation left behind.
+    queryClient.setQueryData(queryKeys.expenses, []);
     showDuplicates = false;
     await click('Revisar importação');
     previewRefreshes.length = 1;
@@ -469,6 +486,7 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
         fingerprint: 'print-1',
         reconciliation: 'new',
         candidateId: null,
+        candidateIds: [],
         cardId: null,
       },
       'the confirmation names the action that was on screen',
