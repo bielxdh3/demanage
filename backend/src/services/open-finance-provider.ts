@@ -126,9 +126,13 @@ export type ProviderConnectionVersion = {
 
 /** Movements still waiting for the owner's decision. */
 export function isPendingReview(status: string) {
-  return ['new', 'review_match', 'review_possible_bill', 'needs_card'].includes(
-    status,
-  );
+  return [
+    'new',
+    'review_match',
+    'review_possible_bill',
+    'review_possible_duplicate',
+    'needs_card',
+  ].includes(status);
 }
 
 export function providerSyncDisposition(
@@ -901,6 +905,7 @@ export async function createPluggyProviderPreview(
           }
         }
 
+        const providerKeys = new Set(consolidatedTransactions.keys());
         evaluatedTransactions = [...consolidatedTransactions.values()].map(
           ({ accountId, record, transaction, hasConflictingData }) => {
             const mapping = accountMappings.get(accountId);
@@ -915,6 +920,7 @@ export async function createPluggyProviderPreview(
                     cardId: mapping.cardId,
                     existing,
                     billAmountsCents,
+                    providerKeys,
                   })
                 : { status: 'review' as const, candidates: [] };
             return { accountId, record, transaction, decision };
@@ -1006,6 +1012,8 @@ export async function createPluggyProviderPreview(
         ...transactionCardFields(record),
         providerImportKey: transaction.providerImportKey,
         fingerprint: transaction.fingerprint,
+        // The import decides again under the lock and needs the same input.
+        ...('legacy' in transaction ? { legacy: transaction.legacy } : {}),
         reconciliation: decision.status,
         candidates: decision.candidates,
       };
@@ -1077,6 +1085,26 @@ export async function mapPluggyAccountToCard(
   return { providerAccountId, cardId };
 }
 
+/** A candidate added or removed since the screen was drawn needs a new review. */
+export function sameCandidatesAsShown(
+  current: ReadonlyArray<{ id: string }>,
+  candidateIds: unknown,
+  reconciliation?: string,
+) {
+  // A tab opened before candidateIds existed sends only candidateId, which
+  // names all it could show: one record at most, never a possible duplicate.
+  if (
+    candidateIds === undefined &&
+    reconciliation !== undefined &&
+    reconciliation !== 'review_possible_duplicate'
+  )
+    return current.length <= 1;
+  if (!Array.isArray(candidateIds) || candidateIds.length !== current.length)
+    return false;
+  const shown = new Set<unknown>(candidateIds);
+  return current.every(({ id }) => shown.has(id));
+}
+
 /**
  * Writes one reviewed movement to the ledger. The client names the movement and
  * the action it was shown; amount, date and account come from the provider
@@ -1092,6 +1120,7 @@ export async function importPluggyTransaction(
     fingerprint,
     reconciliation,
     candidateId,
+    candidateIds,
     cardId,
   } = input;
   if (
@@ -1099,6 +1128,7 @@ export async function importPluggyTransaction(
     typeof fingerprint !== 'string' ||
     (reconciliation !== 'new' &&
       reconciliation !== 'review_possible_bill' &&
+      reconciliation !== 'review_possible_duplicate' &&
       reconciliation !== 'review_match') ||
     (candidateId !== null && typeof candidateId !== 'string') ||
     (cardId !== null && typeof cardId !== 'string')
@@ -1210,6 +1240,9 @@ export async function importPluggyTransaction(
         billAmountsCents: billAmountsOf(
           preview.bills.flatMap(({ records }) => records),
         ),
+        providerKeys: new Set(
+          preview.transactions.map((row) => row.providerImportKey),
+        ),
       },
     );
     const candidate = current.candidates[0];
@@ -1218,6 +1251,11 @@ export async function importPluggyTransaction(
       transaction.reconciliation !== reconciliation ||
       current.status !== reconciliation ||
       (candidate?.id ?? null) !== candidateId ||
+      !sameCandidatesAsShown(
+        current.candidates,
+        candidateIds,
+        reconciliation,
+      ) ||
       mapping.cardId !== cardId
     ) {
       throw conflict('A conciliação mudou. Revise a importação');
@@ -1226,7 +1264,8 @@ export async function importPluggyTransaction(
     let ledger: { kind: 'expense' | 'entry'; id: string };
     let action: 'imported' | 'linked';
 
-    if (candidate) {
+    // Only a match links; a possible duplicate the user accepts is a new record.
+    if (candidate && reconciliation === 'review_match') {
       await linkLedgerRecord(tx, userId, candidate, provider);
       ledger = candidate;
       action = 'linked';

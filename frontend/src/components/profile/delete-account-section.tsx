@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { VirkiReauthButton } from '@/components/profile/virki-reauth-button';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -96,7 +97,7 @@ export function DeleteAccountSection() {
             <DialogDescription>
               {hasLocalPassword
                 ? 'Todos os seus dados serão apagados e não poderão ser recuperados, nem com o código de recuperação.'
-                : 'Sua sessão autenticada pelo Virki confirma a ação. Todos os seus dados serão apagados e não poderão ser recuperados.'}
+                : 'Todos os seus dados serão apagados e não poderão ser recuperados. Exige uma entrada com o Virki feita há menos de 10 minutos. Se precisar, entre de novo e repita a ação.'}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleDelete} className='space-y-4'>
@@ -112,7 +113,9 @@ export function DeleteAccountSection() {
                   required
                 />
               </div>
-            ) : null}
+            ) : (
+              <VirkiReauthButton />
+            )}
             <div className='space-y-2'>
               <Label htmlFor='delete-account-confirmation'>
                 Digite {CONFIRMATION_WORD} para confirmar

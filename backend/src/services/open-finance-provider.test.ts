@@ -1918,3 +1918,57 @@ test('late previews do not overwrite a newer sync or connection revision', async
     });
   }
 });
+
+test('provider preview collects the snapshot keys once, however many movements it has', async (t) => {
+  const createPreview = await loadPreview();
+  if (!createPreview) return;
+
+  const keys = Map.prototype.keys;
+  let collected = 0;
+  t.mock.method(Map.prototype, 'keys', function (this: Map<unknown, unknown>) {
+    if (String(this.entries().next().value?.[0]).startsWith('pluggy:')) {
+      collected += 1;
+    }
+    return keys.call(this);
+  });
+
+  await createPreview(
+    'synthetic-user',
+    snapshot(['one', 'two', 'three']),
+    fakeDatabase([]).database,
+  );
+
+  assert.equal(collected, 1);
+});
+
+test('a possible duplicate is confirmed only for the exact candidates that were shown', async () => {
+  const service = await import('@/services/open-finance-provider');
+  const check = Reflect.get(service, 'sameCandidatesAsShown');
+  assert.equal(typeof check, 'function');
+  const current = [{ id: 'a' }, { id: 'b' }];
+
+  assert.equal(check(current, ['a', 'b']), true);
+  assert.equal(check(current, ['b', 'a']), true);
+  // One added or removed since the screen was drawn, even keeping the first.
+  assert.equal(check(current, ['a']), false);
+  assert.equal(check(current, ['a', 'b', 'c']), false);
+  assert.equal(check(current, ['a', 'c']), false);
+  assert.equal(check(current, undefined), false);
+});
+
+test('a tab opened before candidateIds existed still confirms what candidateId determines', async () => {
+  const { sameCandidatesAsShown } =
+    await import('@/services/open-finance-provider');
+  const one = [{ id: 'a' }];
+
+  assert.equal(sameCandidatesAsShown([], undefined, 'new'), true);
+  assert.equal(sameCandidatesAsShown(one, undefined, 'review_match'), true);
+  assert.equal(
+    sameCandidatesAsShown(one, undefined, 'review_possible_duplicate'),
+    false,
+  );
+  assert.equal(
+    sameCandidatesAsShown([...one, { id: 'b' }], undefined, 'review_match'),
+    false,
+  );
+});

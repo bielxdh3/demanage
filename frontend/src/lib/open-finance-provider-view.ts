@@ -13,6 +13,11 @@ const ROW_VIEWS: Record<string, { label: string; action: string | null }> = {
     label: 'Pode ser pagamento de fatura: importe só se for outra despesa',
     action: 'Importar como outra despesa',
   },
+  review_possible_duplicate: {
+    label:
+      'Possível duplicata: já há um lançamento importado com o mesmo valor, na mesma data ou na véspera',
+    action: 'Importar mesmo assim (é outra movimentação)',
+  },
   review_invoice_payment: {
     label: 'Pagamento de fatura: não vira nova despesa',
     action: null,
@@ -35,6 +40,22 @@ const ROW_VIEWS: Record<string, { label: string; action: string | null }> = {
     action: null,
   },
 };
+
+export function describeProviderCandidate({
+  kind,
+  name,
+  date,
+  imported,
+}: {
+  kind: 'expense' | 'entry';
+  name?: string;
+  date?: string;
+  imported?: boolean;
+}) {
+  const origin = imported ? 'Já importada do banco' : 'Lançamento manual';
+  const record = kind === 'expense' ? 'despesa' : 'entrada';
+  return `${origin}: ${record} “${name ?? 'sem nome'}”, de ${date?.split('-').reverse().join('/') ?? 'data não informada'}`;
+}
 
 export function getProviderRowView(reconciliation: string) {
   return ROW_VIEWS[reconciliation] ?? { label: 'Revisão manual', action: null };

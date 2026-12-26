@@ -40,6 +40,7 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
   let gate: Promise<void> | null = null;
   let cardFails = false;
   let consentExpired = false;
+  let showDuplicates = true;
   let sent: unknown;
   const previewRefreshes: boolean[] = [];
   const importedKeys = new Set<string>();
@@ -201,6 +202,51 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
             reconciliation: importedKeys.has('key-3') ? 'duplicate' : 'new',
             candidates: [],
           },
+          ...(showDuplicates
+            ? [
+                {
+                  accountId: 'account-1',
+                  date: '2026-12-15',
+                  description: 'Compra repetida',
+                  amount: '-100.00',
+                  currencyCode: previewCurrencyCode,
+                  providerImportKey: 'key-6',
+                  fingerprint: 'print-6',
+                  reconciliation: 'review_possible_duplicate',
+                  candidates: [1, 2, 3, 4, 5, 6, 7].map((index) => ({
+                    id: `expense-dup-${index}`,
+                    kind: 'expense',
+                    name: `Importada ${index}`,
+                    date: '2026-12-15',
+                  })),
+                },
+              ]
+            : []),
+          {
+            accountId: 'account-1',
+            date: '2026-12-16',
+            description: 'Compra ambígua',
+            amount: '-9.00',
+            currencyCode: previewCurrencyCode,
+            providerImportKey: 'key-5',
+            fingerprint: 'print-5',
+            reconciliation: 'ambiguous',
+            candidates: [
+              {
+                id: 'expense-7',
+                kind: 'expense',
+                name: 'Padaria do banco',
+                date: '2026-12-16',
+                imported: true,
+              },
+              {
+                id: 'expense-8',
+                kind: 'expense',
+                name: 'Padaria anotada',
+                date: '2026-12-16',
+              },
+            ],
+          },
           {
             accountId: 'account-1',
             date: '2026-12-10',
@@ -322,6 +368,62 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
     ].find((item) =>
       item.textContent?.includes('Mercado ficticio'),
     )?.textContent;
+    // Long action labels must wrap inside a 320px wide screen.
+    const actions = [
+      ...dom.querySelectorAll('ul[aria-label="Movimentações do banco"] button'),
+    ];
+    assert.ok(actions.length > 0);
+    for (const action of actions) {
+      const classes = action.className.split(/\s+/);
+      assert.ok(classes.includes('whitespace-normal'), action.className);
+      assert.ok(classes.includes('h-auto'), action.className);
+      assert.ok(!classes.includes('whitespace-nowrap'), action.className);
+    }
+    const ambiguous = [
+      ...dom.querySelectorAll('ul[aria-label="Movimentações do banco"] > li'),
+    ].find((item) => item.textContent?.includes('Compra ambígua'));
+    assert.match(ambiguous?.textContent ?? '', /Já importada do banco.*Padaria do banco/);
+    assert.match(ambiguous?.textContent ?? '', /Lançamento manual.*Padaria anotada/);
+    assert.equal(ambiguous?.querySelectorAll('button').length, 0);
+    const repeated = [
+      ...dom.querySelectorAll('ul[aria-label="Movimentações do banco"] > li'),
+    ].find((item) => item.textContent?.includes('Compra repetida'));
+    const listed = [...(repeated?.querySelectorAll('li') ?? [])].map(
+      (item) => item.textContent,
+    );
+    assert.equal(listed.length, 5);
+    assert.equal(
+      listed[1],
+      'Já importada do banco: despesa “Importada 2”, de 15/12/2026',
+    );
+    const [expand, anyway] = [...(repeated?.querySelectorAll('button') ?? [])];
+    assert.equal(expand?.textContent, 'Mostrar mais 2');
+    assert.equal(expand?.getAttribute('aria-expanded'), 'false');
+    await act(async () => expand.click());
+    assert.equal(expand.getAttribute('aria-expanded'), 'true');
+    assert.equal(expand.textContent, 'Mostrar menos');
+    const all = [...(repeated?.querySelectorAll('li') ?? [])];
+    assert.equal(all.length, 7);
+    assert.match(all[6]?.textContent ?? '', /Importada 7/);
+    assert.match(anyway?.textContent ?? '', /Importar mesmo assim/);
+    const describedBy = anyway?.getAttribute('aria-describedby') ?? '';
+    assert.match(
+      dom.getElementById(describedBy)?.textContent ?? '',
+      /Importada 5/,
+    );
+    await act(async () => anyway?.click());
+    await settle();
+    assert.deepEqual(
+      (sent as { candidateIds?: string[] }).candidateIds,
+      [1, 2, 3, 4, 5, 6, 7].map((index) => `expense-dup-${index}`),
+    );
+    writes = 0;
+    importedKeys.delete('key-6');
+    // Clears the invalidation this extra confirmation left behind.
+    queryClient.setQueryData(queryKeys.expenses, []);
+    showDuplicates = false;
+    await click('Revisar importação');
+    previewRefreshes.length = 1;
     assert.match(accounts ?? '', /US\$/);
     assert.match(accounts ?? '', /123,45/);
     assert.doesNotMatch(accounts ?? '', /R\$/);
@@ -384,6 +486,7 @@ test('row confirmations reuse the reviewed snapshot, distinguish equal card purc
         fingerprint: 'print-1',
         reconciliation: 'new',
         candidateId: null,
+        candidateIds: [],
         cardId: null,
       },
       'the confirmation names the action that was on screen',

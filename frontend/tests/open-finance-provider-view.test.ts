@@ -84,3 +84,30 @@ test('focus advances to the next actionable provider row and stops after the las
   assert.equal(getNextProviderActionKey(rows, 'first'), 'last');
   assert.equal(getNextProviderActionKey(rows, 'last'), null);
 });
+
+test('a possible duplicate says so and stays importable on explicit choice', () => {
+  const view = getProviderRowView('review_possible_duplicate');
+  assert.match(view.label, /Possível duplicata/);
+  assert.doesNotMatch(view.label, /cartão/);
+  assert.equal(view.action, 'Importar mesmo assim (é outra movimentação)');
+});
+
+test('an ambiguous row lists each record with its origin', () => {
+  const describe = Reflect.get(providerView, 'describeProviderCandidate');
+  assert.equal(typeof describe, 'function');
+  assert.equal(
+    describe({ kind: 'expense', name: 'Mercado', date: '2026-12-10', imported: true }),
+    'Já importada do banco: despesa “Mercado”, de 10/12/2026',
+  );
+  assert.equal(
+    describe({ kind: 'entry', name: 'Venda', date: '2026-12-10' }),
+    'Lançamento manual: entrada “Venda”, de 10/12/2026',
+  );
+});
+
+test('a possible duplicate label also covers the record dated the day before', () => {
+  assert.match(
+    getProviderRowView('review_possible_duplicate').label,
+    /mesma data ou na véspera/,
+  );
+});

@@ -1,9 +1,20 @@
 import { randomBytes } from 'node:crypto';
-import { type Request, type Response, Router } from 'express';
+import {
+  type NextFunction,
+  type Request,
+  type Response,
+  Router,
+} from 'express';
 
 import { forbidden, unauthorized } from '@/http/errors';
 import { bodyOf, requireUserId } from '@/http/request';
-import { comparePassword, setAuthCookie, signAuthToken } from '@/lib/auth';
+import {
+  AUTH_COOKIE_NAME,
+  comparePassword,
+  setAuthCookie,
+  signAuthToken,
+  verifyAuthToken,
+} from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { strictBrowserOrigin } from '@/middlewares/csrf-protection';
 import { requireAuth } from '@/middlewares/require-auth';
@@ -15,6 +26,7 @@ import { createVirkiFlowStore } from '../virki/flow-store';
 import {
   createVirkiOidcService,
   type VirkiOidcConfig,
+  VirkiOidcError,
   type VirkiOidcService,
 } from '../virki/oidc';
 import { createVirkiUserStore } from '../virki/user-store';
@@ -93,7 +105,8 @@ function redirectToLogin(res: Response, params: Record<string, string> = {}) {
 /** Para onde o navegador volta depois de um callback aceito. */
 export function virkiResultUrl(
   result:
-    | { kind: 'login' }
+    | { kind: 'login'; reauth?: boolean }
+    | { kind: 'reauth-failed' }
     | { kind: 'signup-rejected' }
     | { kind: 'linked' }
     | { kind: 'unlinked'; emailMatch: boolean },
@@ -103,6 +116,12 @@ export function virkiResultUrl(
   }
   if (result.kind === 'signup-rejected') {
     return frontEndUrl('/login', { virki: 'cadastro-nao-confirmado' });
+  }
+  if (result.kind === 'reauth-failed') {
+    return frontEndUrl('/perfil', { virki: 'reauth-erro' });
+  }
+  if (result.kind === 'login' && result.reauth) {
+    return frontEndUrl('/perfil', { virki: 'confirmada' });
   }
   if (result.kind === 'login') {
     // A tela de login libera o bloqueio de um logout local anterior.
@@ -182,7 +201,17 @@ async function startVirkiFlow(req: Request, res: Response, signup: boolean) {
     const service = serviceFor(config, autoSignup);
     const flow = signup
       ? await service.beginSignup(binding)
-      : await service.beginLogin(binding, idpHint);
+      : await service.beginLogin(
+          binding,
+          idpHint,
+          // `requireAuth` already ran for a reauthentication.
+          body.reauth === true
+            ? {
+                userId: requireUserId(req),
+                sessionVersion: req.authSession?.sessionVersion ?? 0,
+              }
+            : undefined,
+        );
     res.cookie(PREAUTH_COOKIE, binding, cookieOptions());
     return res.json({ authorizationUrl: flow.authorizationUrl });
   } catch {
@@ -192,7 +221,53 @@ async function startVirkiFlow(req: Request, res: Response, signup: boolean) {
   }
 }
 
-virkiRoutes.post('/auth/virki/start', async (req, res) => {
+/** Only a signed-in person can ask to confirm who they are. */
+function requireAuthToReauthenticate(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  if (bodyOf(req).reauth !== true) return next();
+  return requireAuth(req, res, next);
+}
+
+/** The browser may have switched accounts while the person was at Virki. */
+function holdsSessionOf(req: Request, userId: string, sessionVersion: number) {
+  const token: unknown = req.cookies?.[AUTH_COOKIE_NAME];
+  if (typeof token !== 'string') return false;
+  try {
+    const claims = verifyAuthToken(token);
+    return (
+      claims.userId === userId &&
+      (claims.sessionVersion ?? 0) === sessionVersion
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Signs with the session version the flow validated: a reset or revocation
+ * that lands before the cookie is issued refuses it instead of renewing it.
+ */
+export async function virkiSessionToken(
+  req: Request,
+  result: {
+    user: { id: string; sessionVersion: number };
+    authTime?: number;
+    reauth?: boolean;
+  },
+  findUser: (id: string) => Promise<{ sessionVersion: number } | null> = (id) =>
+    prisma.user.findUnique({ where: { id } }),
+) {
+  const { id, sessionVersion } = result.user;
+  const current = await findUser(id);
+  if (current?.sessionVersion !== sessionVersion) return null;
+  if (result.reauth && !holdsSessionOf(req, id, sessionVersion)) return null;
+  return signAuthToken(id, sessionVersion, result.authTime);
+}
+
+virkiRoutes.post('/auth/virki/start', requireAuthToReauthenticate, async (req, res) => {
   return startVirkiFlow(req, res, false);
 });
 
@@ -267,13 +342,18 @@ virkiRoutes.get('/auth/virki/callback', async (req, res) => {
       return res.redirect(303, virkiResultUrl(result));
     }
 
-    const user = await prisma.user.findUnique({
-      where: { id: result.user.id },
-    });
-    if (!user) return redirectToLogin(res, { virki: 'erro' });
-    setAuthCookie(res, signAuthToken(user.id, user.sessionVersion), req);
+    const token = await virkiSessionToken(req, result);
+    if (!token) {
+      return result.reauth
+        ? res.redirect(303, virkiResultUrl({ kind: 'reauth-failed' }))
+        : redirectToLogin(res, { virki: 'erro' });
+    }
+    setAuthCookie(res, token, req);
     return res.redirect(303, virkiResultUrl(result));
-  } catch {
+  } catch (error) {
+    if (error instanceof VirkiOidcError && error.reauth) {
+      return res.redirect(303, virkiResultUrl({ kind: 'reauth-failed' }));
+    }
     return redirectToLogin(res, { virki: 'erro' });
   }
 });

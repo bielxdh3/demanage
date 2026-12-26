@@ -22,6 +22,8 @@ export type ProviderTransaction = {
   status?: string | null;
   description?: string | null;
   billId?: string | null;
+  /** Sets apart fingerprints written under a different reading of the source. */
+  fingerprintVersion?: number;
 };
 
 export function normalizeProviderTransaction(transaction: ProviderTransaction) {
@@ -54,6 +56,9 @@ export function normalizeProviderTransaction(transaction: ProviderTransaction) {
         transaction.status ?? null,
         description,
         transaction.billId ?? null,
+        ...(transaction.fingerprintVersion
+          ? [transaction.fingerprintVersion]
+          : []),
       ]),
     )
     .digest('hex');
@@ -93,6 +98,12 @@ function dayKeyOfProviderDate(value: unknown): string {
   if (typeof value !== 'string')
     throw new Error('Pluggy transaction date is invalid');
   if (parseDayKey(value)) return value;
+  // Pluggy sends ISO 8601 UTC. Exactly midnight means a date without a time,
+  // so converting it to São Paulo would move it to the previous day.
+  const dateOnly = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?(?:Z|\+00:00)$/.exec(
+    value,
+  )?.[1];
+  if (dateOnly && parseDayKey(dateOnly)) return dateOnly;
   const date = new Date(value);
   if (Number.isNaN(date.getTime()))
     throw new Error('Pluggy transaction date is invalid');
@@ -128,7 +139,7 @@ export function normalizePluggyTransaction(
       ? ((creditCardMetadata as Record<string, unknown>).billId as string)
       : null;
 
-  return normalizeProviderTransaction({
+  const source: ProviderTransaction = {
     provider: 'pluggy',
     itemId,
     accountId,
@@ -140,7 +151,24 @@ export function normalizePluggyTransaction(
     status: record.status,
     description: record.description,
     billId,
-  });
+  };
+  // Date-only movements used to be stored on the previous day (São Paulo
+  // midnight), and records imported then carry that day in their unversioned
+  // fingerprint. New ones are versioned, so a later date correction from the
+  // bank can never pass for the old reading.
+  const previousDate = parseDayKey(record.date)
+    ? (source.date as string)
+    : dayKeyInSaoPaulo(new Date(record.date as string));
+  return {
+    ...normalizeProviderTransaction({ ...source, fingerprintVersion: 2 }),
+    legacy: {
+      date: previousDate,
+      fingerprint: normalizeProviderTransaction({
+        ...source,
+        date: previousDate,
+      }).fingerprint,
+    },
+  };
 }
 
 export type ExistingLedgerRecord = {
@@ -183,6 +211,7 @@ export type ReconciliationStatus =
   | 'review'
   | 'review_invoice_payment'
   | 'review_possible_bill'
+  | 'review_possible_duplicate'
   | 'review_match'
   | 'review_changed'
   | 'review_recurring'
@@ -191,7 +220,10 @@ export type ReconciliationStatus =
   | 'new';
 
 type ReconciliationCandidate = Pick<ExistingLedgerRecord, 'id' | 'kind'> &
-  Partial<Pick<ExistingLedgerRecord, 'name' | 'date'>>;
+  Partial<Pick<ExistingLedgerRecord, 'name' | 'date'>> & {
+    /** Already linked to a bank movement. */
+    imported?: boolean;
+  };
 
 function candidatesOf(
   records: ExistingLedgerRecord[],
@@ -356,12 +388,14 @@ export function reconcileProviderTransaction(
     | 'direction'
     | 'signedAmount'
     | 'description'
-  >,
+  > & { legacy?: { date: string; fingerprint: string } },
   context: {
     accountType: 'BANK' | 'CREDIT';
     cardId: string | null;
     existing: ExistingLedgerRecord[];
     billAmountsCents?: number[];
+    /** Every movement the provider returned in this same read. */
+    providerKeys?: ReadonlySet<string>;
   },
 ): { status: ReconciliationStatus; candidates: ReconciliationCandidate[] } {
   const identityMatches = context.existing
@@ -373,7 +407,8 @@ export function reconcileProviderTransaction(
     const changed = identityMatches.some(
       (record) =>
         record.providerFingerprint &&
-        record.providerFingerprint !== transaction.fingerprint,
+        record.providerFingerprint !== transaction.fingerprint &&
+        record.providerFingerprint !== transaction.legacy?.fingerprint,
     );
     return {
       status: changed ? 'review_changed' : 'duplicate',
@@ -455,6 +490,48 @@ export function reconcileProviderTransaction(
     )
     .sort((left, right) => left.id.localeCompare(right.id));
 
+  // The provider can reissue item, account or transaction ids, which makes an
+  // imported movement look new. It may also be a second equal purchase, so the
+  // user decides and can still import it. An imported movement the bank still
+  // returns is a different one, so an equal purchase next to it stays new.
+  const sameAsImported = context.existing
+    .filter(
+      (record) =>
+        record.providerImportKey &&
+        record.providerImportKey !== transaction.providerImportKey &&
+        !context.providerKeys?.has(record.providerImportKey) &&
+        record.kind === expectedKind &&
+        record.amountCents === amountCents &&
+        (record.date.slice(0, 10) === date ||
+          // The previous day only for a record the old reading itself wrote.
+          (record.date.slice(0, 10) === transaction.legacy?.date &&
+            record.providerFingerprint === transaction.legacy?.fingerprint)) &&
+        // Same origin, read from the record: a card purchase carries a card
+        // (any card, the account may have been remapped), a bank one does not.
+        // Archived and voided records count, as they do for the same id.
+        (context.accountType === 'CREDIT'
+          ? record.cardId !== null ||
+            (record.splitParts?.some((part) => part.cardId !== null) ?? false)
+          : // With splits, the aggregated card is empty for two cards too.
+            record.splitParts?.length
+            ? record.splitParts.some((part) => part.cardId === null)
+            : record.cardId === null),
+    )
+    .sort((left, right) => left.id.localeCompare(right.id));
+  // An imported duplicate and a manual record both match: nothing says which
+  // one this movement is, so neither a link nor a new record is offered.
+  if (candidates.length > 0 && sameAsImported.length > 0) {
+    return {
+      status: 'ambiguous',
+      candidates: [
+        ...candidatesOf(sameAsImported).map((found) => ({
+          ...found,
+          imported: true,
+        })),
+        ...candidatesOf(candidates),
+      ],
+    };
+  }
   if (candidates.length > 1)
     return { status: 'ambiguous', candidates: candidatesOf(candidates) };
   if (
@@ -501,6 +578,12 @@ export function reconcileProviderTransaction(
     return {
       status: 'review_recurring',
       candidates: candidatesOf(alreadyCounted),
+    };
+  }
+  if (sameAsImported.length > 0) {
+    return {
+      status: 'review_possible_duplicate',
+      candidates: candidatesOf(sameAsImported),
     };
   }
   const possibleBill =

@@ -186,3 +186,27 @@ test('an exhausted Virki budget leaves the password login budget intact', async 
     assert.equal((await request('/auth/login', json('{}'))).status, 400);
   });
 });
+
+test('Virki signup start is origin-checked and shares the strict Virki budget', async () => {
+  await withServer(async (request) => {
+    const crossOrigin = await request('/auth/virki/signup/start', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://evil.example',
+      },
+      body: '{}',
+    });
+    assert.equal(crossOrigin.status, 403);
+
+    let status = 0;
+    for (let i = 0; i < 101 && status !== 429; i++) {
+      status = (await request('/auth/virki/start', json('{}'))).status;
+    }
+    assert.equal(status, 429);
+    assert.equal(
+      (await request('/auth/virki/signup/start', json('{}'))).status,
+      429,
+    );
+  });
+});

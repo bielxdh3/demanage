@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
 import { listCards } from '@/lib/cards-api';
 import {
+  describeProviderCandidate,
   formatProviderCurrency,
   getNextProviderActionKey,
   getProviderRowView,
@@ -39,9 +40,12 @@ type Preview = {
       kind: 'expense' | 'entry';
       name?: string;
       date?: string;
+      imported?: boolean;
     }>;
   }>;
 };
+
+const MAX_LISTED_CANDIDATES = 5;
 
 export function OpenFinanceProviderSection() {
   const queryClient = useQueryClient();
@@ -58,6 +62,7 @@ export function OpenFinanceProviderSection() {
     null,
   );
   const [notice, setNotice] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     let active = true;
@@ -292,8 +297,24 @@ export function OpenFinanceProviderSection() {
                 const linking = row.reconciliation === 'review_match';
                 const pendingReceipt =
                   row.reconciliation === 'review_pending_receipt';
+                const possibleDuplicate =
+                  row.reconciliation === 'review_possible_duplicate';
                 const target =
                   linking || pendingReceipt ? row.candidates[0] : undefined;
+                // Every record to compare against, before any choice is made.
+                const comparable =
+                  possibleDuplicate || row.reconciliation === 'ambiguous'
+                    ? row.candidates
+                    : [];
+                const showingAll = expanded.has(row.providerImportKey);
+                const listed = showingAll
+                  ? comparable
+                  : comparable.slice(0, MAX_LISTED_CANDIDATES);
+                const extra = Math.max(
+                  comparable.length - MAX_LISTED_CANDIDATES,
+                  0,
+                );
+                const listId = `candidates-${row.providerImportKey}`;
                 const targetText = target?.name
                   ? `${target.kind === 'expense' ? 'despesa' : 'entrada'} “${target.name}”, de ${target.date?.split('-').reverse().join('/')}`
                   : null;
@@ -332,6 +353,45 @@ export function OpenFinanceProviderSection() {
                             : `Será vinculado à ${targetText}`}
                         </p>
                       ) : null}
+                      {listed.length ? (
+                        <ul
+                          id={listId}
+                          aria-label={`Lançamentos parecidos com ${row.description}`}
+                          className='space-y-1 text-xs text-foreground'
+                        >
+                          {listed.map((candidate) => (
+                            <li key={candidate.id} className='break-words'>
+                              {describeProviderCandidate({
+                                ...candidate,
+                                // Only imported records make a possible duplicate.
+                                imported:
+                                  possibleDuplicate || candidate.imported,
+                              })}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                      {extra ? (
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          className='h-auto min-h-11 py-2 whitespace-normal'
+                          aria-expanded={showingAll}
+                          aria-controls={listId}
+                          onClick={() =>
+                            setExpanded((keys) => {
+                              const next = new Set(keys);
+                              if (!next.delete(row.providerImportKey))
+                                next.add(row.providerImportKey);
+                              return next;
+                            })
+                          }
+                        >
+                          {showingAll
+                            ? 'Mostrar menos'
+                            : `Mostrar mais ${extra}`}
+                        </Button>
+                      ) : null}
                       {failedRow === row.providerImportKey ? (
                         <p role='alert' className='text-sm text-destructive'>
                           {error?.message}
@@ -351,8 +411,9 @@ export function OpenFinanceProviderSection() {
                         }}
                         type='button'
                         variant='outline'
-                        className='min-h-11 w-full sm:w-auto'
+                        className='h-auto min-h-11 w-full py-2 text-center whitespace-normal sm:w-auto'
                         disabled={busy !== null}
+                        aria-describedby={listed.length ? listId : undefined}
                         aria-label={`${view.action}: ${row.description}, ${day}/${month}, ${sourceAccountLabel}${destinationCardLabel ? `, ${destinationCardLabel}` : ''}${targetText ? `, ${targetText}` : ''}`}
                         onClick={() =>
                           void run(
@@ -364,6 +425,9 @@ export function OpenFinanceProviderSection() {
                                 // What this button offered; the server refuses if it changed.
                                 reconciliation: row.reconciliation,
                                 candidateId: row.candidates[0]?.id ?? null,
+                                candidateIds: row.candidates.map(
+                                  ({ id }) => id,
+                                ),
                                 cardId: sourceAccount?.cardId ?? null,
                               });
                               const ledgerKind =

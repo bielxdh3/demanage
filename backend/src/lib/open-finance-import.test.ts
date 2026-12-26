@@ -4,6 +4,7 @@ import test from 'node:test';
 import * as openFinanceImport from '@/lib/open-finance-import';
 import {
   type ExistingLedgerRecord,
+  normalizePluggyTransaction,
   normalizeProviderTransaction,
   reconcileProviderTransaction,
 } from '@/lib/open-finance-import';
@@ -644,10 +645,12 @@ function ledger(
 
 const bank = { accountType: 'BANK' as const, cardId: null };
 
-test('a record already linked to another provider movement is never suggested again', () => {
+test('a record already linked to another provider movement is never suggested for linking', () => {
   const result = reconcileProviderTransaction(posted('debit'), {
     ...bank,
     existing: [ledger({ providerImportKey: 'pluggy:other' })],
+    // The bank still returns the imported movement, so this is another one.
+    providerKeys: new Set(['pluggy:other']),
   });
   assert.deepEqual(result, { status: 'new', candidates: [] });
 });
@@ -666,6 +669,7 @@ test('a single 100% card allocation does not hold an independent equal purchase'
       accountType: 'CREDIT',
       cardId,
       existing: [firstPurchase],
+      providerKeys: new Set(['pluggy:tx-first']),
     });
     assert.equal(result.status, 'new', `card ${cardId}`);
   }
@@ -762,6 +766,8 @@ test('full card allocations link while real split parts stay held only by their 
         accountType: testCase.accountType,
         cardId: testCase.cardId,
         existing: [...testCase.existing],
+        // The imported movement is still returned by the bank.
+        providerKeys: new Set(['pluggy:tx-first']),
       },
     );
 
@@ -1144,4 +1150,301 @@ test('a subscription edited before its start is matched at the price billing cha
 
   assert.equal(status('110.00'), 'review_recurring');
   assert.equal(status('100.00'), 'new');
+});
+
+test('a midnight UTC provider date keeps its calendar day; real instants convert to São Paulo', () => {
+  const dateOf = (date: string) =>
+    normalizePluggyTransaction('item-1', 'account-1', {
+      id: 'tx-1',
+      type: 'DEBIT',
+      amount: -10,
+      currencyCode: 'BRL',
+      status: 'POSTED',
+      description: 'Compra',
+      date,
+    }).date;
+
+  assert.equal(dateOf('2026-12-10T00:00:00.000Z'), '2026-12-10');
+  assert.equal(dateOf('2026-12-10T00:00:00Z'), '2026-12-10');
+  assert.equal(dateOf('2026-12-10'), '2026-12-10');
+  assert.equal(dateOf('2026-12-10T00:00:00.001Z'), '2026-12-09');
+  assert.equal(dateOf('2026-12-10T02:30:00.000Z'), '2026-12-09');
+  assert.equal(dateOf('2026-12-10T18:00:00.000Z'), '2026-12-10');
+});
+
+test('a movement whose provider ids changed is held as a possible duplicate, not new', () => {
+  const imported = ledger({ providerImportKey: 'pluggy:old-item' });
+  assert.deepEqual(
+    reconcileProviderTransaction(posted('debit'), {
+      ...bank,
+      existing: [imported],
+    }),
+    {
+      status: 'review_possible_duplicate',
+      candidates: [{ id: 'record-1', kind: 'expense' }],
+    },
+  );
+
+  // Still returned by the bank: a second real purchase stays importable.
+  assert.equal(
+    reconcileProviderTransaction(posted('debit'), {
+      ...bank,
+      existing: [imported],
+      providerKeys: new Set(['pluggy:old-item']),
+    }).status,
+    'new',
+  );
+
+  // Value, date and kind must match.
+  for (const other of [
+    { amountCents: 9_999 },
+    { date: '2026-12-11' },
+    { kind: 'entry' as const },
+    { cardId: 'card-1' }, // a bank movement never matches a card purchase
+  ]) {
+    const result = reconcileProviderTransaction(posted('debit'), {
+      ...bank,
+      existing: [{ ...imported, ...other }],
+    });
+    assert.equal(result.status, 'new', JSON.stringify(other));
+  }
+});
+
+test('records imported under the previous date of a midnight movement are still recognised', () => {
+  const read = (id: string, date: string) =>
+    normalizePluggyTransaction('item-1', 'account-1', {
+      id,
+      type: 'DEBIT',
+      amount: -100,
+      currencyCode: 'BRL',
+      status: 'POSTED',
+      description: 'Compra',
+      date,
+    });
+  // What the old code stored: the São Paulo day before, unversioned.
+  const before = normalizeProviderTransaction({
+    provider: 'pluggy',
+    itemId: 'item-1',
+    accountId: 'account-1',
+    transactionId: 'tx-1',
+    direction: 'debit',
+    amountMagnitude: '100.00',
+    date: '2026-12-09',
+    currency: 'BRL',
+    status: 'POSTED',
+    description: 'Compra',
+  });
+  const imported = ledger({
+    date: '2026-12-09',
+    providerImportKey: before.providerImportKey,
+    providerFingerprint: before.fingerprint,
+  });
+  const statusOf = (
+    transaction: ReturnType<typeof read>,
+    record = imported,
+  ) =>
+    reconcileProviderTransaction(transaction, {
+      ...bank,
+      existing: [record],
+    }).status;
+  const midnight = '2026-12-10T00:00:00.000Z';
+
+  assert.equal(statusOf(read('tx-1', midnight)), 'duplicate');
+  assert.equal(
+    statusOf(read('tx-reissued', midnight)),
+    'review_possible_duplicate',
+  );
+  // A real change at the bank still goes back to review.
+  assert.equal(
+    statusOf(read('tx-1', '2026-12-11T00:00:00.000Z')),
+    'review_changed',
+  );
+  // Only date-only movements ever had the earlier day.
+  assert.equal(
+    statusOf(read('tx-reissued', '2026-12-10T15:00:00.000Z')),
+    'new',
+  );
+});
+
+test('a reissued card movement is held even if the account now points to another card', () => {
+  const imported = ledger({
+    cardId: 'card-1',
+    providerImportKey: 'pluggy:old-item',
+  });
+  for (const cardId of ['card-1', 'card-2']) {
+    assert.equal(
+      reconcileProviderTransaction(posted('debit'), {
+        accountType: 'CREDIT',
+        cardId,
+        existing: [imported],
+      }).status,
+      'review_possible_duplicate',
+      cardId,
+    );
+  }
+});
+
+test('possible duplicates match the origin of the imported record, in every state', () => {
+  const imported = ledger({ providerImportKey: 'pluggy:old-item' });
+  const statusOf = (
+    accountType: 'BANK' | 'CREDIT',
+    overrides: Partial<ExistingLedgerRecord>,
+  ) =>
+    reconcileProviderTransaction(posted('debit'), {
+      accountType,
+      cardId: accountType === 'CREDIT' ? 'card-2' : null,
+      existing: [{ ...imported, ...overrides }],
+    }).status;
+  const mixed = {
+    hasPaymentSplits: true,
+    splitParts: [
+      { amountCents: 7000, cardId: 'card-1' },
+      { amountCents: 3000, cardId: null },
+    ],
+  };
+
+  // A bank expense from another read is not a card purchase.
+  assert.equal(statusOf('CREDIT', {}), 'new');
+  assert.equal(statusOf('CREDIT', { cardId: 'card-1' }), 'review_possible_duplicate');
+  assert.equal(statusOf('BANK', {}), 'review_possible_duplicate');
+  // Split by the user after the import: either origin is possible.
+  assert.equal(statusOf('CREDIT', mixed), 'review_possible_duplicate');
+  assert.equal(statusOf('BANK', mixed), 'review_possible_duplicate');
+  // Archiving or voiding does not make the movement new again, as with the same id.
+  for (const state of ['archivedAt', 'voidedAt'] as const) {
+    assert.equal(
+      statusOf('BANK', { [state]: '2026-12-11T00:00:00.000Z' }),
+      'review_possible_duplicate',
+      state,
+    );
+  }
+});
+
+test('an expense split only between cards is not a bank expense', () => {
+  const statusOf = (splitCards: Array<string | null>) =>
+    reconcileProviderTransaction(posted('debit'), {
+      ...bank,
+      existing: [
+        ledger({
+          providerImportKey: 'pluggy:old-item',
+          // The aggregated card is empty whenever there is more than one.
+          cardId: null,
+          hasPaymentSplits: true,
+          splitParts: splitCards.map((cardId) => ({
+            amountCents: 5_000,
+            cardId,
+          })),
+        }),
+      ],
+    }).status;
+
+  assert.equal(statusOf(['card-1', 'card-2']), 'new');
+  assert.equal(statusOf(['card-1', null]), 'review_possible_duplicate');
+});
+
+test('a manual record is never offered for linking while an imported duplicate also matches', () => {
+  for (const [accountType, cardId] of [
+    ['BANK', null],
+    ['CREDIT', 'card-1'],
+  ] as const) {
+    const manual = ledger({ id: 'manual', cardId });
+    const imported = ledger({
+      id: 'imported',
+      cardId,
+      providerImportKey: 'pluggy:old-item',
+    });
+    const result = reconcileProviderTransaction(posted('debit'), {
+      accountType,
+      cardId,
+      existing: [manual, imported],
+    });
+    assert.equal(result.status, 'ambiguous', accountType);
+    assert.deepEqual(
+      result.candidates.map(({ id }) => id),
+      ['imported', 'manual'],
+    );
+    // The screen needs to tell which of the two came from the bank.
+    assert.deepEqual(
+      result.candidates.map(({ imported: fromBank }) => fromBank ?? false),
+      [true, false],
+    );
+    // The bank still returns the imported one: only the manual record matches.
+    assert.equal(
+      reconcileProviderTransaction(posted('debit'), {
+        accountType,
+        cardId,
+        existing: [manual, imported],
+        providerKeys: new Set(['pluggy:old-item']),
+      }).status,
+      'review_match',
+      accountType,
+    );
+  }
+});
+
+test('a one day correction after an import by the current code goes back to review', () => {
+  const read = (date: string) =>
+    normalizePluggyTransaction('item-1', 'account-1', {
+      id: 'tx-1',
+      type: 'DEBIT',
+      amount: -100,
+      currencyCode: 'BRL',
+      status: 'POSTED',
+      description: 'Compra',
+      date,
+    });
+  for (const [first, corrected] of [
+    ['2026-11-30T00:00:00.000Z', '2026-12-01T00:00:00.000Z'],
+    ['2026-11-30T15:00:00.000Z', '2026-12-01T00:00:00.000Z'],
+  ]) {
+    const imported = read(first);
+    const statusOf = (date: string) =>
+      reconcileProviderTransaction(read(date), {
+        ...bank,
+        existing: [
+          ledger({
+            date: imported.date ?? '',
+            providerImportKey: imported.providerImportKey,
+            providerFingerprint: imported.fingerprint,
+          }),
+        ],
+      }).status;
+    assert.equal(statusOf(first), 'duplicate', first);
+    assert.equal(statusOf(corrected), 'review_changed', first);
+  }
+});
+
+test('a recent import of the previous day does not block the right manual match', () => {
+  const read = (id: string, date: string) =>
+    normalizePluggyTransaction('item-1', 'account-1', {
+      id,
+      type: 'DEBIT',
+      amount: -100,
+      currencyCode: 'BRL',
+      status: 'POSTED',
+      description: 'Compra',
+      date,
+    });
+  // Imported by the current code, so its fingerprint is versioned.
+  const yesterday = read('tx-old', '2026-12-09T00:00:00.000Z');
+  const result = reconcileProviderTransaction(
+    read('tx-today', '2026-12-10T00:00:00.000Z'),
+    {
+      ...bank,
+      existing: [
+        ledger({
+          id: 'imported',
+          date: '2026-12-09',
+          providerImportKey: yesterday.providerImportKey,
+          providerFingerprint: yesterday.fingerprint,
+        }),
+        ledger({ id: 'manual' }),
+      ],
+    },
+  );
+  assert.equal(result.status, 'review_match');
+  assert.deepEqual(
+    result.candidates.map(({ id }) => id),
+    ['manual'],
+  );
 });

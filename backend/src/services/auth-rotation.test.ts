@@ -268,7 +268,24 @@ test('passwordless Virki accounts can create a recovery code from their authenti
     },
   } as unknown as Parameters<typeof rotateRecoveryCodeInTransaction>[2];
 
-  const code = await rotateRecoveryCodeInTransaction(userId, '', store);
+  // A week-old session cookie is not enough: a recent Virki login is required.
+  for (const virkiAuthAt of [undefined, Math.floor(Date.now() / 1000) - 3600]) {
+    await assert.rejects(
+      rotateRecoveryCodeInTransaction(userId, '', store, virkiAuthAt),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.status === 403 &&
+        error.code === 'VIRKI_REAUTH_REQUIRED',
+    );
+  }
+  assert.equal(state.recoveryCodeHash, null);
+
+  const code = await rotateRecoveryCodeInTransaction(
+    userId,
+    '',
+    store,
+    Math.floor(Date.now() / 1000),
+  );
 
   assert.match(code, /^[A-Z0-9-]+$/);
   assert.equal(state.passwordHash, null);

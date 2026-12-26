@@ -2,7 +2,7 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import type { Request, Response } from 'express';
 
 import { AppError, badRequest, conflict, unauthorized } from '@/http/errors';
-import { AUTH_COOKIE_NAME, authCookieOptions, comparePassword, verifyAuthToken } from '@/lib/auth';
+import { authCookieOptions, comparePassword } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { JWT_SECRET, NODE_ENV } from '@/utils/var';
 
@@ -93,10 +93,8 @@ export async function enrollTrustedDevice(req: Request) {
         character.charCodeAt(0) === 127)) throw badRequest('Dados de dispositivo inválidos');
 
   const userId = req.user?.id;
-  const jwt = req.cookies?.[AUTH_COOKIE_NAME];
-  if (!userId || typeof jwt !== 'string') throw unauthorized();
-  const payload = verifyAuthToken(jwt);
-  if (payload.userId !== userId || !Number.isSafeInteger(payload.sessionVersion)) throw unauthorized();
+  const session = req.authSession;
+  if (!userId || !session || !Number.isSafeInteger(session.sessionVersion)) throw unauthorized();
   const secret = randomBytes(32).toString('base64url');
   const now = new Date();
   const expiresAt = new Date(now.getTime() + DEVICE_TTL_MS);
@@ -106,7 +104,7 @@ export async function enrollTrustedDevice(req: Request) {
     // Serialize with password recovery and with competing enrollments.
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
     const user = await tx.user.findUnique({ where: { id: userId } });
-    if (!user || user.sessionVersion !== payload.sessionVersion) return { kind: 'denied' };
+    if (!user || user.sessionVersion !== session.sessionVersion) return { kind: 'denied' };
     const windowLive = reproofWindow(user);
     if (windowLive && user.trustedProofFailures >= FAILURE_LIMIT) return { kind: 'limited' };
     if (!(await comparePassword(currentPassword, user.passwordHash))) {

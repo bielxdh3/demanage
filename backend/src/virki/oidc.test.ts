@@ -13,6 +13,7 @@ import {
   type VirkiFlowData,
   type VirkiFlowStore,
   type VirkiOidcConfig,
+  VirkiOidcError,
   type VirkiUserStore,
 } from './oidc';
 
@@ -37,6 +38,7 @@ type TokenClaims = {
   email_verified?: boolean;
   name?: string;
   virki_idp?: string;
+  auth_time?: number;
   nonce?: string;
   iss?: string;
   aud?: string | string[];
@@ -736,4 +738,102 @@ test('links an identity only through the authenticated explicit link flow', asyn
 
   assert.deepEqual(result, { kind: 'linked', user });
   assert.equal(user.virkiSubject, 'new-virki-subject');
+});
+
+test('only a provider-proven or forced authentication counts as a recent Virki login', async () => {
+  const account: VirkiAccount = {
+    id: 'user-1',
+    email: 'pessoa@example.test',
+    name: 'Pessoa',
+    sessionVersion: 0,
+    virkiIssuer: config.issuer,
+    virkiSubject: 'virki-subject-1',
+  };
+  const issuer = new SimulatedVirkiIssuer();
+  const service = createVirkiOidcService({
+    config,
+    fetch: issuer.fetch,
+    flows: new MemoryFlowStore(),
+    users: new MemoryUserStore([account]),
+  });
+  async function login(code: string, reauth: boolean, claims: TokenClaims) {
+    const flow = await service.beginLogin(
+      'binding',
+      undefined,
+      reauth ? { userId: account.id, sessionVersion: 0 } : undefined,
+    );
+    assert.equal(
+      new URL(flow.authorizationUrl).searchParams.get('prompt'),
+      reauth ? 'login' : null,
+    );
+    assert.equal(
+      new URL(flow.authorizationUrl).searchParams.get('max_age'),
+      reauth ? '0' : null,
+    );
+    issuer.issueCode(flow.authorizationUrl, code, claims);
+    const result = await service.completeCallback(
+      `${config.redirectUri}?code=${code}&state=${flow.state}`,
+      'binding',
+    );
+    assert.equal(result.kind, 'login');
+    return result.kind === 'login' ? result.authTime : undefined;
+  }
+  const now = Math.floor(Date.now() / 1000);
+
+  // A silent single sign-on proves nothing about who is at the browser.
+  assert.equal(await login('silent', false, {}), undefined);
+  assert.equal(await login('old', false, { auth_time: now - 3600 }), now - 3600);
+  assert.ok(((await login('forced', true, { auth_time: now })) ?? 0) >= now);
+  // Dropping prompt/max_age from the URL leaves no fresh proof: refused.
+  await assert.rejects(login('stripped', true, {}), VirkiOidcError);
+  await assert.rejects(
+    login('stale', true, { auth_time: now - 3600 }),
+    VirkiOidcError,
+  );
+});
+
+test('a reauthentication is bound to the session user and never signs in anyone else', async () => {
+  const account = (id: string, subject: string): VirkiAccount => ({
+    id,
+    email: `${id}@example.test`,
+    name: id,
+    sessionVersion: 0,
+    virkiIssuer: config.issuer,
+    virkiSubject: subject,
+  });
+  const issuer = new SimulatedVirkiIssuer();
+  const users = new MemoryUserStore([
+    account('user-1', 'virki-subject-1'),
+    account('user-2', 'virki-subject-2'),
+  ]);
+  const service = createVirkiOidcService({
+    config,
+    fetch: issuer.fetch,
+    flows: new MemoryFlowStore(),
+    users,
+  });
+  async function reauth(code: string, sub: string, sessionVersion = 0) {
+    const flow = await service.beginLogin('binding', undefined, {
+      userId: 'user-1',
+      sessionVersion,
+    });
+    issuer.issueCode(flow.authorizationUrl, code, {
+      sub,
+      auth_time: Math.floor(Date.now() / 1000),
+    });
+    return service.completeCallback(
+      `${config.redirectUri}?code=${code}&state=${flow.state}`,
+      'binding',
+    );
+  }
+  const refused = (error: unknown) =>
+    error instanceof VirkiOidcError && error.reauth;
+
+  const own = await reauth('own', 'virki-subject-1');
+  assert.equal(own.kind, 'login');
+  assert.equal(own.kind === 'login' && own.reauth, true);
+  await assert.rejects(reauth('other', 'virki-subject-2'), refused);
+  await assert.rejects(reauth('nobody', 'virki-subject-9'), refused);
+  await assert.rejects(reauth('revoked', 'virki-subject-1', 7), refused);
+  assert.equal(users.createdAccounts.length, 0);
 });
