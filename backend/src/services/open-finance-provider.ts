@@ -1089,7 +1089,16 @@ export async function mapPluggyAccountToCard(
 export function sameCandidatesAsShown(
   current: ReadonlyArray<{ id: string }>,
   candidateIds: unknown,
+  reconciliation?: string,
 ) {
+  // A tab opened before candidateIds existed sends only candidateId, which
+  // names all it could show: one record at most, never a possible duplicate.
+  if (
+    candidateIds === undefined &&
+    reconciliation !== undefined &&
+    reconciliation !== 'review_possible_duplicate'
+  )
+    return current.length <= 1;
   if (!Array.isArray(candidateIds) || candidateIds.length !== current.length)
     return false;
   const shown = new Set<unknown>(candidateIds);
@@ -1242,7 +1251,11 @@ export async function importPluggyTransaction(
       transaction.reconciliation !== reconciliation ||
       current.status !== reconciliation ||
       (candidate?.id ?? null) !== candidateId ||
-      !sameCandidatesAsShown(current.candidates, candidateIds) ||
+      !sameCandidatesAsShown(
+        current.candidates,
+        candidateIds,
+        reconciliation,
+      ) ||
       mapping.cardId !== cardId
     ) {
       throw conflict('A conciliação mudou. Revise a importação');

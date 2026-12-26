@@ -1955,3 +1955,20 @@ test('a possible duplicate is confirmed only for the exact candidates that were 
   assert.equal(check(current, ['a', 'c']), false);
   assert.equal(check(current, undefined), false);
 });
+
+test('a tab opened before candidateIds existed still confirms what candidateId determines', async () => {
+  const { sameCandidatesAsShown } =
+    await import('@/services/open-finance-provider');
+  const one = [{ id: 'a' }];
+
+  assert.equal(sameCandidatesAsShown([], undefined, 'new'), true);
+  assert.equal(sameCandidatesAsShown(one, undefined, 'review_match'), true);
+  assert.equal(
+    sameCandidatesAsShown(one, undefined, 'review_possible_duplicate'),
+    false,
+  );
+  assert.equal(
+    sameCandidatesAsShown([...one, { id: 'b' }], undefined, 'review_match'),
+    false,
+  );
+});

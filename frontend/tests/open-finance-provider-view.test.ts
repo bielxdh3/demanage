@@ -104,3 +104,10 @@ test('an ambiguous row lists each record with its origin', () => {
     'Lançamento manual: entrada “Venda”, de 10/12/2026',
   );
 });
+
+test('a possible duplicate label also covers the record dated the day before', () => {
+  assert.match(
+    getProviderRowView('review_possible_duplicate').label,
+    /mesma data ou na véspera/,
+  );
+});
