@@ -1940,3 +1940,18 @@ test('provider preview collects the snapshot keys once, however many movements i
 
   assert.equal(collected, 1);
 });
+
+test('a possible duplicate is confirmed only for the exact candidates that were shown', async () => {
+  const service = await import('@/services/open-finance-provider');
+  const check = Reflect.get(service, 'sameCandidatesAsShown');
+  assert.equal(typeof check, 'function');
+  const current = [{ id: 'a' }, { id: 'b' }];
+
+  assert.equal(check(current, ['a', 'b']), true);
+  assert.equal(check(current, ['b', 'a']), true);
+  // One added or removed since the screen was drawn, even keeping the first.
+  assert.equal(check(current, ['a']), false);
+  assert.equal(check(current, ['a', 'b', 'c']), false);
+  assert.equal(check(current, ['a', 'c']), false);
+  assert.equal(check(current, undefined), false);
+});

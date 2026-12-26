@@ -85,6 +85,7 @@ function confirmation(preview: Preview, row: Preview['transactions'][number]) {
     fingerprint: row.fingerprint,
     reconciliation: row.reconciliation,
     candidateId: row.candidates[0]?.id ?? null,
+    candidateIds: row.candidates.map(({ id }) => id),
     cardId:
       preview.accounts.find(({ id }) => id === row.accountId)?.cardId ?? null,
   };
@@ -1317,4 +1318,37 @@ test('a possible invoice payment is imported only as the action shown', async ()
   } finally {
     records.pop();
   }
+});
+
+test('a candidate added after the screen was drawn refuses the confirmation', async () => {
+  await withSyntheticOwner(async (owner) => {
+    const imported = (suffix: string) =>
+      prisma.expense.create({
+        data: {
+          ...manualExpense(owner.id),
+          id: `${owner.id}-${suffix}`,
+          providerImportKey: `pluggy:gone-${suffix}`,
+        },
+      });
+    await imported('a');
+    const shown = await getPluggyProviderPreview(owner.id);
+    const row = manualRow(shown);
+    assert.equal(row.reconciliation, 'review_possible_duplicate');
+
+    // Sorted after the first, which therefore stays the same.
+    await imported('b');
+    await assert.rejects(
+      importPluggyTransaction(owner.id, confirmation(shown, row)),
+      /Revise a importação/,
+    );
+    assert.equal(await prisma.expense.count({ where: { userId: owner.id } }), 2);
+
+    const reviewed = await getPluggyProviderPreview(owner.id);
+    const result = await importPluggyTransaction(
+      owner.id,
+      confirmation(reviewed, manualRow(reviewed)),
+    );
+    assert.equal(result.result, 'imported');
+    assert.equal(await prisma.expense.count({ where: { userId: owner.id } }), 3);
+  });
 });
