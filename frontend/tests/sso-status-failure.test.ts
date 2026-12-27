@@ -46,6 +46,7 @@ test('a failed or disabled status keeps the callback result and names no provide
   }
 
   let statusFails = true;
+  let legacyStatus = false;
   const originalAdapter = api.defaults.adapter;
   api.defaults.adapter = async (
     config: InternalAxiosRequestConfig,
@@ -67,6 +68,8 @@ test('a failed or disabled status keeps the callback result and names no provide
       );
     if (config.url === '/auth/virki/status') {
       if (statusFails) throw fail(503);
+      // An older API: enabled, with no provider field.
+      if (legacyStatus) return response({ enabled: true });
       // Half-configured installation: it answers, but names no provider.
       return response({ enabled: false, provider: null });
     }
@@ -138,6 +141,19 @@ test('a failed or disabled status keeps the callback result and names no provide
       const { all } = await textOf('/perfil', createElement(VirkiReauthButton));
       assert.match(all, /entrar de novo com o provedor externo/i);
     }
+
+    // The same older API sends `virkiLinked` and no `linkedProvider`.
+    statusFails = false;
+    legacyStatus = true;
+    useAuthStore.getState().setUser({
+      id: 'u1',
+      name: 'Pessoa',
+      email: 'pessoa@example.test',
+      virkiLinked: true,
+    } as never);
+    const { all } = await textOf('/perfil', createElement(ProfilePage));
+    assert.match(all, /conta Virki está vinculada/i);
+    assert.doesNotMatch(all, /vincular com Virki/i);
   } finally {
     api.defaults.adapter = originalAdapter;
     useAuthStore.getState().setUser(null);

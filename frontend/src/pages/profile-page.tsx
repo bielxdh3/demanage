@@ -19,6 +19,11 @@ export function ProfilePage() {
   const virkiMessage = sso.settled
     ? virkiProfileMessage(location.search, sso.name)
     : null;
+  // An older API omits `linkedProvider` and only knows Virki; `null` is an answer.
+  const linkedProvider =
+    user?.linkedProvider === undefined && user?.virkiLinked
+      ? 'virki'
+      : user?.linkedProvider;
   const { cards, totalLimit, totalCommitted, isLoading, isError } =
     useCardsOverview();
 
@@ -66,7 +71,7 @@ export function ProfilePage() {
           {virkiMessage.text}
         </p>
       ) : null}
-      <VirkiLinkSection linkedProvider={user?.linkedProvider} />
+      <VirkiLinkSection linkedProvider={linkedProvider} />
 
       <DeleteAccountSection />
     </div>

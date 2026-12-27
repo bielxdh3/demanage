@@ -63,7 +63,10 @@ function googleSignupEnabled(config: VirkiOidcConfig) {
   );
 }
 
-function serviceFor(config: VirkiOidcConfig, autoSignup = false) {
+// One effective configuration per request kind: what a flow starts with is what
+// its callback finishes with.
+function serviceFor(config: VirkiOidcConfig) {
+  const autoSignup = googleSignupEnabled(config);
   const key = JSON.stringify({ config, autoSignup });
   if (cachedConfigKey !== key || !cachedService) {
     cachedConfigKey = key;
@@ -193,8 +196,7 @@ async function startVirkiFlow(req: Request, res: Response, signup: boolean) {
     return res.status(404).json({ error: 'Login externo indisponível' });
 
   const body = bodyOf(req);
-  const autoSignup = googleSignupEnabled(config);
-  if (signup && !autoSignup) {
+  if (signup && !googleSignupEnabled(config)) {
     return res.status(404).json({ error: 'Cadastro com Google indisponível' });
   }
 
@@ -207,7 +209,7 @@ async function startVirkiFlow(req: Request, res: Response, signup: boolean) {
       : undefined;
   const binding = randomBytes(32).toString('base64url');
   try {
-    const service = serviceFor(config, autoSignup);
+    const service = serviceFor(config);
     const flow = signup
       ? await service.beginSignup(binding)
       : await service.beginLogin(
@@ -347,10 +349,10 @@ virkiRoutes.get(
       // Caminho da URI cadastrada (com o prefixo do proxy), query do retorno.
       const callbackUrl = new URL(config.redirectUri);
       callbackUrl.search = new URL(req.originalUrl, callbackUrl).search;
-      const result = await serviceFor(
-        config,
-        googleSignupEnabled(config),
-      ).completeCallback(callbackUrl.href, binding);
+      const result = await serviceFor(config).completeCallback(
+        callbackUrl.href,
+        binding,
+      );
       clearPreauthCookie(res);
 
       if (result.kind !== 'login') {
