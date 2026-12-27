@@ -6,12 +6,14 @@ continuam disponíveis em qualquer modo.
 
 | Configuração | Botão na tela de entrada |
 | --- | --- |
-| `VIRKI_*` definido | Virki (o Google passa por dentro dele, ver [virki-sso.md](virki-sso.md)) |
+| As quatro variáveis de conexão do Virki | Virki (o Google passa por dentro dele, ver [virki-sso.md](virki-sso.md)) |
 | Sem Virki, `GOOGLE_*` completo | Google, direto |
 | Nenhum | Só e-mail e senha |
 
 Uma configuração do Virki pela metade desliga o login externo; o Google não
-assume no lugar dela.
+assume no lugar dela. Contam só `VIRKI_ISSUER`, `VIRKI_CLIENT_ID`,
+`VIRKI_CLIENT_SECRET` e `VIRKI_REDIRECT_URI`: `VIRKI_GOOGLE_HINT` e
+`VIRKI_AUTO_SIGNUP` sozinhas não desligam o Google direto.
 
 ## Criar o client no Google Cloud
 

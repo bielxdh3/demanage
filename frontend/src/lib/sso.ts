@@ -44,13 +44,14 @@ export function useSsoStatus() {
   }, []);
 
   const provider: SsoProvider = status.provider ?? 'virki';
-  // Until a successful answer the provider is unknown: do not name it.
-  const name: SsoName =
-    outcome !== 'loaded'
-      ? 'provedor externo'
-      : provider === 'google'
-        ? 'Google'
-        : 'Virki';
+  // Do not name a provider nobody reported: no answer yet, a failed query or a
+  // disabled installation. An older API omits it on an enabled (Virki) one.
+  const known = outcome === 'loaded' && (status.provider || status.enabled);
+  const name: SsoName = !known
+    ? 'provedor externo'
+    : provider === 'google'
+      ? 'Google'
+      : 'Virki';
   // settled: the query is over, so a callback result can be announced once.
   return { ...status, settled: outcome !== 'pending', provider, name };
 }

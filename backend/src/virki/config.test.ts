@@ -130,3 +130,23 @@ test('forwards the Google variables to the production compose backend', () => {
     }
   }
 });
+
+test('only the four connection variables select Virki over native Google', () => {
+  assert.equal(
+    readSsoConfig({
+      ...google,
+      VIRKI_GOOGLE_HINT: 'true',
+      VIRKI_AUTO_SIGNUP: 'true',
+    })?.provider,
+    'google',
+  );
+  const root = resolve(__dirname, '../../..');
+  for (const file of [
+    'docs/google-sign-in.md',
+    'backend/.env.example',
+    'selfhost.env.example',
+  ]) {
+    const text = readFileSync(resolve(root, file), 'utf8');
+    assert.doesNotMatch(text, /VIRKI_\*/, file);
+  }
+});

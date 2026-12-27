@@ -16,7 +16,7 @@ import { LoginPage } from '@/pages/login-page';
 import { ProfilePage } from '@/pages/profile-page';
 import { useAuthStore } from '@/stores/auth-store';
 
-test('a failed status query keeps the callback result and names no provider', async () => {
+test('a failed or disabled status keeps the callback result and names no provider', async () => {
   const browser = new Window({ url: 'http://localhost:5180/login' });
   for (const key of [
     'window',
@@ -45,6 +45,7 @@ test('a failed status query keeps the callback result and names no provider', as
     });
   }
 
+  let statusFails = true;
   const originalAdapter = api.defaults.adapter;
   api.defaults.adapter = async (
     config: InternalAxiosRequestConfig,
@@ -64,7 +65,11 @@ test('a failed status query keeps the callback result and names no provider', as
         undefined,
         response({}, status),
       );
-    if (config.url === '/auth/virki/status') throw fail(503);
+    if (config.url === '/auth/virki/status') {
+      if (statusFails) throw fail(503);
+      // Half-configured installation: it answers, but names no provider.
+      return response({ enabled: false, provider: null });
+    }
     if (config.url === '/auth/me') throw fail(401);
     if (config.url?.includes('trusted-device'))
       return response({ devices: [] });
@@ -100,36 +105,39 @@ test('a failed status query keeps the callback result and names no provider', as
   };
 
   try {
-    for (const [result, expected] of [
-      ['erro', /não foi possível concluir a entrada externa/i],
-      ['nao-vinculada', /senha local.*vínculo em Perfil/i],
-      ['cadastro-nao-confirmado', /nenhuma conta foi criada/i],
-    ] as const) {
-      useAuthStore.getState().setUser(null);
-      const { announced } = await textOf(
-        `/login?virki=${result}`,
-        createElement(LoginPage),
-      );
-      assert.match(announced, expected, result);
-      assert.doesNotMatch(announced, /virki|google/i, result);
-    }
+    for (const fails of [true, false]) {
+      statusFails = fails;
+      for (const [result, expected] of [
+        ['erro', /não foi possível concluir a entrada externa/i],
+        ['nao-vinculada', /senha local.*vínculo em Perfil/i],
+        ['cadastro-nao-confirmado', /nenhuma conta foi criada/i],
+      ] as const) {
+        useAuthStore.getState().setUser(null);
+        const { announced } = await textOf(
+          `/login?virki=${result}`,
+          createElement(LoginPage),
+        );
+        assert.match(announced, expected, result);
+        assert.doesNotMatch(announced, /virki|google/i, result);
+      }
 
-    for (const [result, expected] of [
-      ['vinculada', /conta externa vinculada/i],
-      ['confirmada', /identidade confirmada/i],
-      ['reauth-erro', /não foi possível confirmar sua identidade/i],
-      ['erro', /não foi possível concluir a operação/i],
-    ] as const) {
-      const { announced } = await textOf(
-        `/perfil?virki=${result}`,
-        createElement(ProfilePage),
-      );
-      assert.match(announced, expected, result);
-      assert.doesNotMatch(announced, /virki|google/i, result);
-    }
+      for (const [result, expected] of [
+        ['vinculada', /conta externa vinculada/i],
+        ['confirmada', /identidade confirmada/i],
+        ['reauth-erro', /não foi possível confirmar sua identidade/i],
+        ['erro', /não foi possível concluir a operação/i],
+      ] as const) {
+        const { announced } = await textOf(
+          `/perfil?virki=${result}`,
+          createElement(ProfilePage),
+        );
+        assert.match(announced, expected, result);
+        assert.doesNotMatch(announced, /virki|google/i, result);
+      }
 
-    const { all } = await textOf('/perfil', createElement(VirkiReauthButton));
-    assert.match(all, /entrar de novo com o provedor externo/i);
+      const { all } = await textOf('/perfil', createElement(VirkiReauthButton));
+      assert.match(all, /entrar de novo com o provedor externo/i);
+    }
   } finally {
     api.defaults.adapter = originalAdapter;
     useAuthStore.getState().setUser(null);
