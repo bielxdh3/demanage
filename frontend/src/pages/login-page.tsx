@@ -58,8 +58,9 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
 
   const virkiResult = new URLSearchParams(location.search).get('virki');
-  const virkiMessage =
-    virkiResult === 'nao-vinculada'
+  const virkiMessage = !sso.loaded
+    ? null
+    : virkiResult === 'nao-vinculada'
       ? new URLSearchParams(location.search).get('sugestao') ===
         'conta-existente'
         ? 'O e-mail verificado sugere uma conta existente. Entre com a senha local e confirme o vínculo em Perfil.'
@@ -70,9 +71,9 @@ export function LoginPage() {
         ? nativeGoogle
           ? 'O Google não confirmou um e-mail verificado. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha.'
           : 'O Virki não confirmou um login com Google e um e-mail verificado. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha, ou confirme o Google no Virki antes de tentar novamente.'
-      : virkiResult === 'erro'
-        ? `Não foi possível concluir a entrada com ${sso.name}. Tente novamente ou use e-mail e senha.`
-        : null;
+        : virkiResult === 'erro'
+          ? `Não foi possível concluir a entrada com ${sso.name}. Tente novamente ou use e-mail e senha.`
+          : null;
 
   useEffect(() => {
     if (virkiResult === 'entrou') void completeVirkiLogin();

@@ -16,7 +16,9 @@ export function ProfilePage() {
   const location = useLocation();
   const user = useAuthStore((state) => state.user);
   const sso = useSsoStatus();
-  const virkiMessage = virkiProfileMessage(location.search, sso.name);
+  const virkiMessage = sso.loaded
+    ? virkiProfileMessage(location.search, sso.name)
+    : null;
   const { cards, totalLimit, totalCommitted, isLoading, isError } =
     useCardsOverview();
 

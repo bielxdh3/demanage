@@ -21,13 +21,17 @@ const DISABLED: SsoStatus = {
 /** Which external sign-in this installation offers: Virki, Google or none. */
 export function useSsoStatus() {
   const [status, setStatus] = useState(DISABLED);
+  // Until the answer arrives the provider is unknown: do not name it.
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let active = true;
     void api
       .get<SsoStatus>('/auth/virki/status')
       .then(({ data }) => {
-        if (active) setStatus(data);
+        if (!active) return;
+        setStatus(data);
+        setLoaded(true);
       })
       .catch(() => {
         if (active) setStatus(DISABLED);
@@ -39,5 +43,5 @@ export function useSsoStatus() {
 
   const provider: SsoProvider = status.provider ?? 'virki';
   const name: SsoName = provider === 'google' ? 'Google' : 'Virki';
-  return { ...status, provider, name };
+  return { ...status, loaded, provider, name };
 }

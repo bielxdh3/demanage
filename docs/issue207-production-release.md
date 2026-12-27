@@ -37,7 +37,7 @@ No servidor, com o app no ar (o `pg_dump` é consistente e só lê):
 
 ```bash
 umask 077
-dir=/opt/demanage/backups/issue207-$(date -u +%Y%m%dT%H%M%SZ); mkdir -p "$dir"
+dir=<diretorio-privado-de-backups>/issue207-$(date -u +%Y%m%dT%H%M%SZ); mkdir -p "$dir"
 docker exec <container-db> pg_dump -U demanage -d demanage -Fc --no-owner --no-privileges > "$dir/demanage.dump"
 sha256sum "$dir/demanage.dump"
 ```
@@ -92,8 +92,7 @@ docker rm -f -v issue207-db && docker network rm issue207-rehearsal
 1. Abrir o PR que preenche `EVIDENCE` e esperar CI e CodeQL verdes na `master`,
    tanto no SHA da release quanto no do PR da trava.
 2. Conferir que o `.env` e os arquivos Compose **instalados no servidor** repassam
-   as variáveis novas que forem usadas (`VIRKI_*` nesta instância; `GOOGLE_*` em
-   quem não usa Virki). O agente troca só as imagens: o `docker-compose.prod.yml`
+   as variáveis novas que forem usadas (`VIRKI_*` com Virki; `GOOGLE_*` sem ele). O agente troca só as imagens: o `docker-compose.prod.yml`
    do repositório não é instalado sozinho.
 3. Com autorização, rodar **Approve production release** em `master` com
    `commit_sha` do merge e os dois campos `reviewed_issue207_*`, e aprovar o

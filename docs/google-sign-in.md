@@ -52,6 +52,11 @@ A redirect URI precisa ser HTTPS.
 - Cada conta guarda um único vínculo externo. Ao trocar de Virki para Google (ou
   o contrário), vincule de novo no Perfil.
 
+**Antes de trocar o provedor da instalação**, cada pessoa com conta sem senha
+precisa definir uma: no Perfil, gerar o código de recuperação; depois usar
+**Esqueci minha senha**. Depois da troca o botão antigo some, e uma conta sem
+senha e sem código de recuperação fica sem como entrar.
+
 ## Limitação: confirmar identidade em conta sem senha
 
 Excluir a conta ou gerar o código de recuperação, em conta sem senha, exige uma
