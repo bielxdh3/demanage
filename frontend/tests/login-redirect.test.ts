@@ -35,3 +35,17 @@ test('the profile tells reauthentication and linking outcomes apart', async () =
   assert.doesNotMatch(messageOf('?virki=erro')?.text ?? '', /vínculo/);
   assert.equal(messageOf(''), null);
 });
+
+test('the profile names Google, not Virki, on a native Google install', async () => {
+  const { virkiProfileMessage } = await import('../src/lib/login-redirect');
+  for (const result of ['vinculada', 'confirmada', 'reauth-erro', 'erro']) {
+    const text = virkiProfileMessage(`?virki=${result}`, 'Google')?.text ?? '';
+    assert.match(text, /Google/, result);
+    assert.doesNotMatch(text, /Virki/, result);
+  }
+  // Google does not ask for the password again by itself.
+  assert.match(
+    virkiProfileMessage('?virki=reauth-erro', 'Google')?.text ?? '',
+    /saia da conta Google/i,
+  );
+});

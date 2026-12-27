@@ -1,4 +1,4 @@
-import type { VirkiOidcConfig } from './oidc';
+import { GOOGLE_ISSUER, type VirkiOidcConfig } from './oidc';
 
 const ENV_KEYS = [
   'VIRKI_ISSUER',
@@ -44,6 +44,35 @@ export function readVirkiOidcConfig(
   return { issuer, clientId, clientSecret, redirectUri };
 }
 
-export function getVirkiOidcConfig() {
-  return readVirkiOidcConfig(process.env);
+function readGoogleOidcConfig(
+  env: Partial<NodeJS.ProcessEnv>,
+): VirkiOidcConfig | null {
+  const [clientId = '', clientSecret = '', redirectUri = ''] = [
+    'GOOGLE_CLIENT_ID',
+    'GOOGLE_CLIENT_SECRET',
+    'GOOGLE_REDIRECT_URI',
+  ].map((key) => env[key]?.trim());
+  if (!clientId && !clientSecret && !redirectUri) return null;
+  if (!clientId || !clientSecret || !redirectUri) {
+    throw new Error('A complete Google OIDC configuration is required');
+  }
+  if (!isCanonicalHttpsUrl(redirectUri)) {
+    throw new Error('Google requires an HTTPS redirect URI');
+  }
+  return {
+    provider: 'google',
+    issuer: GOOGLE_ISSUER,
+    clientId,
+    clientSecret,
+    redirectUri,
+  };
+}
+
+/** Virki wins when configured; native Google is for installs without it. */
+export function readSsoConfig(env: Partial<NodeJS.ProcessEnv>) {
+  return readVirkiOidcConfig(env) ?? readGoogleOidcConfig(env);
+}
+
+export function getSsoConfig() {
+  return readSsoConfig(process.env);
 }

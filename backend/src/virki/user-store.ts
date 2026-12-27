@@ -76,7 +76,13 @@ export function createVirkiUserStore(
           where: {
             id: userId,
             sessionVersion,
-            OR: [{ virkiSubject: null }, { virkiIssuer: null }],
+            // The route already confirmed the password, so a link left by the
+            // other provider (Virki <-> Google) can be replaced.
+            OR: [
+              { virkiSubject: null },
+              { virkiIssuer: null },
+              { virkiIssuer: { not: issuer } },
+            ],
           },
           data: { virkiIssuer: issuer, virkiSubject: subject },
         });

@@ -140,3 +140,26 @@ test('does not link a concurrent signup to an account that claimed the email', a
   assert.equal('virkiIssuer_virkiSubject' in lookups[0]!, true);
   assert.equal('email' in lookups[1]!, true);
 });
+
+test('a password-confirmed link may replace the identity of another provider', async () => {
+  let where: unknown;
+  const userDelegate = {
+    async updateMany(args: { where: unknown }) {
+      where = args.where;
+      return { count: 0 };
+    },
+  };
+  const store = createVirkiUserStore({ user: userDelegate } as never);
+
+  await store.linkVirkiIdentity('u', 0, 'https://virki.test', 'subject');
+
+  assert.deepEqual(where, {
+    id: 'u',
+    sessionVersion: 0,
+    OR: [
+      { virkiSubject: null },
+      { virkiIssuer: null },
+      { virkiIssuer: { not: 'https://virki.test' } },
+    ],
+  });
+});

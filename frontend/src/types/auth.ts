@@ -5,6 +5,7 @@ export type AuthUser = {
   hasLocalPassword: boolean;
   hasRecoveryCode: boolean;
   virkiLinked: boolean;
+  linkedProvider?: 'virki' | 'google' | null;
   salary: number;
   salaryReceiveDay: number | null;
   notes: string | null;

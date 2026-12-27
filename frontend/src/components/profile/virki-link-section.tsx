@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -6,31 +6,18 @@ import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
+import { type SsoProvider, useSsoStatus } from '@/lib/sso';
 
 type VirkiLinkSectionProps = {
-  linked: boolean;
+  linkedProvider: SsoProvider | null | undefined;
 };
 
-export function VirkiLinkSection({ linked }: VirkiLinkSectionProps) {
-  const [enabled, setEnabled] = useState(false);
+export function VirkiLinkSection({ linkedProvider }: VirkiLinkSectionProps) {
+  const { enabled, provider, name } = useSsoStatus();
+  const linked = linkedProvider === provider;
   const [currentPassword, setCurrentPassword] = useState('');
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void api
-      .get<{ enabled: boolean }>('/auth/virki/status')
-      .then(({ data }) => {
-        if (active) setEnabled(data.enabled);
-      })
-      .catch(() => {
-        if (active) setEnabled(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   async function handleLink(event: React.FormEvent) {
     event.preventDefault();
@@ -44,7 +31,7 @@ export function VirkiLinkSection({ linked }: VirkiLinkSectionProps) {
       window.location.assign(data.authorizationUrl);
     } catch (err) {
       setError(
-        getApiErrorMessage(err, 'Não foi possível iniciar o vínculo com Virki'),
+        getApiErrorMessage(err, `Não foi possível iniciar o vínculo com ${name}`),
       );
     } finally {
       setStarting(false);
@@ -56,11 +43,11 @@ export function VirkiLinkSection({ linked }: VirkiLinkSectionProps) {
   return (
     <section className='space-y-4 rounded-2xl border border-border bg-card/30 p-4 sm:p-6'>
       <div>
-        <h2 className='text-lg font-medium'>Conta Virki</h2>
+        <h2 className='text-lg font-medium'>Conta {name}</h2>
         <p className='mt-1 text-sm text-muted-foreground'>
           {linked
-            ? 'Sua conta Virki está vinculada a este perfil.'
-            : 'Confirme sua senha atual antes de vincular uma conta Virki.'}
+            ? `Sua conta ${name} está vinculada a este perfil.`
+            : `Confirme sua senha atual antes de vincular uma conta ${name}.`}
         </p>
       </div>
 
@@ -88,7 +75,7 @@ export function VirkiLinkSection({ linked }: VirkiLinkSectionProps) {
           </div>
           <Button type='submit' disabled={starting || !currentPassword}>
             {starting ? <Spinner data-icon='inline-start' /> : null}
-            Vincular com Virki
+            Vincular com {name}
           </Button>
         </form>
       )}

@@ -86,7 +86,11 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         response({ error: 'unauthorized' }, 401),
       );
     }
-    if (config.url === '/auth/virki/status') return response(status);
+    if (config.url === '/auth/virki/status') {
+      // A status that never arrives: the provider is still unknown.
+      if ('pending' in status) return new Promise<never>(() => {});
+      return response(status);
+    }
     if (config.url === '/auth/virki/start') {
       startPaths.push(String(config.url));
       startBodies.push(
@@ -191,6 +195,33 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         expectManualLink: false,
         expectSignupRejected: true,
       },
+      {
+        status: {
+          enabled: true,
+          provider: 'google',
+          googleHintEnabled: true,
+          autoSignupEnabled: false,
+        },
+        path: '/login',
+        virkiButton: false,
+        googleButton: false,
+        nativeGoogleButton: true,
+        expectManualLink: false,
+      },
+      {
+        // No message may name a provider before the status says which one.
+        status: {
+          pending: true,
+          enabled: false,
+          googleHintEnabled: false,
+          autoSignupEnabled: false,
+        },
+        path: '/login?virki=erro',
+        virkiButton: false,
+        googleButton: false,
+        expectManualLink: false,
+        providerUnknown: true,
+      },
     ];
 
     for (const scenario of scenarios) {
@@ -224,6 +255,16 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         buttonLabels.includes('Entrar com Google (via Virki)'),
         scenario.googleButton,
       );
+      assert.equal(
+        buttonLabels.includes('Entrar com Google'),
+        'nativeGoogleButton' in scenario,
+      );
+      if ('nativeGoogleButton' in scenario) {
+        assert.doesNotMatch(host.textContent ?? '', /virki/i);
+      }
+      if ('providerUnknown' in scenario) {
+        assert.doesNotMatch(host.textContent ?? '', /virki|google/i);
+      }
       if (scenario.virkiButton) {
         assert.match(
           host.textContent ?? '',

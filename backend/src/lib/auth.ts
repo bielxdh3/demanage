@@ -156,6 +156,12 @@ export function toPublicUser(
     hasLocalPassword: Boolean(user.passwordHash),
     hasRecoveryCode: Boolean(user.recoveryCodeHash),
     virkiLinked: Boolean(user.virkiIssuer && user.virkiSubject),
+    linkedProvider:
+      user.virkiIssuer && user.virkiSubject
+        ? user.virkiIssuer === 'https://accounts.google.com'
+          ? 'google'
+          : 'virki'
+        : null,
     salary: Number(user.salary),
     salaryReceiveDay,
     notes: user.notes,

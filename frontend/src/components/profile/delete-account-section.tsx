@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { getApiErrorMessage } from '@/lib/api-error';
+import { useSsoStatus } from '@/lib/sso';
 import { useAuthStore } from '@/stores/auth-store';
 
 const CONFIRMATION_WORD = 'EXCLUIR';
@@ -29,6 +30,7 @@ export function DeleteAccountSection() {
   const navigate = useNavigate();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
+  const { name: ssoName } = useSsoStatus();
   const [confirmation, setConfirmation] = useState('');
   const [deleting, setDeleting] = useState(false);
 
@@ -97,7 +99,7 @@ export function DeleteAccountSection() {
             <DialogDescription>
               {hasLocalPassword
                 ? 'Todos os seus dados serão apagados e não poderão ser recuperados, nem com o código de recuperação.'
-                : 'Todos os seus dados serão apagados e não poderão ser recuperados. Exige uma entrada com o Virki feita há menos de 10 minutos. Se precisar, entre de novo e repita a ação.'}
+                : `Todos os seus dados serão apagados e não poderão ser recuperados. Exige uma entrada com o ${ssoName} feita há menos de 10 minutos. Se precisar, entre de novo e repita a ação.`}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleDelete} className='space-y-4'>
