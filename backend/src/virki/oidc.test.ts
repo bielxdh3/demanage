@@ -48,14 +48,19 @@ type TokenClaims = {
 class SimulatedVirkiIssuer {
   constructor(private readonly issuerConfig: VirkiOidcConfig = config) {}
 
-  private readonly keyPair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  private readonly privateKey = this.keyPair.privateKey;
-  private readonly publicJwk = {
-    ...this.keyPair.publicKey.export({ format: 'jwk' }),
-    kid: 'virki-test-key',
-    use: 'sig',
-    alg: 'ES256',
-  };
+  private get google() {
+    return this.issuerConfig.provider === 'google';
+  }
+  private readonly ecKeys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  private readonly rsaKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  private get keyPair() {
+    return this.google ? this.rsaKeys : this.ecKeys;
+  }
+  private get alg() {
+    return this.google ? 'RS256' : 'ES256';
+  }
+  // Endpoint override to simulate a provider that points somewhere else.
+  tokenEndpoint?: string;
   private readonly codes = new Map<
     string,
     { challenge: string; claims: TokenClaims }
@@ -103,18 +108,30 @@ class SimulatedVirkiIssuer {
     if (url.pathname === '/.well-known/openid-configuration') {
       return this.json({
         issuer: this.issuerConfig.issuer,
+        // Google publishes these on three different hosts.
         authorization_endpoint: `${this.issuerConfig.issuer}/authorize`,
-        token_endpoint: `${this.issuerConfig.issuer}/token`,
-        jwks_uri: `${this.issuerConfig.issuer}/jwks`,
+        token_endpoint:
+          this.tokenEndpoint ??
+          `${this.google ? 'https://oauth2.googleapis.com' : this.issuerConfig.issuer}/token`,
+        jwks_uri: `${this.google ? 'https://www.googleapis.com' : this.issuerConfig.issuer}/jwks`,
         response_types_supported: ['code'],
         subject_types_supported: ['public'],
-        id_token_signing_alg_values_supported: ['ES256'],
+        id_token_signing_alg_values_supported: [this.alg],
         token_endpoint_auth_methods_supported: ['client_secret_basic'],
         code_challenge_methods_supported: ['S256'],
       });
     }
     if (url.pathname === '/jwks') {
-      return this.json({ keys: [this.publicJwk] });
+      return this.json({
+        keys: [
+          {
+            ...this.keyPair.publicKey.export({ format: 'jwk' }),
+            kid: 'virki-test-key',
+            use: 'sig',
+            alg: this.alg,
+          },
+        ],
+      });
     }
     if (url.pathname === '/token') {
       this.tokenRequests += 1;
@@ -146,10 +163,10 @@ class SimulatedVirkiIssuer {
         ...record.claims,
         iat: now,
       };
-      const inputToken = `${base64url(JSON.stringify({ alg: 'ES256', kid: 'virki-test-key' }))}.${base64url(JSON.stringify(claims))}`;
+      const inputToken = `${base64url(JSON.stringify({ alg: this.alg, kid: 'virki-test-key' }))}.${base64url(JSON.stringify(claims))}`;
       const signature = sign('sha256', Buffer.from(inputToken), {
-        key: this.forgedKey ?? this.privateKey,
-        dsaEncoding: 'ieee-p1363',
+        key: this.forgedKey ?? this.keyPair.privateKey,
+        ...(this.google ? {} : { dsaEncoding: 'ieee-p1363' as const }),
       });
       return this.json({
         access_token: 'synthetic-access-token',
@@ -239,7 +256,7 @@ class MemoryUserStore implements VirkiUserStore {
     if (
       !user ||
       user.sessionVersion !== sessionVersion ||
-      (user.virkiIssuer && user.virkiSubject) ||
+      (user.virkiIssuer === issuer && user.virkiSubject) ||
       this.users.some(
         (item) => item.virkiIssuer === issuer && item.virkiSubject === subject,
       )
@@ -836,4 +853,128 @@ test('a reauthentication is bound to the session user and never signs in anyone 
   await assert.rejects(reauth('nobody', 'virki-subject-9'), refused);
   await assert.rejects(reauth('revoked', 'virki-subject-1', 7), refused);
   assert.equal(users.createdAccounts.length, 0);
+});
+
+const googleConfig: VirkiOidcConfig = {
+  provider: 'google',
+  issuer: 'https://accounts.google.com',
+  clientId: 'demanage.apps.googleusercontent.com',
+  clientSecret: 'test-secret',
+  redirectUri: 'https://app.test/api/auth/google/callback',
+};
+
+function googleCallback(state: string) {
+  const url = new URL(googleConfig.redirectUri);
+  url.searchParams.set('state', state);
+  url.searchParams.set('code', 'code');
+  return url.toString();
+}
+
+test('native Google signs in a linked account and asks for auth_time', async () => {
+  const { issuer, service } = setup(
+    [
+      account({
+        virkiIssuer: googleConfig.issuer,
+        virkiSubject: 'virki-subject-1',
+      }),
+    ],
+    googleConfig,
+  );
+  const flow = await startLogin(service);
+  const url = new URL(flow.authorizationUrl);
+  assert.deepEqual(JSON.parse(url.searchParams.get('claims') ?? 'null'), {
+    id_token: { auth_time: { essential: true } },
+  });
+  assert.equal(url.searchParams.get('idp_hint'), null);
+  issuer.issueCode(flow.authorizationUrl, 'code');
+
+  const result = await service.completeCallback(
+    googleCallback(flow.state),
+    flow.binding,
+  );
+  assert.equal(result.kind, 'login');
+});
+
+test('native Google signup creates a passwordless account, never merging by e-mail', async () => {
+  for (const existing of [false, true]) {
+    const { issuer, service, userStore } = setup(
+      existing ? [account()] : [],
+      googleConfig,
+      true,
+    );
+    const flow = await startSignup(service);
+    const url = new URL(flow.authorizationUrl);
+    // Google only documents none, consent and select_account.
+    assert.equal(url.searchParams.get('prompt'), 'select_account');
+    issuer.issueCode(flow.authorizationUrl, 'code', { name: 'Pessoa Nova' });
+
+    const result = await service.completeCallback(
+      googleCallback(flow.state),
+      flow.binding,
+    );
+    assert.equal(result.kind, existing ? 'unlinked' : 'login');
+    assert.equal(userStore.createdAccounts.length, existing ? 0 : 1);
+  }
+});
+
+test('native Google refuses an unverified e-mail, a forged signature and a foreign endpoint', async () => {
+  const unverified = setup([], googleConfig, true);
+  const flow = await startSignup(unverified.service);
+  unverified.issuer.issueCode(flow.authorizationUrl, 'code', {
+    email_verified: false,
+  });
+  const result = await unverified.service.completeCallback(
+    googleCallback(flow.state),
+    flow.binding,
+  );
+  assert.equal(result.kind, 'signup-rejected');
+
+  const forged = setup([], googleConfig);
+  forged.issuer.forgedKey = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  }).privateKey;
+  const forgedFlow = await startLogin(forged.service);
+  forged.issuer.issueCode(forgedFlow.authorizationUrl, 'code');
+  await assert.rejects(
+    forged.service.completeCallback(
+      googleCallback(forgedFlow.state),
+      forgedFlow.binding,
+    ),
+    VirkiOidcError,
+  );
+
+  const foreign = setup([], googleConfig);
+  foreign.issuer.tokenEndpoint = 'https://evil.example/token';
+  await assert.rejects(startLogin(foreign.service), /outside/);
+});
+
+test('native Google reauthentication needs a fresh auth_time', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  for (const [authTime, accepted] of [
+    [undefined, false],
+    [now - 3600, false],
+    [now, true],
+  ] as const) {
+    const { issuer, service } = setup(
+      [
+        account({
+          virkiIssuer: googleConfig.issuer,
+          virkiSubject: 'virki-subject-1',
+        }),
+      ],
+      googleConfig,
+    );
+    const binding = 'browser-preauth-value';
+    const flow = await service.beginLogin(binding, undefined, {
+      userId: 'local-user-1',
+      sessionVersion: 0,
+    });
+    issuer.issueCode(flow.authorizationUrl, 'code', { auth_time: authTime });
+    const done = service.completeCallback(
+      googleCallback(flow.state),
+      binding,
+    );
+    if (accepted) assert.equal((await done).kind, 'login');
+    else await assert.rejects(done, VirkiOidcError);
+  }
 });

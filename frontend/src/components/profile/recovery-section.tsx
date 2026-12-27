@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { getApiErrorMessage } from '@/lib/api-error';
+import { useSsoStatus } from '@/lib/sso';
 import { useAuthStore } from '@/stores/auth-store';
 
 type RecoverySectionProps = {
@@ -36,6 +37,7 @@ export function RecoverySection({
   const [generating, setGenerating] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
+  const { name: ssoName } = useSsoStatus();
 
   function closeDialog() {
     setDialogOpen(false);
@@ -121,7 +123,7 @@ export function RecoverySection({
             <DialogDescription>
               {hasLocalPassword
                 ? 'Digite sua senha atual para gerar um novo código de recuperação.'
-                : 'Exige uma entrada com o Virki feita há menos de 10 minutos. Se precisar, entre de novo e repita a ação.'}
+                : `Exige uma entrada com o ${ssoName} feita há menos de 10 minutos. Se precisar, entre de novo e repita a ação.`}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleGenerate} className='space-y-4'>

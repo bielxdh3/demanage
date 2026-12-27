@@ -60,6 +60,10 @@ pnpm --dir backend exec prisma migrate dev
 
 Em terminais separados, inicie `pnpm dev:backend` e `pnpm dev:frontend`. A API fica em `http://localhost:8888/health` e a interface em `http://localhost:5180`. O mapa do código, variáveis e CI local estão no [guia de desenvolvimento](./docs/desenvolvimento-local.md).
 
+### Entrar com Google (opcional)
+
+No [Google Cloud Console](https://console.cloud.google.com/), crie um client OAuth do tipo **Web application**, cadastre a callback `https://app.example.test/api/auth/google/callback` e preencha `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e `GOOGLE_REDIRECT_URI` no backend. Passo a passo em [Entrar com Google](./docs/google-sign-in.md).
+
 ## Licenciamento e origem
 
 Este fork deriva de [JouberthAlves/demanage](https://github.com/JouberthAlves/demanage). Como o upstream não publica uma licença, este repositório não declara uma licença ampla sobre o código herdado; veja [NOTICE](NOTICE) para atribuição e proveniência.

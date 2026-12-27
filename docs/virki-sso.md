@@ -1,8 +1,10 @@
 # Entrar com Virki
 
 O deManage pode usar o Virki como provedor OIDC. O login por e-mail e senha
-continua disponível. A federação com Google acontece somente dentro do Virki;
-o deManage não se conecta diretamente ao Google.
+continua disponível. Neste modo a federação com Google acontece dentro do Virki.
+Sem Virki, o deManage pode falar direto com o Google: veja
+[Entrar com Google](google-sign-in.md). Com qualquer variável `VIRKI_*` de
+conexão definida, o login direto fica desligado.
 
 ## Configuração
 
@@ -63,7 +65,7 @@ O callback grava o par validado `iss` + `sub` e entra na conta criada sem senha
 local. Se o Google estiver desligado no Virki, o hint não for reconhecido ou a
 claim estiver ausente ou tiver outro valor, o cadastro não cria uma conta.
 E-mails já cadastrados continuam exigindo senha local e vínculo confirmado em
-Perfil. O deManage não se conecta diretamente ao Google.
+Perfil. No modo Virki o deManage não se conecta diretamente ao Google.
 
 Se o Google estiver desligado no Virki, o hint não for reconhecido ou houver
 erro, o Virki apresenta o login normal e preserva o retorno da interação OIDC.

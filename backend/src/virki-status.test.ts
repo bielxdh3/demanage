@@ -34,6 +34,7 @@ test('advertises Virki opt-ins only for an enabled client and exact true flags',
     const enabled = await fetch(url);
     assert.deepEqual(await enabled.json(), {
       enabled: true,
+      provider: 'virki',
       googleHintEnabled: true,
       autoSignupEnabled: true,
     });
@@ -42,6 +43,7 @@ test('advertises Virki opt-ins only for an enabled client and exact true flags',
     const defaultOff = await fetch(url);
     assert.deepEqual(await defaultOff.json(), {
       enabled: true,
+      provider: 'virki',
       googleHintEnabled: true,
       autoSignupEnabled: false,
     });
@@ -51,6 +53,7 @@ test('advertises Virki opt-ins only for an enabled client and exact true flags',
     const signupWithoutGoogle = await fetch(url);
     assert.deepEqual(await signupWithoutGoogle.json(), {
       enabled: true,
+      provider: 'virki',
       googleHintEnabled: false,
       autoSignupEnabled: false,
     });
@@ -60,6 +63,7 @@ test('advertises Virki opt-ins only for an enabled client and exact true flags',
     const disabledFlag = await fetch(url);
     assert.deepEqual(await disabledFlag.json(), {
       enabled: true,
+      provider: 'virki',
       googleHintEnabled: false,
       autoSignupEnabled: false,
     });
@@ -69,6 +73,7 @@ test('advertises Virki opt-ins only for an enabled client and exact true flags',
     const incompleteConfig = await fetch(url);
     assert.deepEqual(await incompleteConfig.json(), {
       enabled: false,
+      provider: null,
       googleHintEnabled: false,
       autoSignupEnabled: false,
     });
@@ -76,6 +81,44 @@ test('advertises Virki opt-ins only for an enabled client and exact true flags',
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
     );
+    server.closeAllConnections();
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key!];
+      else process.env[key!] = value;
+    }
+  }
+});
+
+test('offers native Google when Virki is not configured', async () => {
+  const env = {
+    GOOGLE_CLIENT_ID: 'client.apps.googleusercontent.com',
+    GOOGLE_CLIENT_SECRET: 'test-only-client-secret',
+    GOOGLE_REDIRECT_URI: 'https://demanage.test/api/auth/google/callback',
+  };
+  const keys = [...Object.keys(env), ...Object.keys(virkiEnv)];
+  const previous = keys.map((key) => [key, process.env[key]] as const);
+  for (const key of keys) delete process.env[key];
+  Object.assign(process.env, env);
+  const server = createApp({ logRequests: false }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  try {
+    const status = await fetch(`${base}/auth/virki/status`);
+    assert.deepEqual(await status.json(), {
+      enabled: true,
+      provider: 'google',
+      googleHintEnabled: true,
+      autoSignupEnabled: false,
+    });
+    // Without a matching browser flow the Google callback only goes to login.
+    const callback = await fetch(`${base}/auth/google/callback?state=s&code=c`, {
+      redirect: 'manual',
+    });
+    assert.equal(callback.status, 303);
+    assert.match(callback.headers.get('location') ?? '', /\/login\?virki=erro$/);
+  } finally {
+    server.close();
     server.closeAllConnections();
     for (const [key, value] of previous) {
       if (value === undefined) delete process.env[key!];

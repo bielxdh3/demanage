@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getApiErrorMessage, getApiErrorStatus } from '@/lib/api-error';
+import { useSsoStatus } from '@/lib/sso';
 import { markVirkiLoginStarted, useAuthStore } from '@/stores/auth-store';
 
 export function RegisterPage() {
@@ -35,7 +36,9 @@ export function RegisterPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [virkiSignupEnabled, setVirkiSignupEnabled] = useState(false);
+  const sso = useSsoStatus();
+  const virkiSignupEnabled =
+    sso.enabled && sso.googleHintEnabled && sso.autoSignupEnabled;
   const [virkiStarting, setVirkiStarting] = useState(false);
   const recoveryCode = useAuthStore((state) => state.pendingRecoveryCode);
   const [error, setError] = useState<string | null>(null);
@@ -47,29 +50,6 @@ export function RegisterPage() {
   useEffect(() => {
     void fetchMe();
   }, [fetchMe]);
-
-  useEffect(() => {
-    let active = true;
-    void api
-      .get<{
-        enabled: boolean;
-        googleHintEnabled: boolean;
-        autoSignupEnabled: boolean;
-      }>('/auth/virki/status')
-      .then(({ data }) => {
-        if (active) {
-          setVirkiSignupEnabled(
-            data.enabled && data.googleHintEnabled && data.autoSignupEnabled,
-          );
-        }
-      })
-      .catch(() => {
-        if (active) setVirkiSignupEnabled(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   if (isLoading) return <AuthLoading />;
 
@@ -188,11 +168,14 @@ export function RegisterPage() {
                 onClick={() => void handleVirkiSignup()}
               >
                 {virkiStarting ? <Spinner data-icon='inline-start' /> : null}
-                Cadastrar com Google (via Virki)
+                {sso.provider === 'google'
+                  ? 'Cadastrar com Google'
+                  : 'Cadastrar com Google (via Virki)'}
               </Button>
               <FieldDescription>
-                Use um e-mail verificado no Google; o Virki precisa confirmar a
-                origem do login.
+                {sso.provider === 'google'
+                  ? 'Use um e-mail verificado no Google.'
+                  : 'Use um e-mail verificado no Google; o Virki precisa confirmar a origem do login.'}
               </FieldDescription>
             </>
           ) : null}

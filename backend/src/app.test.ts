@@ -47,6 +47,7 @@ test('Virki sign-in is hidden and cannot start when its environment is absent', 
       const status = await request('/auth/virki/status');
       assert.deepEqual(await status.json(), {
         enabled: false,
+        provider: null,
         googleHintEnabled: false,
         autoSignupEnabled: false,
       });

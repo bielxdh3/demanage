@@ -40,6 +40,7 @@ const VIRKI_AUTH_PATHS = [
   '/auth/virki/signup/start',
   '/auth/virki/link/start',
   '/auth/virki/callback',
+  '/auth/google/callback',
 ];
 const AUTH_WRITE_PATHS = new Set([...LOCAL_AUTH_PATHS, ...VIRKI_AUTH_PATHS]);
 

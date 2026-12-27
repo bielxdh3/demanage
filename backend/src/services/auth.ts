@@ -34,7 +34,7 @@ function assertRecentVirkiAuth(virkiAuthAt: number | undefined) {
     Date.now() / 1000 - virkiAuthAt > VIRKI_REAUTH_WINDOW_SECONDS
   ) {
     throw forbidden(
-      'Confirme sua identidade: entre novamente com o Virki e repita a ação',
+      'Confirme sua identidade: entre novamente com a conta vinculada e repita a ação',
       'VIRKI_REAUTH_REQUIRED',
     );
   }

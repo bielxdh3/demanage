@@ -1,6 +1,10 @@
 import * as oidc from 'openid-client';
 
+export const GOOGLE_ISSUER = 'https://accounts.google.com';
+
+/** The same flow serves Virki (default) and native Google sign-in. */
 export type VirkiOidcConfig = {
+  provider?: 'google';
   issuer: string;
   clientId: string;
   clientSecret: string;
@@ -103,7 +107,48 @@ function httpsUrl(value: string, label: string) {
   return url;
 }
 
-function ensureTrustedMetadata(config: oidc.Configuration, issuer: URL) {
+/** What differs between the two providers. */
+function providerRules(config: VirkiOidcConfig): {
+  alg: string;
+  origins: string[];
+  /** Extra parameters when a fresh decision is wanted / on every request. */
+  fresh: Record<string, string>;
+  always: Record<string, string>;
+} {
+  if (config.provider === 'google') {
+    return {
+      alg: 'RS256',
+      // Google serves the token and JWKS endpoints from its API hosts.
+      origins: [
+        GOOGLE_ISSUER,
+        'https://oauth2.googleapis.com',
+        'https://www.googleapis.com',
+      ],
+      // Google has no prompt=login, and only sends auth_time when asked (and
+      // enabled as "Session age claims" in the Google Cloud project).
+      fresh: { prompt: 'select_account' },
+      always: {
+        claims: JSON.stringify({
+          id_token: { auth_time: { essential: true } },
+        }),
+      },
+    };
+  }
+  return {
+    alg: 'ES256',
+    origins: [new URL(config.issuer).origin],
+    fresh: { prompt: 'login', max_age: '0' },
+    always: {},
+  };
+}
+
+type ProviderRules = ReturnType<typeof providerRules>;
+
+function ensureTrustedMetadata(
+  config: oidc.Configuration,
+  issuer: URL,
+  rules: ProviderRules,
+) {
   const metadata = config.serverMetadata();
   if (
     metadata.issuer !== issuer.href.replace(/\/$/, '') &&
@@ -112,8 +157,8 @@ function ensureTrustedMetadata(config: oidc.Configuration, issuer: URL) {
     throw new Error('Virki issuer mismatch');
   }
 
-  if (!metadata.id_token_signing_alg_values_supported?.includes('ES256')) {
-    throw new Error('Virki ES256 ID tokens are required');
+  if (!metadata.id_token_signing_alg_values_supported?.includes(rules.alg)) {
+    throw new Error(`Virki ${rules.alg} ID tokens are required`);
   }
   if (!metadata.code_challenge_methods_supported?.includes('S256')) {
     throw new Error('Virki PKCE S256 is required');
@@ -134,7 +179,7 @@ function ensureTrustedMetadata(config: oidc.Configuration, issuer: URL) {
   ]) {
     if (!endpoint) throw new Error('Incomplete Virki OIDC metadata');
     const url = new URL(endpoint);
-    if (url.protocol !== 'https:' || url.origin !== issuer.origin) {
+    if (url.protocol !== 'https:' || !rules.origins.includes(url.origin)) {
       throw new Error('Virki OIDC endpoint is outside the configured issuer');
     }
   }
@@ -187,6 +232,7 @@ function verifiedIdentity(
 export function createVirkiOidcService(deps: VirkiOidcDependencies) {
   const issuer = httpsUrl(deps.config.issuer, 'issuer');
   const redirectUri = httpsUrl(deps.config.redirectUri, 'redirect URI');
+  const rules = providerRules(deps.config);
   let configPromise: Promise<oidc.Configuration> | undefined;
 
   const customFetch: oidc.CustomFetch | undefined = deps.fetch
@@ -208,13 +254,13 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
           deps.config.clientId,
           {
             client_secret: deps.config.clientSecret,
-            id_token_signed_response_alg: 'ES256',
+            id_token_signed_response_alg: rules.alg,
           },
           oidc.ClientSecretBasic(deps.config.clientSecret),
           customFetch ? { [oidc.customFetch]: customFetch } : undefined,
         )
         .then((configuration) => {
-          ensureTrustedMetadata(configuration, issuer);
+          ensureTrustedMetadata(configuration, issuer, rules);
           // Sem isto o openid-client confia no TLS e não confere a assinatura.
           oidc.enableNonRepudiationChecks(configuration);
           return configuration;
@@ -263,7 +309,8 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
       ...(idpHint ? { idp_hint: idpHint } : {}),
-      ...(mode === 'signup' || reauth ? { prompt: 'login', max_age: '0' } : {}),
+      ...rules.always,
+      ...(mode === 'signup' || reauth ? rules.fresh : {}),
     });
     return { state, authorizationUrl: authorizationUrl.href };
   }
@@ -367,7 +414,10 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
     if (flow.mode !== 'signup') {
       return { kind: 'unlinked', emailMatch: false };
     }
-    if (!deps.autoSignup || identity.virkiIdp !== 'google' || !identity.email)
+    // Through Virki, only its Google logins may create an account.
+    const fromGoogle =
+      deps.config.provider === 'google' || identity.virkiIdp === 'google';
+    if (!deps.autoSignup || !fromGoogle || !identity.email)
       return { kind: 'signup-rejected' };
 
     const created = await deps.users.createPasswordlessAccount({

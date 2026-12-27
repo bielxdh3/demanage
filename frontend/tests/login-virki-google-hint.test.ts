@@ -191,6 +191,19 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         expectManualLink: false,
         expectSignupRejected: true,
       },
+      {
+        status: {
+          enabled: true,
+          provider: 'google',
+          googleHintEnabled: true,
+          autoSignupEnabled: false,
+        },
+        path: '/login',
+        virkiButton: false,
+        googleButton: false,
+        nativeGoogleButton: true,
+        expectManualLink: false,
+      },
     ];
 
     for (const scenario of scenarios) {
@@ -224,6 +237,13 @@ test('the Google-via-Virki login option is gated and requests only the Google hi
         buttonLabels.includes('Entrar com Google (via Virki)'),
         scenario.googleButton,
       );
+      assert.equal(
+        buttonLabels.includes('Entrar com Google'),
+        'nativeGoogleButton' in scenario,
+      );
+      if ('nativeGoogleButton' in scenario) {
+        assert.doesNotMatch(host.textContent ?? '', /virki/i);
+      }
       if (scenario.virkiButton) {
         assert.match(
           host.textContent ?? '',

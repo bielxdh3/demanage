@@ -16,6 +16,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
 import { authenticatedRedirect, loginRedirect } from '@/lib/login-redirect';
+import { useSsoStatus } from '@/lib/sso';
 import { markVirkiLoginStarted, useAuthStore } from '@/stores/auth-store';
 
 const TRANSIENT_MESSAGE =
@@ -46,9 +47,11 @@ export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [virkiEnabled, setVirkiEnabled] = useState(false);
-  const [virkiGoogleHintEnabled, setVirkiGoogleHintEnabled] = useState(false);
-  const [virkiAutoSignupEnabled, setVirkiAutoSignupEnabled] = useState(false);
+  const sso = useSsoStatus();
+  const nativeGoogle = sso.enabled && sso.provider === 'google';
+  const virkiEnabled = sso.enabled && !nativeGoogle;
+  const virkiGoogleHintEnabled = virkiEnabled && sso.googleHintEnabled;
+  const virkiAutoSignupEnabled = sso.enabled && sso.autoSignupEnabled;
   const [virkiStarting, setVirkiStarting] = useState<'virki' | 'google' | null>(
     null,
   );
@@ -64,42 +67,17 @@ export function LoginPage() {
           ? 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova pelo Google, use Cadastrar com Google na tela Criar conta.'
           : 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova, use Criar conta.'
       : virkiResult === 'cadastro-nao-confirmado'
-        ? 'O Virki não confirmou um login com Google e um e-mail verificado. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha, ou confirme o Google no Virki antes de tentar novamente.'
+        ? nativeGoogle
+          ? 'O Google não confirmou um e-mail verificado. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha.'
+          : 'O Virki não confirmou um login com Google e um e-mail verificado. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha, ou confirme o Google no Virki antes de tentar novamente.'
       : virkiResult === 'erro'
-        ? 'Não foi possível concluir a entrada com Virki. Tente novamente ou use e-mail e senha.'
+        ? `Não foi possível concluir a entrada com ${sso.name}. Tente novamente ou use e-mail e senha.`
         : null;
 
   useEffect(() => {
     if (virkiResult === 'entrou') void completeVirkiLogin();
     else void fetchMe();
   }, [fetchMe, completeVirkiLogin, virkiResult]);
-
-  useEffect(() => {
-    let active = true;
-    void api
-      .get<{
-        enabled: boolean;
-        googleHintEnabled: boolean;
-        autoSignupEnabled: boolean;
-      }>('/auth/virki/status')
-      .then(({ data }) => {
-        if (active) {
-          setVirkiEnabled(data.enabled);
-          setVirkiGoogleHintEnabled(data.enabled && data.googleHintEnabled);
-          setVirkiAutoSignupEnabled(data.enabled && data.autoSignupEnabled);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setVirkiEnabled(false);
-          setVirkiGoogleHintEnabled(false);
-          setVirkiAutoSignupEnabled(false);
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   if (isLoading) return <AuthLoading />;
 
@@ -165,7 +143,7 @@ export function LoginPage() {
         ? TRANSIENT_MESSAGE
         : getApiErrorMessage(
             err,
-            'Não foi possível iniciar a entrada com Virki',
+            `Não foi possível iniciar a entrada com ${sso.name}`,
           );
       setError(message);
       toast.error(message);
@@ -232,6 +210,29 @@ export function LoginPage() {
               </Link>
             </FieldDescription>
           </Field>
+          {nativeGoogle ? (
+            <>
+              <Button
+                type='button'
+                variant='outline'
+                className='min-h-11 w-full'
+                disabled={submitting || virkiStarting !== null}
+                onClick={() => void handleVirkiLogin()}
+              >
+                {virkiStarting === 'virki' ? (
+                  <Spinner data-icon='inline-start' />
+                ) : null}
+                Entrar com Google
+              </Button>
+              <FieldDescription>
+                {virkiAutoSignupEnabled
+                  ? 'Para criar uma conta nova, use Cadastrar com Google na tela Criar conta. '
+                  : 'O login com Google não cria contas novas. '}
+                E-mails já cadastrados exigem senha e vínculo confirmado em
+                Perfil.
+              </FieldDescription>
+            </>
+          ) : null}
           {virkiEnabled ? (
             <>
               <Button

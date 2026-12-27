@@ -57,6 +57,11 @@ services:
       VIRKI_REDIRECT_URI: ${VIRKI_REDIRECT_URI:-}
       VIRKI_GOOGLE_HINT: ${VIRKI_GOOGLE_HINT:-}
       VIRKI_AUTO_SIGNUP: ${VIRKI_AUTO_SIGNUP:-}
+      # Google direto, só quando não há Virki (docs/google-sign-in.md).
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
+      GOOGLE_AUTO_SIGNUP: ${GOOGLE_AUTO_SIGNUP:-}
     depends_on:
       db:
         condition: service_healthy

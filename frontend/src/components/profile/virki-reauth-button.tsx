@@ -5,11 +5,13 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
+import { useSsoStatus } from '@/lib/sso';
 
-/** Forces a fresh Virki login, required before sensitive actions on accounts
+/** Asks for a fresh external login, required before sensitive actions on accounts
  * without a local password. */
 export function VirkiReauthButton() {
   const [starting, setStarting] = useState(false);
+  const { name } = useSsoStatus();
 
   async function handleClick() {
     setStarting(true);
@@ -21,7 +23,7 @@ export function VirkiReauthButton() {
       window.location.assign(data.authorizationUrl);
     } catch (err) {
       toast.error(
-        getApiErrorMessage(err, 'Não foi possível iniciar a entrada com Virki'),
+        getApiErrorMessage(err, `Não foi possível iniciar a entrada com ${name}`),
       );
       setStarting(false);
     }
@@ -36,7 +38,7 @@ export function VirkiReauthButton() {
       onClick={() => void handleClick()}
     >
       {starting ? <Spinner data-icon='inline-start' /> : null}
-      Entrar de novo com o Virki
+      Entrar de novo com o {name}
     </Button>
   );
 }

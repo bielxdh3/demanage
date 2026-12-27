@@ -21,7 +21,7 @@ import { requireAuth } from '@/middlewares/require-auth';
 import { parseCurrentPassword } from '@/services/auth';
 import { APP_URL } from '@/utils/var';
 
-import { getVirkiOidcConfig } from '../virki/config';
+import { getSsoConfig } from '../virki/config';
 import { createVirkiFlowStore } from '../virki/flow-store';
 import {
   createVirkiOidcService,
@@ -38,16 +38,25 @@ const virkiRoutes = Router();
 let cachedConfigKey: string | undefined;
 let cachedService: VirkiOidcService | undefined;
 
-virkiRoutes.use('/auth/virki', (_req, res, next) => {
+// The /auth/virki/* paths serve whichever provider is configured; Google also
+// has its own callback path, the one registered in Google Cloud.
+virkiRoutes.use(['/auth/virki', '/auth/google'], (_req, res, next) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   next();
 });
 
 function currentConfig() {
-  return getVirkiOidcConfig();
+  return getSsoConfig();
 }
 
-function googleSignupEnabled() {
+function providerName(config: VirkiOidcConfig) {
+  return config.provider === 'google' ? 'Google' : 'Virki';
+}
+
+function googleSignupEnabled(config: VirkiOidcConfig) {
+  if (config.provider === 'google') {
+    return process.env.GOOGLE_AUTO_SIGNUP === 'true';
+  }
   return (
     process.env.VIRKI_GOOGLE_HINT === 'true' &&
     process.env.VIRKI_AUTO_SIGNUP === 'true'
@@ -156,22 +165,21 @@ function callbackMatchesRequest(req: Request, config: VirkiOidcConfig) {
 }
 
 virkiRoutes.get('/auth/virki/status', (_req, res) => {
+  let config: VirkiOidcConfig | null = null;
   try {
-    const enabled = Boolean(currentConfig());
-    const googleHintEnabled =
-      enabled && process.env.VIRKI_GOOGLE_HINT === 'true';
-    res.json({
-      enabled,
-      googleHintEnabled,
-      autoSignupEnabled: googleHintEnabled && googleSignupEnabled(),
-    });
+    config = currentConfig();
   } catch {
-    res.json({
-      enabled: false,
-      googleHintEnabled: false,
-      autoSignupEnabled: false,
-    });
+    // An incomplete configuration keeps the buttons hidden.
   }
+  const googleHintEnabled =
+    config !== null &&
+    (config.provider === 'google' || process.env.VIRKI_GOOGLE_HINT === 'true');
+  res.json({
+    enabled: config !== null,
+    provider: config && (config.provider ?? 'virki'),
+    googleHintEnabled,
+    autoSignupEnabled: config !== null && googleSignupEnabled(config),
+  });
 });
 
 async function startVirkiFlow(req: Request, res: Response, signup: boolean) {
@@ -179,19 +187,20 @@ async function startVirkiFlow(req: Request, res: Response, signup: boolean) {
   try {
     config = currentConfig();
   } catch {
-    return res.status(503).json({ error: 'Login com Virki indisponível' });
+    return res.status(503).json({ error: 'Login externo indisponível' });
   }
   if (!config)
-    return res.status(404).json({ error: 'Login com Virki indisponível' });
+    return res.status(404).json({ error: 'Login externo indisponível' });
 
   const body = bodyOf(req);
-  const autoSignup = googleSignupEnabled();
+  const autoSignup = googleSignupEnabled(config);
   if (signup && !autoSignup) {
     return res.status(404).json({ error: 'Cadastro com Google indisponível' });
   }
 
   const idpHint =
     !signup &&
+    !config.provider &&
     process.env.VIRKI_GOOGLE_HINT === 'true' &&
     body.idpHint === 'google'
       ? 'google'
@@ -217,7 +226,7 @@ async function startVirkiFlow(req: Request, res: Response, signup: boolean) {
   } catch {
     return res
       .status(503)
-      .json({ error: 'Não foi possível iniciar o login pelo Virki' });
+      .json({ error: `Não foi possível iniciar o login com ${providerName(config)}` });
   }
 }
 
@@ -267,9 +276,13 @@ export async function virkiSessionToken(
   return signAuthToken(id, sessionVersion, result.authTime);
 }
 
-virkiRoutes.post('/auth/virki/start', requireAuthToReauthenticate, async (req, res) => {
-  return startVirkiFlow(req, res, false);
-});
+virkiRoutes.post(
+  '/auth/virki/start',
+  requireAuthToReauthenticate,
+  async (req, res) => {
+    return startVirkiFlow(req, res, false);
+  },
+);
 
 virkiRoutes.post('/auth/virki/signup/start', async (req, res) => {
   return startVirkiFlow(req, res, true);
@@ -284,10 +297,10 @@ virkiRoutes.post(
     try {
       config = currentConfig();
     } catch {
-      return res.status(503).json({ error: 'Login com Virki indisponível' });
+      return res.status(503).json({ error: 'Login externo indisponível' });
     }
     if (!config)
-      return res.status(404).json({ error: 'Login com Virki indisponível' });
+      return res.status(404).json({ error: 'Login externo indisponível' });
     const currentPassword = parseCurrentPassword(bodyOf(req));
     const user = await prisma.user.findUnique({
       where: { id: requireUserId(req) },
@@ -310,52 +323,55 @@ virkiRoutes.post(
     } catch {
       return res
         .status(503)
-        .json({ error: 'Não foi possível iniciar o vínculo com Virki' });
+        .json({ error: `Não foi possível iniciar o vínculo com ${providerName(config)}` });
     }
   },
 );
 
-virkiRoutes.get('/auth/virki/callback', async (req, res) => {
-  let config: VirkiOidcConfig | null;
-  try {
-    config = currentConfig();
-  } catch {
-    return redirectToLogin(res, { virki: 'erro' });
-  }
-  if (!config || !callbackMatchesRequest(req, config)) {
-    return redirectToLogin(res, { virki: 'erro' });
-  }
+virkiRoutes.get(
+  ['/auth/virki/callback', '/auth/google/callback'],
+  async (req, res) => {
+    let config: VirkiOidcConfig | null;
+    try {
+      config = currentConfig();
+    } catch {
+      return redirectToLogin(res, { virki: 'erro' });
+    }
+    if (!config || !callbackMatchesRequest(req, config)) {
+      return redirectToLogin(res, { virki: 'erro' });
+    }
 
-  const binding = oneCookie(req, PREAUTH_COOKIE);
+    const binding = oneCookie(req, PREAUTH_COOKIE);
 
-  try {
-    // Caminho da URI cadastrada (com o prefixo do proxy), query do retorno.
-    const callbackUrl = new URL(config.redirectUri);
-    callbackUrl.search = new URL(req.originalUrl, callbackUrl).search;
-    const result = await serviceFor(
-      config,
-      googleSignupEnabled(),
-    ).completeCallback(callbackUrl.href, binding);
-    clearPreauthCookie(res);
+    try {
+      // Caminho da URI cadastrada (com o prefixo do proxy), query do retorno.
+      const callbackUrl = new URL(config.redirectUri);
+      callbackUrl.search = new URL(req.originalUrl, callbackUrl).search;
+      const result = await serviceFor(
+        config,
+        googleSignupEnabled(config),
+      ).completeCallback(callbackUrl.href, binding);
+      clearPreauthCookie(res);
 
-    if (result.kind !== 'login') {
+      if (result.kind !== 'login') {
+        return res.redirect(303, virkiResultUrl(result));
+      }
+
+      const token = await virkiSessionToken(req, result);
+      if (!token) {
+        return result.reauth
+          ? res.redirect(303, virkiResultUrl({ kind: 'reauth-failed' }))
+          : redirectToLogin(res, { virki: 'erro' });
+      }
+      setAuthCookie(res, token, req);
       return res.redirect(303, virkiResultUrl(result));
+    } catch (error) {
+      if (error instanceof VirkiOidcError && error.reauth) {
+        return res.redirect(303, virkiResultUrl({ kind: 'reauth-failed' }));
+      }
+      return redirectToLogin(res, { virki: 'erro' });
     }
-
-    const token = await virkiSessionToken(req, result);
-    if (!token) {
-      return result.reauth
-        ? res.redirect(303, virkiResultUrl({ kind: 'reauth-failed' }))
-        : redirectToLogin(res, { virki: 'erro' });
-    }
-    setAuthCookie(res, token, req);
-    return res.redirect(303, virkiResultUrl(result));
-  } catch (error) {
-    if (error instanceof VirkiOidcError && error.reauth) {
-      return res.redirect(303, virkiResultUrl({ kind: 'reauth-failed' }));
-    }
-    return redirectToLogin(res, { virki: 'erro' });
-  }
-});
+  },
+);
 
 export default virkiRoutes;
