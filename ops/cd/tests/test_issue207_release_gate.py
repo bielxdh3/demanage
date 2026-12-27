@@ -2,7 +2,12 @@
 from __future__ import annotations
 
 import dataclasses
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
+import textwrap
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -89,6 +94,40 @@ class Issue207ReleaseGateTests(unittest.TestCase):
         run = workflow.index("python3 ops/cd/issue207_release_gate.py")
         self.assertLess(workflow.index("- name: Resolve both images"), run)
         self.assertLess(run, workflow.index("- name: Prepare exact production pointer bytes"))
+
+    def promote(self, *, diff: bool, backup: str = "", rehearsal: str = ""):
+        """Run the workflow's own shell from the live commit on, with git stubbed."""
+        workflow = (ROOT / ".github/workflows/promote-production.yml").read_text(encoding="utf-8")
+        body = workflow.split('git cat-file -e "$PREVIOUS_SHA^{commit}"', 1)[1]
+        body = body.split("- name: Resolve both images", 1)[0]
+        inputs = "".join(
+            f"{name}=''\n" for name in sorted(set(re.findall(r"REVIEWED_[A-Z0-9_]+", body)))
+        )
+        script = (
+            "set -euo pipefail\n" + inputs
+            + f"PREVIOUS_SHA={gate.PREVIOUS_COMMIT}\nTARGET_SHA={'1' * 40}\n"
+            + f"REVIEWED_ISSUE207_BACKUP_SHA256='{backup}'\n"
+            + f"REVIEWED_ISSUE207_REHEARSAL_SHA256='{rehearsal}'\n"
+            + "GITHUB_ENV=github.env\n: > github.env\n"
+            + "git() { case \"$1\" in "
+            + f"diff) return {int(diff)};; rev-parse) echo tree;; esac; }}\n"
+            + textwrap.dedent(body)
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            run = subprocess.run(
+                [shutil.which("bash"), "-s"], input=script.encode(), cwd=tmp,
+                capture_output=True, timeout=60,
+            )
+            flags = (Path(tmp) / "github.env").read_text(encoding="utf-8")
+        return run.returncode, "ISSUE207_IMAGE_CHECK_REQUIRED=1" in flags
+
+    def test_the_stand_in_release_always_goes_through_the_issue207_gate(self):
+        for diff in (False, True):
+            with self.subTest(diff=diff):
+                self.assertEqual(self.promote(diff=diff, backup="a", rehearsal="b"), (0, True))
+                for proofs in ({}, {"backup": "a"}, {"rehearsal": "b"}):
+                    code, _ = self.promote(diff=diff, **proofs)
+                    self.assertNotEqual(code, 0, proofs)
 
 
 if __name__ == "__main__":

@@ -173,6 +173,13 @@ jobs:
             [[ "$(git rev-parse "$PREVIOUS_SHA^{tree}")" == "$(git rev-parse '65a92946837354ffb689a47d877b5fadd69ba535^{tree}')" ]] || exit 1
             git merge-base --is-ancestor '65a92946837354ffb689a47d877b5fadd69ba535' origin/master
             git merge-base --is-ancestor '65a92946837354ffb689a47d877b5fadd69ba535' "$TARGET_SHA"
+            # The stand-in is only valid under the Issue207 gate, whatever the
+            # target changes: require its proofs and run it on every such release.
+            if [[ -z "$REVIEWED_ISSUE207_BACKUP_SHA256" || -z "$REVIEWED_ISSUE207_REHEARSAL_SHA256" ]]; then
+              echo "::error::A promotion from this live release requires both Issue207 proofs."
+              exit 1
+            fi
+            echo "ISSUE207_IMAGE_CHECK_REQUIRED=1" >> "$GITHUB_ENV"
           else
             git merge-base --is-ancestor "$PREVIOUS_SHA" origin/master
             if ! git merge-base --is-ancestor "$PREVIOUS_SHA" "$TARGET_SHA"; then
@@ -256,10 +263,8 @@ jobs:
                     -n "$REVIEWED_ISSUE122_LIVE_MIGRATION_SHA256" ]]; then
               echo "ISSUE122_IMAGE_CHECK_REQUIRED=1" >> "$GITHUB_ENV"
               echo "::notice::Issue122 pre-migrated DB release: verifying exact reviewed blobs, four private receipts and both OCI digests."
-            elif [[ "$PREVIOUS_SHA" == '13f860b851d1e2a8ae8789bfe2aeb99909d73be4' &&
-                    -n "$REVIEWED_ISSUE207_BACKUP_SHA256" &&
-                    -n "$REVIEWED_ISSUE207_REHEARSAL_SHA256" ]]; then
-              echo "ISSUE207_IMAGE_CHECK_REQUIRED=1" >> "$GITHUB_ENV"
+            elif [[ "$PREVIOUS_SHA" == '13f860b851d1e2a8ae8789bfe2aeb99909d73be4' ]]; then
+              # Proofs already required above; the gate checks bytes and digests.
               echo "::notice::Issue207 candidate: verifying reviewed target, bytes, proofs and both OCI digests."
             else
               echo "::error::Migrations, entrypoint or base Compose changed; production promotion blocked. A separate reviewed migration is required."
