@@ -24,6 +24,8 @@ const config: VirkiOidcConfig = {
   redirectUri: 'https://app.test/api/auth/virki/callback',
 };
 
+const signedInAt = () => Math.floor(Date.now() / 1000);
+
 function base64url(value: Buffer | string) {
   return Buffer.from(value).toString('base64url');
 }
@@ -467,6 +469,7 @@ test('creates an account only from the explicit signup flow with a signed Google
     email_verified: true,
     name: 'Nova Pessoa',
     virki_idp: 'google',
+    auth_time: signedInAt(),
   });
 
   assert.equal(
@@ -512,6 +515,7 @@ test('requests Google reauthentication when signup starts with an existing passw
     email: 'new-user@example.test',
     email_verified: true,
     virki_idp: 'password',
+    auth_time: signedInAt(),
   });
   const passwordSessionResult = await service.completeCallback(
     callbackFor(passwordSession.state, 'password-session-code'),
@@ -530,6 +534,7 @@ test('requests Google reauthentication when signup starts with an existing passw
       email: 'new-user@example.test',
       email_verified: true,
       virki_idp: 'google',
+      auth_time: signedInAt(),
     },
   );
   const googleResult = await service.completeCallback(
@@ -553,6 +558,7 @@ test('does not create an account when a new Virki subject has no verified email'
     issuer.issueCode(flow.authorizationUrl, code, {
       sub: 'new-virki-subject',
       virki_idp: 'google',
+      auth_time: signedInAt(),
       ...claims,
     });
 
@@ -572,6 +578,7 @@ test('keeps signup disabled by default for a verified Google identity', async ()
   issuer.issueCode(flow.authorizationUrl, 'auto-signup-disabled-code', {
     sub: 'new-virki-subject',
     virki_idp: 'google',
+    auth_time: signedInAt(),
   });
 
   const result = await service.completeCallback(
@@ -589,6 +596,7 @@ test('a normal Virki login cannot create an account even when the signed IdP is 
   issuer.issueCode(flow.authorizationUrl, 'login-with-google-claim', {
     sub: 'new-virki-subject',
     virki_idp: 'google',
+    auth_time: signedInAt(),
   });
 
   const result = await service.completeCallback(
@@ -627,6 +635,7 @@ test('signup requires the signed virki_idp claim to be exactly google', async (t
       issuer.issueCode(flow.authorizationUrl, code, {
         sub: 'new-virki-subject',
         ...(scenario.virkiIdp ? { virki_idp: scenario.virkiIdp } : {}),
+        auth_time: signedInAt(),
       });
 
       const result = await service.completeCallback(
@@ -652,12 +661,14 @@ test('rechecks a matching email identity after another callback creates it', asy
     email: 'race@example.test',
     email_verified: true,
     virki_idp: 'google',
+    auth_time: signedInAt(),
   });
   issuer.issueCode(second.authorizationUrl, 'second-racing-code', {
     sub: 'shared-virki-subject',
     email: 'race@example.test',
     email_verified: true,
     virki_idp: 'google',
+    auth_time: signedInAt(),
   });
 
   let releaseInitialLookups!: () => void;
@@ -906,7 +917,10 @@ test('native Google signup creates a passwordless account, never merging by e-ma
     const url = new URL(flow.authorizationUrl);
     // Google only documents none, consent and select_account.
     assert.equal(url.searchParams.get('prompt'), 'select_account');
-    issuer.issueCode(flow.authorizationUrl, 'code', { name: 'Pessoa Nova' });
+    issuer.issueCode(flow.authorizationUrl, 'code', {
+      name: 'Pessoa Nova',
+      auth_time: signedInAt(),
+    });
 
     const result = await service.completeCallback(
       googleCallback(flow.state),
@@ -922,6 +936,7 @@ test('native Google refuses an unverified e-mail, a forged signature and a forei
   const flow = await startSignup(unverified.service);
   unverified.issuer.issueCode(flow.authorizationUrl, 'code', {
     email_verified: false,
+    auth_time: signedInAt(),
   });
   const result = await unverified.service.completeCallback(
     googleCallback(flow.state),
@@ -976,5 +991,27 @@ test('native Google reauthentication needs a fresh auth_time', async () => {
     );
     if (accepted) assert.equal((await done).kind, 'login');
     else await assert.rejects(done, VirkiOidcError);
+  }
+});
+
+test('no passwordless account without a usable auth_time', async () => {
+  // Without it the account could never issue a recovery code or be deleted.
+  for (const provider of [config, googleConfig]) {
+    for (const authTime of [undefined, signedInAt() + 3600]) {
+      const { issuer, service, userStore } = setup([], provider, true);
+      const flow = await startSignup(service);
+      issuer.issueCode(flow.authorizationUrl, 'code', {
+        virki_idp: 'google',
+        auth_time: authTime,
+      });
+
+      const result = await service.completeCallback(
+        `${provider.redirectUri}?code=code&state=${flow.state}`,
+        flow.binding,
+      );
+
+      assert.deepEqual(result, { kind: 'signup-rejected' }, `${authTime}`);
+      assert.equal(userStore.createdAccounts.length, 0);
+    }
   }
 });

@@ -344,8 +344,12 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
     const identity = verifiedIdentity(claims, deps.config, flow);
     // Only Virki says when the person logged in. The browser can strip
     // prompt/max_age from the URL, so a reauthentication checks the age.
+    // A missing or future value proves nothing.
     const authTime =
-      typeof claims.auth_time === 'number' ? claims.auth_time : undefined;
+      typeof claims.auth_time === 'number' &&
+      claims.auth_time <= Math.floor(Date.now() / 1000) + CLOCK_SKEW_SECONDS
+        ? claims.auth_time
+        : undefined;
     if (
       flow.reauthAt !== undefined &&
       (authTime === undefined ||
@@ -417,7 +421,14 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
     // Through Virki, only its Google logins may create an account.
     const fromGoogle =
       deps.config.provider === 'google' || identity.virkiIdp === 'google';
-    if (!deps.autoSignup || !fromGoogle || !identity.email)
+    // Passwordless accounts confirm sensitive actions by auth_time only: a
+    // provider that omits it would create an account nobody can recover or delete.
+    if (
+      !deps.autoSignup ||
+      !fromGoogle ||
+      !identity.email ||
+      authTime === undefined
+    )
       return { kind: 'signup-rejected' };
 
     const created = await deps.users.createPasswordlessAccount({

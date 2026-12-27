@@ -69,10 +69,10 @@ export function LoginPage() {
           : 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova, use Criar conta.'
       : virkiResult === 'cadastro-nao-confirmado'
         ? sso.name === 'provedor externo'
-          ? 'O login externo não confirmou um e-mail verificado. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha.'
+          ? 'O cadastro pelo login externo está indisponível: faltou o e-mail verificado ou o horário da autenticação. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha.'
           : nativeGoogle
-            ? 'O Google não confirmou um e-mail verificado. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha.'
-            : 'O Virki não confirmou um login com Google e um e-mail verificado. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha, ou confirme o Google no Virki antes de tentar novamente.'
+            ? 'O cadastro com Google está indisponível: faltou o e-mail verificado ou o horário da autenticação. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha.'
+            : 'O cadastro com Google está indisponível: o Virki precisa confirmar o login com Google, um e-mail verificado e o horário da autenticação. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha.'
         : virkiResult === 'erro'
           ? `Não foi possível concluir a entrada ${sso.name === 'provedor externo' ? 'externa' : `com ${sso.name}`}. Tente novamente ou use e-mail e senha.`
           : null;

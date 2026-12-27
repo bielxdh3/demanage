@@ -60,7 +60,9 @@ Virki uma autenticação nova e indicando o Google, inclusive quando já existe
 uma sessão central iniciada por senha. A pessoa precisa concluir a autenticação
 com Google; o hint e o prompt não comprovam qual provedor autenticou a sessão.
 Para criar a conta, o ID token validado pelo deManage precisa conter a claim assinada
-`virki_idp: "google"`, um e-mail verificado e um endereço ainda não cadastrado.
+`virki_idp: "google"`, um `auth_time` válido (sem ele a conta sem senha não
+conseguiria confirmar identidade), um e-mail verificado e um endereço ainda não
+cadastrado.
 O callback grava o par validado `iss` + `sub` e entra na conta criada sem senha
 local. Se o Google estiver desligado no Virki, o hint não for reconhecido ou a
 claim estiver ausente ou tiver outro valor, o cadastro não cria uma conta.

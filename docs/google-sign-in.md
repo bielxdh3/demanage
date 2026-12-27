@@ -26,7 +26,8 @@ assume no lugar dela. Contam só `VIRKI_ISSUER`, `VIRKI_CLIENT_ID`,
    `https://app.example.test/api/auth/google/callback`; com a API exposta direto,
    `https://api.example.test/auth/google/callback`.
 5. Ative **Session age claims** nas configurações avançadas de segurança do
-   client (ver a limitação abaixo).
+   client. Sem isso o Google não envia `auth_time` e o cadastro com Google é
+   recusado (ver a limitação abaixo).
 
 ## Variáveis
 
@@ -49,7 +50,8 @@ A redirect URI precisa ser HTTPS.
 - Quem já tem conta entra com e-mail e senha e vincula o Google no **Perfil**,
   confirmando a senha atual. Um e-mail igual não une contas.
 - Com `GOOGLE_AUTO_SIGNUP=true`, **Criar conta** oferece o cadastro com Google
-  para um e-mail verificado e ainda não usado. A conta nasce sem senha local;
+  para um e-mail verificado e ainda não usado, e só se o Google enviar
+  `auth_time` (**Session age claims**). A conta nasce sem senha local;
   o código de recuperação do Perfil permite definir uma depois.
 - Cada conta guarda um único vínculo externo. Ao trocar de Virki para Google (ou
   o contrário), vincule de novo no Perfil.
@@ -75,5 +77,7 @@ posterior ao início da confirmação. Na prática:
 1. saia da conta Google no navegador;
 2. no Perfil, use **Entrar de novo com o Google**.
 
-Sem **Session age claims** ativado o Google não envia `auth_time` e a
-confirmação é sempre recusada. Contas com senha local não são afetadas.
+Sem **Session age claims** ativado o Google não envia `auth_time`: o cadastro
+com Google é recusado e a confirmação falha sempre. Quem desativar a opção
+depois deixa as contas sem senha já criadas sem confirmar identidade até
+reativá-la. Contas com senha local não são afetadas.
