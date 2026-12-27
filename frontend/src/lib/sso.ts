@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 
 export type SsoProvider = 'virki' | 'google';
-export type SsoName = 'Virki' | 'Google';
+/** 'provedor externo' stands in while the installation's provider is unknown. */
+export type SsoName = 'Virki' | 'Google' | 'provedor externo';
 
 type SsoStatus = {
   enabled: boolean;
@@ -21,8 +22,9 @@ const DISABLED: SsoStatus = {
 /** Which external sign-in this installation offers: Virki, Google or none. */
 export function useSsoStatus() {
   const [status, setStatus] = useState(DISABLED);
-  // Until the answer arrives the provider is unknown: do not name it.
-  const [loaded, setLoaded] = useState(false);
+  const [outcome, setOutcome] = useState<'pending' | 'loaded' | 'failed'>(
+    'pending',
+  );
 
   useEffect(() => {
     let active = true;
@@ -31,10 +33,10 @@ export function useSsoStatus() {
       .then(({ data }) => {
         if (!active) return;
         setStatus(data);
-        setLoaded(true);
+        setOutcome('loaded');
       })
       .catch(() => {
-        if (active) setStatus(DISABLED);
+        if (active) setOutcome('failed');
       });
     return () => {
       active = false;
@@ -42,6 +44,13 @@ export function useSsoStatus() {
   }, []);
 
   const provider: SsoProvider = status.provider ?? 'virki';
-  const name: SsoName = provider === 'google' ? 'Google' : 'Virki';
-  return { ...status, loaded, provider, name };
+  // Until a successful answer the provider is unknown: do not name it.
+  const name: SsoName =
+    outcome !== 'loaded'
+      ? 'provedor externo'
+      : provider === 'google'
+        ? 'Google'
+        : 'Virki';
+  // settled: the query is over, so a callback result can be announced once.
+  return { ...status, settled: outcome !== 'pending', provider, name };
 }

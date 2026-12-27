@@ -57,6 +57,12 @@ precisa definir uma: no Perfil, gerar o código de recuperação; depois usar
 **Esqueci minha senha**. Depois da troca o botão antigo some, e uma conta sem
 senha e sem código de recuperação fica sem como entrar.
 
+Para saber se pode trocar, conte antes as contas sem senha:
+
+```sql
+SELECT count(*) FROM "User" WHERE "passwordHash" IS NULL;
+```
+
 ## Limitação: confirmar identidade em conta sem senha
 
 Excluir a conta ou gerar o código de recuperação, em conta sem senha, exige uma

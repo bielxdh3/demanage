@@ -4,7 +4,8 @@ Eligibility only: cannot approve production, alter GitHub's protected
 environment, or bypass the Debian pull-only deploy agent. The guarded bytes are
 reviewed here. The merge commit, images, backup and rehearsal do not exist yet,
 so EVIDENCE stays None (everything blocked) until a separate reviewed change
-records them; see docs/issue207-production-release.md.
+records them. The installation runbook is kept in the operator's private
+infrastructure; the generic steps are in docs/database-migrations.md.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from issue87_release_gate import _git, verify_exact_sensitive_diff
 PREVIOUS_COMMIT = "13f860b851d1e2a8ae8789bfe2aeb99909d73be4"
 # The 2026-11-23 history rewrite left the live commit outside master. This master
 # commit has the identical tree; it stands in for the live one in ancestry checks.
+# Keep branch backup/master-before-codex-coauthor-20261123 until the release is
+# published: the workflow finds the live commit through it.
 MASTER_EQUIVALENT_COMMIT = "65a92946837354ffb689a47d877b5fadd69ba535"
 # Commit whose guarded files were reviewed; the target must descend from it.
 REVIEWED_SOURCE_COMMIT = "96a4e4874e2039f264d6f97546ff63f77418f303"

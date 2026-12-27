@@ -122,6 +122,18 @@ o comportamento de todas as versões reais do backend. Para uma migração real,
 seguir o ensaio com a imagem anterior e a candidata, conforme
 [`continuous-deployment.md`](./continuous-deployment.md#dem-01--compatibilidade-do-rollback-depois-de-uma-migração).
 
+## Ensaio antes de publicar uma release com migrations
+
+1. Faça um dump (`pg_dump --format=custom`) e restaure numa cópia descartável do
+   PostgreSQL, sem portas publicadas. Dumps nunca entram no Git.
+2. Compare contagens e somas de `User`, `Expense`, `Entry`, `ExpensePayment` e
+   `EntryReceipt` antes e depois de `prisma migrate deploy`.
+3. Aponte para a cópia migrada a imagem nova e a que está no ar: login, leituras
+   e uma escrita precisam funcionar nas duas.
+4. Para voltar só as imagens, confira que não há dados que a antiga não entende
+   (contas sem senha, lançamentos com `systemOrigin = 'openFinance'`).
+   Restaurar o dump é o último recurso: apaga o que veio depois do backup.
+
 ## Comandos de referência
 
 ```bash
