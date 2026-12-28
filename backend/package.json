@@ -43,7 +43,7 @@
     "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
     "module-alias": "^2.3.5",
-    "oidc-provider": "9.16.1",
+    "oidc-provider": "9.16.3",
     "openid-client": "6.9.1",
     "pg": "^8.23.1",
     "prisma": "7.10.1",
@@ -59,16 +59,16 @@
     "@types/node": "^26.6.12",
     "@types/oidc-provider": "9.16.1",
     "@types/pg": "^8.23.1",
-    "@typescript-eslint/eslint-plugin": "^8.76.0",
-    "@typescript-eslint/parser": "^8.76.0",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
     "eslint": "^10.17.0",
     "eslint-plugin-simple-import-sort": "^14.0.0",
-    "globals": "^17.15.0",
+    "globals": "^17.15.1",
     "prettier": "^3.10.3",
     "tsconfig-paths": "^4.2.0",
     "tsx": "^4.23.16",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.76.0"
+    "typescript-eslint": "^8.77.0"
   },
   "pnpm": {
     "overrides": {
