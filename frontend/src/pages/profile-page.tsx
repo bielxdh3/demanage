@@ -21,7 +21,11 @@ export function ProfilePage() {
     user?.linkedProvider === undefined && user?.virkiLinked
       ? 'virki'
       : user?.linkedProvider;
-  const ssoName = ssoNameForLinkedProvider(linkedProvider, sso.name);
+  const ssoName = ssoNameForLinkedProvider(
+    linkedProvider,
+    sso.name,
+    user?.linkedIdp,
+  );
   const virkiMessage = sso.settled
     ? virkiProfileMessage(location.search, ssoName)
     : null;
@@ -37,6 +41,7 @@ export function ProfilePage() {
     user?.salaryReceiveDay,
     user?.notes,
     user?.linkedProvider,
+    user?.linkedIdp,
   ].join('|');
 
   return (
@@ -72,7 +77,10 @@ export function ProfilePage() {
           {virkiMessage.text}
         </p>
       ) : null}
-      <VirkiLinkSection linkedProvider={linkedProvider} />
+      <VirkiLinkSection
+        linkedProvider={linkedProvider}
+        linkedIdp={user?.linkedIdp}
+      />
 
       <DeleteAccountSection />
     </div>

@@ -212,6 +212,7 @@ class MemoryUserStore implements VirkiUserStore {
     email: string;
     issuer: string;
     subject: string;
+    virkiIdp?: 'google';
   }> = [];
 
   constructor(readonly users: VirkiAccount[]) {}
@@ -222,6 +223,23 @@ class MemoryUserStore implements VirkiUserStore {
         (user) => user.virkiIssuer === issuer && user.virkiSubject === subject,
       ) ?? null
     );
+  }
+
+  async recordGoogleIdp(
+    userId: string,
+    sessionVersion: number,
+    issuer: string,
+    subject: string,
+  ) {
+    const user = this.users.find(
+      (item) =>
+        item.id === userId &&
+        item.sessionVersion === sessionVersion &&
+        item.virkiIssuer === issuer &&
+        item.virkiSubject === subject,
+    );
+    if (user) user.virkiIdp = 'google';
+    return user ?? null;
   }
 
   async hasVerifiedEmailMatch(email: string) {
@@ -235,6 +253,7 @@ class MemoryUserStore implements VirkiUserStore {
     email: string;
     issuer: string;
     subject: string;
+    virkiIdp?: 'google';
   }) {
     this.createdAccounts.push(input);
     const user = account({
@@ -243,6 +262,7 @@ class MemoryUserStore implements VirkiUserStore {
       email: input.email,
       virkiIssuer: input.issuer,
       virkiSubject: input.subject,
+      virkiIdp: input.virkiIdp ?? null,
     });
     this.users.push(user);
     return user;
@@ -253,6 +273,7 @@ class MemoryUserStore implements VirkiUserStore {
     sessionVersion: number,
     issuer: string,
     subject: string,
+    virkiIdp?: 'google',
   ) {
     const user = this.users.find((item) => item.id === userId);
     if (
@@ -267,6 +288,7 @@ class MemoryUserStore implements VirkiUserStore {
     }
     user.virkiIssuer = issuer;
     user.virkiSubject = subject;
+    user.virkiIdp = virkiIdp ?? null;
     return user;
   }
 }
@@ -489,9 +511,31 @@ test('creates an account only from the explicit signup flow with a signed Google
     email: 'nova@example.test',
     issuer: config.issuer,
     subject: 'new-virki-subject',
+    virkiIdp: 'google',
   });
   assert.equal(userStore.users[0]?.virkiIssuer, config.issuer);
   assert.equal(userStore.users[0]?.virkiSubject, 'new-virki-subject');
+});
+
+test('records a verified Google IdP for an existing Virki identity', async () => {
+  const existing = account({
+    virkiIssuer: config.issuer,
+    virkiSubject: 'virki-subject-1',
+  });
+  const { issuer, service, userStore } = setup([existing]);
+  const flow = await service.beginLogin('browser-preauth-value', 'google');
+  issuer.issueCode(flow.authorizationUrl, 'google-login-code', {
+    sub: 'virki-subject-1',
+    virki_idp: 'google',
+  });
+
+  const result = await service.completeCallback(
+    callbackFor(flow.state, 'google-login-code'),
+    'browser-preauth-value',
+  );
+
+  assert.equal(result.kind, 'login');
+  assert.equal(userStore.users[0]?.virkiIdp, 'google');
 });
 
 test('requests Google reauthentication when signup starts with an existing password session', async () => {
@@ -840,13 +884,19 @@ test('a reauthentication is bound to the session user and never signs in anyone 
     flows: new MemoryFlowStore(),
     users,
   });
-  async function reauth(code: string, sub: string, sessionVersion = 0) {
+  async function reauth(
+    code: string,
+    sub: string,
+    sessionVersion = 0,
+    virkiIdp?: string,
+  ) {
     const flow = await service.beginLogin('binding', undefined, {
       userId: 'user-1',
       sessionVersion,
     });
     issuer.issueCode(flow.authorizationUrl, code, {
       sub,
+      ...(virkiIdp ? { virki_idp: virkiIdp } : {}),
       auth_time: Math.floor(Date.now() / 1000),
     });
     return service.completeCallback(
@@ -857,10 +907,16 @@ test('a reauthentication is bound to the session user and never signs in anyone 
   const refused = (error: unknown) =>
     error instanceof VirkiOidcError && error.reauth;
 
-  const own = await reauth('own', 'virki-subject-1');
+  const own = await reauth('own', 'virki-subject-1', 0, 'google');
   assert.equal(own.kind, 'login');
   assert.equal(own.kind === 'login' && own.reauth, true);
+  assert.equal(users.users[0]?.virkiIdp, 'google');
   await assert.rejects(reauth('other', 'virki-subject-2'), refused);
+  await assert.rejects(
+    reauth('other-google', 'virki-subject-2', 0, 'google'),
+    refused,
+  );
+  assert.equal(users.users[1]?.virkiIdp, undefined);
   await assert.rejects(reauth('nobody', 'virki-subject-9'), refused);
   await assert.rejects(reauth('revoked', 'virki-subject-1', 7), refused);
   assert.equal(users.createdAccounts.length, 0);

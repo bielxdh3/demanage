@@ -18,6 +18,7 @@ export type VirkiAccount = {
   sessionVersion: number;
   virkiIssuer: string | null;
   virkiSubject: string | null;
+  virkiIdp?: string | null;
 };
 
 export type VirkiFlowData = {
@@ -40,18 +41,26 @@ export interface VirkiUserStore {
     issuer: string,
     subject: string,
   ): Promise<VirkiAccount | null>;
+  recordGoogleIdp(
+    userId: string,
+    sessionVersion: number,
+    issuer: string,
+    subject: string,
+  ): Promise<VirkiAccount | null>;
   hasVerifiedEmailMatch(email: string): Promise<boolean>;
   createPasswordlessAccount(input: {
     name: string;
     email: string;
     issuer: string;
     subject: string;
+    virkiIdp?: 'google';
   }): Promise<VirkiAccount | null>;
   linkVirkiIdentity(
     userId: string,
     sessionVersion: number,
     issuer: string,
     subject: string,
+    virkiIdp?: 'google',
   ): Promise<VirkiAccount | null>;
 }
 
@@ -342,6 +351,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
     const claims = tokens.claims();
     if (!claims) throw new VirkiOidcError();
     const identity = verifiedIdentity(claims, deps.config, flow);
+    const linkedIdp = identity.virkiIdp === 'google' ? 'google' : undefined;
     // Only Virki says when the person logged in. The browser can strip
     // prompt/max_age from the URL, so a reauthentication checks the age.
     // A missing or future value proves nothing.
@@ -377,7 +387,16 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       ) {
         throw new VirkiOidcError();
       }
-      return { ...login(own), reauth: true };
+      const confirmed = linkedIdp
+        ? await deps.users.recordGoogleIdp(
+            own.id,
+            own.sessionVersion,
+            deps.config.issuer,
+            identity.subject,
+          )
+        : own;
+      if (!confirmed) throw new VirkiOidcError();
+      return { ...login(confirmed), reauth: true };
     }
 
     if (flow.mode === 'link') {
@@ -394,6 +413,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
         sessionVersion,
         deps.config.issuer,
         identity.subject,
+        linkedIdp,
       );
       if (!user) throw new VirkiOidcError();
       return { kind: 'linked', user };
@@ -403,7 +423,19 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       deps.config.issuer,
       identity.subject,
     );
-    if (user) return login(user);
+    if (user) {
+      const confirmed = linkedIdp
+        ? await deps.users.recordGoogleIdp(
+            user.id,
+            user.sessionVersion,
+            deps.config.issuer,
+            identity.subject,
+          )
+        : user;
+      return confirmed
+        ? login(confirmed)
+        : { kind: 'unlinked', emailMatch: false };
+    }
     const emailMatch = identity.email
       ? await deps.users.hasVerifiedEmailMatch(identity.email)
       : false;
@@ -412,7 +444,17 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
         deps.config.issuer,
         identity.subject,
       );
-      if (linkedUser) return login(linkedUser);
+      if (linkedUser) {
+        const confirmed = linkedIdp
+          ? await deps.users.recordGoogleIdp(
+              linkedUser.id,
+              linkedUser.sessionVersion,
+              deps.config.issuer,
+              identity.subject,
+            )
+          : linkedUser;
+        if (confirmed) return login(confirmed);
+      }
       return { kind: 'unlinked', emailMatch };
     }
     if (flow.mode !== 'signup') {
@@ -439,6 +481,7 @@ export function createVirkiOidcService(deps: VirkiOidcDependencies) {
       email: identity.email,
       issuer: deps.config.issuer,
       subject: identity.subject,
+      virkiIdp: linkedIdp,
     });
     if (created) return login(created);
     return {

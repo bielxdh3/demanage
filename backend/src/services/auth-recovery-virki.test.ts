@@ -17,6 +17,9 @@ test('password recovery removes the linked Virki identity', async () => {
     passwordHash: 'existing-local-password-hash',
     sessionVersion: 0,
     recoveryCodeHash: hashRecoveryCode(recoveryCode),
+    virkiIssuer: 'https://virki.test',
+    virkiSubject: 'verified-subject',
+    virkiIdp: 'google',
   };
   const database = {
     user: { findUnique: async () => user },
@@ -47,4 +50,5 @@ test('password recovery removes the linked Virki identity', async () => {
 
   assert.equal(written?.virkiIssuer, null);
   assert.equal(written?.virkiSubject, null);
+  assert.equal(written?.virkiIdp, null);
 });

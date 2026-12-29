@@ -393,7 +393,9 @@ export async function recoverPasswordWithSession(
         trustedProofFailures: 0,
         trustedProofWindowAt: null,
         // Setting the first local password does not invalidate the Virki identity.
-        ...(hadLocalPassword ? { virkiIssuer: null, virkiSubject: null } : {}),
+        ...(hadLocalPassword
+          ? { virkiIssuer: null, virkiSubject: null, virkiIdp: null }
+          : {}),
       },
     });
     if (count !== 1) throw unauthorized(INVALID_RECOVERY_MESSAGE);
@@ -435,6 +437,7 @@ export async function recoverPasswordWithSession(
       sessionVersion: nextSessionVersion,
       virkiIssuer: hadLocalPassword ? null : user.virkiIssuer,
       virkiSubject: hadLocalPassword ? null : user.virkiSubject,
+      virkiIdp: hadLocalPassword ? null : user.virkiIdp,
     },
   };
 }

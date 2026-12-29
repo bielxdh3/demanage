@@ -12,6 +12,7 @@ import test from 'node:test';
 
 import { DeleteAccountSection } from '@/components/profile/delete-account-section';
 import { RecoverySection } from '@/components/profile/recovery-section';
+import { VirkiLinkSection } from '@/components/profile/virki-link-section';
 import { VirkiReauthButton } from '@/components/profile/virki-reauth-button';
 import { api } from '@/lib/api';
 import { LoginPage } from '@/pages/login-page';
@@ -208,6 +209,16 @@ test('a failed or disabled status keeps the callback result without Virki brandi
     googleLinkedStatus = true;
     legacyStatus = false;
     statusFails = false;
+    const nativeGoogleLinkSection = await textOf(
+      '/perfil',
+      createElement(VirkiLinkSection, {
+        linkedProvider: 'google',
+        linkedIdp: null,
+      }),
+    );
+    assert.match(nativeGoogleLinkSection.all, /Conta Virki/i);
+    assert.match(nativeGoogleLinkSection.all, /Vincular com Virki/i);
+
     useAuthStore.getState().setUser({
       id: 'google-user',
       name: 'Google User',
@@ -215,7 +226,8 @@ test('a failed or disabled status keeps the callback result without Virki brandi
       hasLocalPassword: false,
       hasRecoveryCode: false,
       virkiLinked: true,
-      linkedProvider: 'google',
+      linkedProvider: 'virki',
+      linkedIdp: 'google',
       salary: 0,
       salaryReceiveDay: null,
       notes: null,
@@ -235,9 +247,9 @@ test('a failed or disabled status keeps the callback result without Virki brandi
     const googleReauthentication = await textOf(
       '/perfil',
       createElement(VirkiReauthButton),
-      'Entrar de novo com Google',
+      'Entrar de novo com o Google',
     );
-    assert.match(googleReauthentication.all, /Entrar de novo com Google/i);
+    assert.match(googleReauthentication.all, /Entrar de novo com o Google/i);
     assert.doesNotMatch(googleReauthentication.all, /Virki/i);
     assert.equal(
       redirectedTo,

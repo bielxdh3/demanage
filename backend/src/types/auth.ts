@@ -7,6 +7,8 @@ export type PublicUser = {
   virkiLinked: boolean;
   /** Which provider the linked identity (`virki*` columns) belongs to. */
   linkedProvider: 'virki' | 'google' | null;
+  /** Upstream provider reported in the signed Virki identity token. */
+  linkedIdp: 'google' | null;
   salary: number;
   salaryReceiveDay: number | null;
   notes: string | null;

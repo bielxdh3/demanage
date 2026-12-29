@@ -15,6 +15,7 @@ type PasswordlessUserStore = ReturnType<typeof createVirkiUserStore> & {
     email: string;
     issuer: string;
     subject: string;
+    virkiIdp?: 'google';
   }): Promise<VirkiAccount | null>;
 };
 
@@ -30,6 +31,7 @@ test('persists a passwordless account with its issuer and subject', async () => 
         sessionVersion: 0,
         virkiIssuer: String(data.virkiIssuer),
         virkiSubject: String(data.virkiSubject),
+        virkiIdp: typeof data.virkiIdp === 'string' ? data.virkiIdp : null,
       };
     },
     async findUnique() {
@@ -49,6 +51,7 @@ test('persists a passwordless account with its issuer and subject', async () => 
     email: 'nova@example.test',
     issuer: 'https://virki.test',
     subject: 'new-subject',
+    virkiIdp: 'google',
   });
 
   assert.equal(user?.id, 'virki-user');
@@ -59,8 +62,55 @@ test('persists a passwordless account with its issuer and subject', async () => 
       passwordHash: null,
       virkiIssuer: 'https://virki.test',
       virkiSubject: 'new-subject',
+      virkiIdp: 'google',
     },
   ]);
+});
+
+test('records Google for an existing Virki identity after a verified login', async () => {
+  const identity: Record<string, unknown> = {
+    id: 'virki-user',
+    email: 'pessoa@example.test',
+    name: 'Pessoa',
+    sessionVersion: 0,
+    virkiIssuer: 'https://virki.test',
+    virkiSubject: 'virki-subject',
+    virkiIdp: null,
+  };
+  let update: unknown;
+  const userDelegate = {
+    async findUnique() {
+      return identity;
+    },
+    async updateMany(args: { where: unknown; data: Record<string, unknown> }) {
+      update = args;
+      Object.assign(identity, args.data);
+      return { count: 1 };
+    },
+    async create() {
+      throw new Error('create should not run');
+    },
+  };
+  const store = createVirkiUserStore({ user: userDelegate } as never);
+
+  const user = await store.recordGoogleIdp(
+    'virki-user',
+    0,
+    'https://virki.test',
+    'virki-subject',
+  );
+
+  assert.deepEqual(update, {
+    where: {
+      id: 'virki-user',
+      sessionVersion: 0,
+      virkiIssuer: 'https://virki.test',
+      virkiSubject: 'virki-subject',
+      virkiIdp: null,
+    },
+    data: { virkiIdp: 'google' },
+  });
+  assert.equal(user?.virkiIdp, 'google');
 });
 
 test('returns the identity created by a concurrent Virki callback', async () => {

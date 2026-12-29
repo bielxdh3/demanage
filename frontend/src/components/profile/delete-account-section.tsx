@@ -28,11 +28,16 @@ export function DeleteAccountSection() {
     Boolean(state.user?.hasLocalPassword),
   );
   const linkedProvider = useAuthStore((state) => state.user?.linkedProvider);
+  const linkedIdp = useAuthStore((state) => state.user?.linkedIdp);
   const navigate = useNavigate();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const { name: configuredName } = useSsoStatus();
-  const ssoName = ssoNameForLinkedProvider(linkedProvider, configuredName);
+  const ssoName = ssoNameForLinkedProvider(
+    linkedProvider,
+    configuredName,
+    linkedIdp,
+  );
   const [confirmation, setConfirmation] = useState('');
   const [deleting, setDeleting] = useState(false);
 

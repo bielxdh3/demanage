@@ -13,8 +13,15 @@ import { useAuthStore } from '@/stores/auth-store';
 export function VirkiReauthButton() {
   const [starting, setStarting] = useState(false);
   const linkedProvider = useAuthStore((state) => state.user?.linkedProvider);
+  const linkedIdp = useAuthStore((state) => state.user?.linkedIdp);
   const { name: configuredName } = useSsoStatus();
-  const name = ssoNameForLinkedProvider(linkedProvider, configuredName);
+  const name = ssoNameForLinkedProvider(
+    linkedProvider,
+    configuredName,
+    linkedIdp,
+  );
+  const googleViaVirki =
+    linkedProvider === 'virki' && linkedIdp === 'google';
 
   async function handleClick() {
     setStarting(true);
@@ -23,13 +30,13 @@ export function VirkiReauthButton() {
         '/auth/virki/start',
         {
           reauth: true,
-          ...(linkedProvider === 'google' ? { idpHint: 'google' } : {}),
+          ...(googleViaVirki ? { idpHint: 'google' } : {}),
         },
       );
       window.location.assign(data.authorizationUrl);
     } catch (err) {
       toast.error(
-        linkedProvider === 'google'
+        linkedProvider === 'google' || googleViaVirki
           ? 'Não foi possível iniciar a entrada com Google'
           : getApiErrorMessage(
               err,

@@ -38,8 +38,13 @@ export function RecoverySection({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const linkedProvider = useAuthStore((state) => state.user?.linkedProvider);
+  const linkedIdp = useAuthStore((state) => state.user?.linkedIdp);
   const { name: configuredName } = useSsoStatus();
-  const ssoName = ssoNameForLinkedProvider(linkedProvider, configuredName);
+  const ssoName = ssoNameForLinkedProvider(
+    linkedProvider,
+    configuredName,
+    linkedIdp,
+  );
 
   function closeDialog() {
     setDialogOpen(false);

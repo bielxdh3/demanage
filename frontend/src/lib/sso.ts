@@ -9,8 +9,9 @@ export type SsoName = 'Virki' | 'Google' | 'provedor externo';
 export function ssoNameForLinkedProvider(
   linkedProvider: SsoProvider | null | undefined,
   fallback: SsoName,
+  linkedIdp?: 'google' | null,
 ): SsoName {
-  if (linkedProvider === 'google') return 'Google';
+  if (linkedProvider === 'google' || linkedIdp === 'google') return 'Google';
   if (linkedProvider === 'virki') return 'Virki';
   return fallback;
 }
