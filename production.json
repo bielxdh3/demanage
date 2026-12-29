@@ -1,11 +1,11 @@
 {
   "version": 2,
-  "source_commit": "13f860b851d1e2a8ae8789bfe2aeb99909d73be4",
-  "previous_commit": "15237faaf0bbd380d27494a1bfd87993ca8e28ca",
-  "backend": "ghcr.io/bielxdh3/demanage-backend@sha256:94a18c18b5aec3c58a254bd3092f1cef8fbc58eea7164f58e3ec89ace3ab55dd",
-  "frontend": "ghcr.io/bielxdh3/demanage-frontend@sha256:f9436c6899b7f94ba15025593b3b1e300723b7ac7be78b416a35000c958f9025",
+  "source_commit": "39f00c0e793e93caac1252d5a5631911808b7ee6",
+  "previous_commit": "13f860b851d1e2a8ae8789bfe2aeb99909d73be4",
+  "backend": "ghcr.io/bielxdh3/demanage-backend@sha256:cea256f83c80a24a334a85cea68d050cce551e0730f7f7c34f97f3a1ceb0c205",
+  "frontend": "ghcr.io/bielxdh3/demanage-frontend@sha256:954401bbab436a8a544c2bee572b3fd77ad015105ffb2500f86ae7f26713443d",
   "approved_by": "bielxdh3",
-  "approved_at": "2026-11-09T03:36:26Z",
-  "approval_run_id": 42536119252,
+  "approved_at": "2026-12-29T02:09:06Z",
+  "approval_run_id": 52417073833,
   "approval_run_attempt": 1
 }
