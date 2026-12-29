@@ -10,10 +10,7 @@ import { Window } from 'happy-dom';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { VirkiLinkSection } from '@/components/profile/virki-link-section';
-import { VirkiReauthButton } from '@/components/profile/virki-reauth-button';
 import { api } from '@/lib/api';
-import { LoginPage } from '@/pages/login-page';
 import { useAuthStore } from '@/stores/auth-store';
 
 test('a failed or disabled status keeps the callback result without Virki branding', async () => {
@@ -124,12 +121,21 @@ test('a failed or disabled status keeps the callback result without Virki brandi
     return response([]);
   };
 
-  const [{ DeleteAccountSection }, { RecoverySection }, { ProfilePage }] =
-    await Promise.all([
-      import('@/components/profile/delete-account-section'),
-      import('@/components/profile/recovery-section'),
-      import('@/pages/profile-page'),
-    ]);
+  const [
+    { DeleteAccountSection },
+    { RecoverySection },
+    { ProfilePage },
+    { LoginPage },
+    { VirkiLinkSection },
+    { VirkiReauthButton },
+  ] = await Promise.all([
+    import('@/components/profile/delete-account-section'),
+    import('@/components/profile/recovery-section'),
+    import('@/pages/profile-page'),
+    import('@/pages/login-page'),
+    import('@/components/profile/virki-link-section'),
+    import('@/components/profile/virki-reauth-button'),
+  ]);
   const { createRoot } = await import('react-dom/client');
   const waitFor = async (predicate: () => boolean, message: string) => {
     const deadline = Date.now() + 5_000;
