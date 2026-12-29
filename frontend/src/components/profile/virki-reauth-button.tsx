@@ -5,25 +5,36 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
-import { useSsoStatus } from '@/lib/sso';
+import { ssoNameForLinkedProvider, useSsoStatus } from '@/lib/sso';
+import { useAuthStore } from '@/stores/auth-store';
 
 /** Asks for a fresh external login, required before sensitive actions on accounts
  * without a local password. */
 export function VirkiReauthButton() {
   const [starting, setStarting] = useState(false);
-  const { name } = useSsoStatus();
+  const linkedProvider = useAuthStore((state) => state.user?.linkedProvider);
+  const { name: configuredName } = useSsoStatus();
+  const name = ssoNameForLinkedProvider(linkedProvider, configuredName);
 
   async function handleClick() {
     setStarting(true);
     try {
       const { data } = await api.post<{ authorizationUrl: string }>(
         '/auth/virki/start',
-        { reauth: true },
+        {
+          reauth: true,
+          ...(linkedProvider === 'google' ? { idpHint: 'google' } : {}),
+        },
       );
       window.location.assign(data.authorizationUrl);
     } catch (err) {
       toast.error(
-        getApiErrorMessage(err, `Não foi possível iniciar a entrada com ${name}`),
+        linkedProvider === 'google'
+          ? 'Não foi possível iniciar a entrada com Google'
+          : getApiErrorMessage(
+              err,
+              `Não foi possível iniciar a entrada com ${name}`,
+            ),
       );
       setStarting(false);
     }

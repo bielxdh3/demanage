@@ -6,7 +6,8 @@ continuam disponíveis em qualquer modo.
 
 | Configuração | Botão na tela de entrada |
 | --- | --- |
-| As quatro variáveis de conexão do Virki | Virki (o Google passa por dentro dele, ver [virki-sso.md](virki-sso.md)) |
+| Conexão Virki e `VIRKI_GOOGLE_HINT=true` | Google e Virki (o Google passa por dentro do Virki, ver [virki-sso.md](virki-sso.md)) |
+| Conexão Virki sem `VIRKI_GOOGLE_HINT=true` | Virki |
 | Sem Virki, `GOOGLE_*` completo | Google, direto |
 | Nenhum | Só e-mail e senha |
 

@@ -10,19 +10,12 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Spinner } from '@/components/ui/spinner';
-import { cn } from '@/lib/utils';
-
-const GLOW_CLASS = {
-  amber: 'drop-shadow-[0_0_24px_rgba(255,184,0,0.35)]',
-  green: 'drop-shadow-[0_0_24px_rgba(52,211,153,0.35)]',
-} as const;
 
 type AuthCardProps = {
-  brandTitle: string;
-  brandSubtitle: string;
-  glow?: keyof typeof GLOW_CLASS;
+  brandTitle?: string;
+  brandSubtitle?: string;
   title: string;
-  description: string;
+  description?: string;
   footer?: ReactNode;
   children: ReactNode;
 };
@@ -31,7 +24,6 @@ type AuthCardProps = {
 export function AuthCard({
   brandTitle,
   brandSubtitle,
-  glow = 'green',
   title,
   description,
   footer,
@@ -43,21 +35,31 @@ export function AuthCard({
         <img
           src='/favicon.svg'
           alt='deManage'
-          className={cn('size-16', GLOW_CLASS[glow])}
+          className='size-16'
         />
-        <div>
-          <p className='text-2xl font-semibold tracking-tight'>{brandTitle}</p>
-          <p className='mt-1 text-sm text-muted-foreground'>{brandSubtitle}</p>
-        </div>
+        {brandTitle || brandSubtitle ? (
+          <div>
+            {brandTitle ? (
+              <p className='text-2xl font-semibold tracking-tight'>
+                {brandTitle}
+              </p>
+            ) : null}
+            {brandSubtitle ? (
+              <p className='mt-1 text-sm text-muted-foreground'>
+                {brandSubtitle}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <Card
-        className='w-full border-white/10 bg-card/55 shadow-[0_0_0_1px_rgba(255,255,255,0.03)] backdrop-blur-xl'
+        className='w-full border-white/10 bg-card/55 backdrop-blur-xl'
         size='sm'
       >
         <CardHeader>
           <CardTitle>{title}</CardTitle>
-          <CardDescription>{description}</CardDescription>
+          {description ? <CardDescription>{description}</CardDescription> : null}
         </CardHeader>
         <CardContent>{children}</CardContent>
         {footer ? <CardFooter>{footer}</CardFooter> : null}

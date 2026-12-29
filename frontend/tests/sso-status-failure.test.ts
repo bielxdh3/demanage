@@ -10,6 +10,8 @@ import { Window } from 'happy-dom';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { DeleteAccountSection } from '@/components/profile/delete-account-section';
+import { RecoverySection } from '@/components/profile/recovery-section';
 import { VirkiReauthButton } from '@/components/profile/virki-reauth-button';
 import { api } from '@/lib/api';
 import { LoginPage } from '@/pages/login-page';
@@ -18,7 +20,7 @@ import { useAuthStore } from '@/stores/auth-store';
 
 test('a failed or disabled status keeps the callback result and names no provider', async () => {
   const browser = new Window({ url: 'http://localhost:5180/login' });
-  for (const key of [
+  const globalKeys = [
     'window',
     'document',
     'navigator',
@@ -31,8 +33,13 @@ test('a failed or disabled status keeps the callback result and names no provide
     'Event',
     'MouseEvent',
     'MutationObserver',
+    'requestAnimationFrame',
+    'cancelAnimationFrame',
     'IS_REACT_ACT_ENVIRONMENT',
-  ]) {
+  ] as const;
+  const originalGlobals = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of globalKeys) {
+    originalGlobals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, {
       value:
         key === 'IS_REACT_ACT_ENVIRONMENT'
@@ -47,6 +54,19 @@ test('a failed or disabled status keeps the callback result and names no provide
 
   let statusFails = true;
   let legacyStatus = false;
+  let googleLinkedStatus = false;
+  const startBodies: unknown[] = [];
+  let redirectedTo: string | undefined;
+  const originalAssign = Object.getOwnPropertyDescriptor(
+    browser.location,
+    'assign',
+  );
+  Object.defineProperty(browser.location, 'assign', {
+    configurable: true,
+    value: (url: string) => {
+      redirectedTo = url;
+    },
+  });
   const originalAdapter = api.defaults.adapter;
   api.defaults.adapter = async (
     config: InternalAxiosRequestConfig,
@@ -70,17 +90,37 @@ test('a failed or disabled status keeps the callback result and names no provide
       if (statusFails) throw fail(503);
       // An older API: enabled, with no provider field.
       if (legacyStatus) return response({ enabled: true });
+      if (googleLinkedStatus) {
+        return response({
+          enabled: true,
+          provider: 'virki',
+          googleHintEnabled: true,
+          autoSignupEnabled: true,
+        });
+      }
       // Half-configured installation: it answers, but names no provider.
       return response({ enabled: false, provider: null });
     }
     if (config.url === '/auth/me') throw fail(401);
     if (config.url?.includes('trusted-device'))
       return response({ devices: [] });
+    if (config.url === '/auth/virki/start') {
+      startBodies.push(
+        typeof config.data === 'string' ? JSON.parse(config.data) : config.data,
+      );
+      return response({
+        authorizationUrl: 'https://virki.test/authorize?state=synthetic-state',
+      });
+    }
     return response([]);
   };
 
   const { createRoot } = await import('react-dom/client');
-  const textOf = async (path: string, element: ReactElement) => {
+  const textOf = async (
+    path: string,
+    element: ReactElement,
+    clickButton?: string,
+  ) => {
     const host = browser.document.createElement('div');
     browser.document.body.appendChild(host);
     const root = createRoot(host as unknown as HTMLDivElement);
@@ -98,10 +138,20 @@ test('a failed or disabled status keeps the callback result and names no provide
       );
       await new Promise<void>((resolve) => setImmediate(resolve));
     });
+    if (clickButton) {
+      const button = [...host.querySelectorAll('button')].find(
+        (candidate) => candidate.textContent?.trim().startsWith(clickButton),
+      );
+      assert.ok(button, clickButton);
+      await act(async () => {
+        button.click();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      });
+    }
     const text = [...host.querySelectorAll('[role="status"], [role="alert"]')]
       .map((node) => node.textContent)
       .join(' ');
-    const all = host.textContent ?? '';
+    const all = `${host.textContent ?? ''} ${browser.document.body.textContent ?? ''}`;
     act(() => root.unmount());
     host.remove();
     return { announced: text, all };
@@ -154,9 +204,78 @@ test('a failed or disabled status keeps the callback result and names no provide
     const { all } = await textOf('/perfil', createElement(ProfilePage));
     assert.match(all, /conta Virki está vinculada/i);
     assert.doesNotMatch(all, /vincular com Virki/i);
+
+    googleLinkedStatus = true;
+    legacyStatus = false;
+    statusFails = false;
+    useAuthStore.getState().setUser({
+      id: 'google-user',
+      name: 'Google User',
+      email: 'google@example.test',
+      hasLocalPassword: false,
+      hasRecoveryCode: false,
+      virkiLinked: true,
+      linkedProvider: 'google',
+      salary: 0,
+      salaryReceiveDay: null,
+      notes: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    const googleProfile = await textOf(
+      '/perfil?virki=reauth-erro',
+      createElement(ProfilePage),
+    );
+    assert.match(googleProfile.all, /Conta Google/i);
+    assert.match(googleProfile.all, /Entrar de novo com Google/i);
+    assert.match(googleProfile.announced, /Google/i);
+    assert.doesNotMatch(googleProfile.all, /Virki/i);
+
+    const googleReauthentication = await textOf(
+      '/perfil',
+      createElement(VirkiReauthButton),
+      'Entrar de novo com Google',
+    );
+    assert.match(googleReauthentication.all, /Entrar de novo com Google/i);
+    assert.doesNotMatch(googleReauthentication.all, /Virki/i);
+    assert.equal(
+      redirectedTo,
+      'https://virki.test/authorize?state=synthetic-state',
+    );
+    assert.deepEqual(startBodies.at(-1), { reauth: true, idpHint: 'google' });
+
+    const googleDeleteDialog = await textOf(
+      '/perfil',
+      createElement(DeleteAccountSection),
+      'Excluir conta',
+    );
+    assert.match(googleDeleteDialog.all, /Google/i);
+    assert.doesNotMatch(googleDeleteDialog.all, /Virki/i);
+
+    const googleRecoveryDialog = await textOf(
+      '/perfil',
+      createElement(RecoverySection, {
+        hasLocalPassword: false,
+        hasRecoveryCode: false,
+      }),
+      'Gerar',
+    );
+    assert.match(googleRecoveryDialog.all, /Google/i);
+    assert.doesNotMatch(googleRecoveryDialog.all, /Virki/i);
   } finally {
     api.defaults.adapter = originalAdapter;
     useAuthStore.getState().setUser(null);
+    if (originalAssign) {
+      Object.defineProperty(browser.location, 'assign', originalAssign);
+    } else {
+      Reflect.deleteProperty(browser.location, 'assign');
+    }
     await browser.happyDOM.close();
+    for (const key of globalKeys) {
+      const descriptor = originalGlobals.get(key);
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
   }
 });

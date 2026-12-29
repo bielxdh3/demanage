@@ -64,6 +64,8 @@ Em terminais separados, inicie `pnpm dev:backend` e `pnpm dev:frontend`. A API f
 
 No [Google Cloud Console](https://console.cloud.google.com/), crie um client OAuth do tipo **Web application**, cadastre a callback `https://app.example.test/api/auth/google/callback` e preencha `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e `GOOGLE_REDIRECT_URI` no backend. Passo a passo em [Entrar com Google](./docs/google-sign-in.md).
 
+Para remover o Virki, exclua `VIRKI_ISSUER`, `VIRKI_CLIENT_ID`, `VIRKI_CLIENT_SECRET` e `VIRKI_REDIRECT_URI` do ambiente da API. Sem elas, `GOOGLE_*` configura a entrada direta; as flags `VIRKI_GOOGLE_HINT` e `VIRKI_AUTO_SIGNUP` sozinhas não ativam o Virki.
+
 ## Licenciamento e origem
 
 Este fork deriva de [JouberthAlves/demanage](https://github.com/JouberthAlves/demanage). Como o upstream não publica uma licença, este repositório não declara uma licença ampla sobre o código herdado; veja [NOTICE](NOTICE) para atribuição e proveniência.

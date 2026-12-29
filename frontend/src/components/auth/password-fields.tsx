@@ -1,11 +1,10 @@
 import {
   Field,
-  FieldDescription,
   FieldError,
   FieldLabel,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { MAX_PASSWORD_BYTES, MIN_PASSWORD_LENGTH } from '@/lib/password-policy';
+import { MIN_PASSWORD_LENGTH } from '@/lib/password-policy';
 
 type PasswordFieldsProps = {
   /** Prefixo dos ids (`register`, `recovery`): `${idPrefix}-password`, ... */
@@ -48,10 +47,6 @@ export function PasswordFields({
           minLength={MIN_PASSWORD_LENGTH}
           required
         />
-        <FieldDescription>
-          Mínimo de {MIN_PASSWORD_LENGTH} caracteres e máximo de{' '}
-          {MAX_PASSWORD_BYTES} bytes em UTF-8.
-        </FieldDescription>
       </Field>
 
       <Field data-invalid={confirmError ? true : undefined}>

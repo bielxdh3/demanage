@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { getApiErrorMessage } from '@/lib/api-error';
-import { useSsoStatus } from '@/lib/sso';
+import { ssoNameForLinkedProvider, useSsoStatus } from '@/lib/sso';
 import { useAuthStore } from '@/stores/auth-store';
 
 type RecoverySectionProps = {
@@ -37,7 +37,9 @@ export function RecoverySection({
   const [generating, setGenerating] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
-  const { name: ssoName } = useSsoStatus();
+  const linkedProvider = useAuthStore((state) => state.user?.linkedProvider);
+  const { name: configuredName } = useSsoStatus();
+  const ssoName = ssoNameForLinkedProvider(linkedProvider, configuredName);
 
   function closeDialog() {
     setDialogOpen(false);

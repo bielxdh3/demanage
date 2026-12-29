@@ -13,8 +13,14 @@ type VirkiLinkSectionProps = {
 };
 
 export function VirkiLinkSection({ linkedProvider }: VirkiLinkSectionProps) {
-  const { enabled, provider, name } = useSsoStatus();
-  const linked = linkedProvider === provider;
+  const { enabled, provider, name: configuredName, googleHintEnabled } =
+    useSsoStatus();
+  const googleViaVirki =
+    provider === 'virki' &&
+    googleHintEnabled &&
+    linkedProvider === 'google';
+  const name = googleViaVirki ? 'Google' : configuredName;
+  const linked = linkedProvider === provider || googleViaVirki;
   const [currentPassword, setCurrentPassword] = useState('');
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
