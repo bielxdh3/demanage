@@ -228,7 +228,7 @@ test('a failed or disabled status keeps the callback result without Virki brandi
       createElement(ProfilePage),
     );
     assert.match(googleProfile.all, /Conta Google/i);
-    assert.match(googleProfile.all, /Entrar de novo com Google/i);
+    assert.match(googleProfile.all, /saia da conta Google/i);
     assert.match(googleProfile.announced, /Google/i);
     assert.doesNotMatch(googleProfile.all, /Virki/i);
 
