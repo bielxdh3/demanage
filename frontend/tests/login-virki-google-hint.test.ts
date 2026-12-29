@@ -75,7 +75,7 @@ test('Google and Virki sign-in stay separate and the Google flow stays provider-
   const startPaths: string[] = [];
   let status: {
     enabled: boolean;
-    provider?: 'virki' | 'google' | null;
+    provider?: string | null;
     googleHintEnabled: boolean;
     autoSignupEnabled: boolean;
     pending?: boolean;
