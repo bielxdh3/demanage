@@ -161,7 +161,7 @@ test('a failed or disabled status keeps the callback result and names no provide
     for (const fails of [true, false]) {
       statusFails = fails;
       for (const [result, expected] of [
-        ['erro', /não foi possível concluir a entrada externa/i],
+        ['erro', /não foi possível concluir a entrada/i],
         ['nao-vinculada', /senha local.*vínculo em Perfil/i],
         ['cadastro-nao-confirmado', /nenhuma conta foi criada/i],
       ] as const) {

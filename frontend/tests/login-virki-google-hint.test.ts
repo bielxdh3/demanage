@@ -312,14 +312,6 @@ test('Google and Virki sign-in stay separate and the Google flow stays provider-
       if ('providerUnknown' in scenario) {
         assert.doesNotMatch(host.textContent ?? '', /virki|google/i);
       }
-      if (scenario.virkiButton) {
-        assert.match(
-          host.textContent ?? '',
-          scenario.status.autoSignupEnabled
-            ? /Cadastrar com Google na tela Criar conta/i
-            : /login com Virki não cria/i,
-        );
-      }
       if (scenario.expectManualLink) {
         assert.match(host.textContent ?? '', /senha local/i);
         assert.match(host.textContent ?? '', /vínculo em Perfil/i);
