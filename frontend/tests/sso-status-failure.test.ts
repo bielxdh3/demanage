@@ -147,6 +147,7 @@ test('a failed or disabled status keeps the callback result without Virki brandi
       await act(async () => {
         button.click();
         await new Promise<void>((resolve) => setImmediate(resolve));
+        await new Promise<void>((resolve) => setImmediate(resolve));
       });
     }
     const text = [...host.querySelectorAll('[role="status"], [role="alert"]')]
