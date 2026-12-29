@@ -2,9 +2,8 @@
 
 Eligibility only: cannot approve production, alter GitHub's protected
 environment, or bypass the Debian pull-only deploy agent. The guarded bytes are
-reviewed here. The merge commit, images, backup and rehearsal do not exist yet,
-so EVIDENCE stays None (everything blocked) until a separate reviewed change
-records them. The installation runbook is kept in the operator's private
+reviewed here. EVIDENCE names the one release, images, backup and rehearsal that
+are eligible; anything else, or anything after it expires, is blocked. The installation runbook is kept in the operator's private
 infrastructure; the generic steps are in docs/database-migrations.md.
 """
 
@@ -89,7 +88,16 @@ class Evidence:
     completed_at: datetime  # timezone-aware, when the rehearsal finished
 
 
-EVIDENCE: Evidence | None = None
+# Recorded from the production backup and the isolated rehearsal of 2026-12-29 UTC.
+# Valid for 48 hours from completed_at; one release only.
+EVIDENCE: Evidence | None = Evidence(
+    target_commit="39f00c0e793e93caac1252d5a5631911808b7ee6",
+    backup_sha256="c8b56facd114a0ebc2ee9fa117a4195ee05054947d02addae1525c766d6020ef",
+    rehearsal_sha256="33a5524128ee30e1722a249b16b2c1e61158f1fb27ec830b03d830942cfb9d75",
+    backend="ghcr.io/bielxdh3/demanage-backend@sha256:cea256f83c80a24a334a85cea68d050cce551e0730f7f7c34f97f3a1ceb0c205",
+    frontend="ghcr.io/bielxdh3/demanage-frontend@sha256:954401bbab436a8a544c2bee572b3fd77ad015105ffb2500f86ae7f26713443d",
+    completed_at=datetime(2026, 12, 29, 0, 3, tzinfo=timezone.utc),
+)
 
 
 def verify_one_time_issue207_release(

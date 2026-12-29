@@ -57,6 +57,21 @@ class Issue207ReleaseGateTests(unittest.TestCase):
         self.assertIn(gate.MASTER_EQUIVALENT_COMMIT, step)
         self.assertIn('git rev-parse "$PREVIOUS_SHA^{tree}"', step)
 
+    def test_recorded_evidence_is_complete_and_eligible_only_inside_its_window(self):
+        recorded = gate.EVIDENCE
+        for value in (recorded.backup_sha256, recorded.rehearsal_sha256):
+            self.assertRegex(value, r"\A[0-9a-f]{64}\Z")
+        for service, image in (("backend", recorded.backend), ("frontend", recorded.frontend)):
+            self.assertRegex(image, rf"\Aghcr\.io/bielxdh3/demanage-{service}@sha256:[0-9a-f]{{64}}\Z")
+        args = dict(
+            target=recorded.target_commit, evidence=recorded,
+            backup_sha256=recorded.backup_sha256, rehearsal_sha256=recorded.rehearsal_sha256,
+            backend=recorded.backend, frontend=recorded.frontend,
+        )
+        self.assertTrue(self.check(now=recorded.completed_at + timedelta(hours=1), **args))
+        with self.assertRaisesRegex(RuntimeError, "expired"):
+            self.check(now=recorded.completed_at + timedelta(hours=49), **args)
+
     def test_blocked_while_there_is_no_reviewed_evidence(self):
         with self.assertRaisesRegex(RuntimeError, "not been reviewed"):
             self.check(evidence=None)
