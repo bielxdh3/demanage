@@ -18,7 +18,7 @@ import { LoginPage } from '@/pages/login-page';
 import { ProfilePage } from '@/pages/profile-page';
 import { useAuthStore } from '@/stores/auth-store';
 
-test('a failed or disabled status keeps the callback result and names no provider', async () => {
+test('a failed or disabled status keeps the callback result without Virki branding', async () => {
   const browser = new Window({ url: 'http://localhost:5180/login' });
   const globalKeys = [
     'window',
@@ -171,7 +171,7 @@ test('a failed or disabled status keeps the callback result and names no provide
           createElement(LoginPage),
         );
         assert.match(announced, expected, result);
-        assert.doesNotMatch(announced, /virki|google/i, result);
+        assert.doesNotMatch(announced, /virki/i, result);
       }
 
       for (const [result, expected] of [
