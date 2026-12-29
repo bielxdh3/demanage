@@ -117,10 +117,21 @@ test('a failed or disabled status keeps the callback result without Virki brandi
   };
 
   const { createRoot } = await import('react-dom/client');
+  const waitFor = async (predicate: () => boolean, message: string) => {
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      if (predicate()) return;
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      });
+    }
+    assert.fail(message + ' (timed out after 5000ms)');
+  };
   const textOf = async (
     path: string,
     element: ReactElement,
     clickButton?: string,
+    waitForDialog = false,
   ) => {
     const host = browser.document.createElement('div');
     browser.document.body.appendChild(host);
@@ -144,11 +155,13 @@ test('a failed or disabled status keeps the callback result without Virki brandi
         (candidate) => candidate.textContent?.trim().startsWith(clickButton),
       );
       assert.ok(button, clickButton);
-      await act(async () => {
-        button.click();
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      });
+      await act(async () => button.click());
+      if (waitForDialog) {
+        await waitFor(
+          () => browser.document.querySelector('[role="dialog"]') !== null,
+          'the dialog portal should open after clicking its button',
+        );
+      }
     }
     const text = [...host.querySelectorAll('[role="status"], [role="alert"]')]
       .map((node) => node.textContent)
@@ -262,6 +275,7 @@ test('a failed or disabled status keeps the callback result without Virki brandi
       '/perfil',
       createElement(DeleteAccountSection),
       'Excluir conta',
+      true,
     );
     assert.match(googleDeleteDialog.all, /Google/i);
     assert.doesNotMatch(googleDeleteDialog.all, /Virki/i);
@@ -273,6 +287,7 @@ test('a failed or disabled status keeps the callback result without Virki brandi
         hasRecoveryCode: false,
       }),
       'Gerar',
+      true,
     );
     assert.match(googleRecoveryDialog.all, /Google/i);
     assert.doesNotMatch(googleRecoveryDialog.all, /Virki/i);
