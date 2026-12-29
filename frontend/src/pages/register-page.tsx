@@ -37,9 +37,13 @@ export function RegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const sso = useSsoStatus();
-  const virkiSignupEnabled =
+  const nativeGoogle = sso.enabled && sso.provider === 'google';
+  const virkiEnabled = sso.enabled && !nativeGoogle;
+  const googleSignupEnabled =
     sso.enabled && sso.googleHintEnabled && sso.autoSignupEnabled;
-  const [virkiStarting, setVirkiStarting] = useState(false);
+  const [externalStarting, setExternalStarting] = useState<
+    'google' | 'virki' | null
+  >(null);
   const recoveryCode = useAuthStore((state) => state.pendingRecoveryCode);
   const [error, setError] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -93,9 +97,9 @@ export function RegisterPage() {
     }
   }
 
-  async function handleVirkiSignup() {
+  async function handleGoogleSignup() {
     setError(null);
-    setVirkiStarting(true);
+    setExternalStarting('google');
     try {
       const { data } = await api.post<{ authorizationUrl: string }>(
         '/auth/virki/signup/start',
@@ -103,25 +107,41 @@ export function RegisterPage() {
       );
       markVirkiLoginStarted();
       window.location.assign(data.authorizationUrl);
+    } catch {
+      const message = 'Não foi possível iniciar o cadastro com Google';
+      setError(message);
+      toast.error(message);
+    } finally {
+      setExternalStarting(null);
+    }
+  }
+
+  async function handleVirkiLogin() {
+    setError(null);
+    setExternalStarting('virki');
+    try {
+      const { data } = await api.post<{ authorizationUrl: string }>(
+        '/auth/virki/start',
+        {},
+      );
+      markVirkiLoginStarted();
+      window.location.assign(data.authorizationUrl);
     } catch (err) {
       const message = getApiErrorMessage(
         err,
-        'Não foi possível iniciar o cadastro com Google',
+        'Não foi possível iniciar a entrada com Virki',
       );
       setError(message);
       toast.error(message);
     } finally {
-      setVirkiStarting(false);
+      setExternalStarting(null);
     }
   }
 
   if (recoveryCode) {
     return (
       <AuthCard
-        brandTitle='Conta criada'
-        brandSubtitle='Salve seu código antes de continuar'
         title='Seu código offline'
-        description='Ele permite redefinir sua senha sem e-mail ou SMS.'
         footer={
           <Button
             type='button'
@@ -142,10 +162,7 @@ export function RegisterPage() {
 
   return (
     <AuthCard
-      brandTitle='deManage'
-      brandSubtitle='Comece a organizar seu mês'
       title='Criar conta'
-      description='Cadastre-se para começar a usar o deManage.'
       footer={
         <FieldDescription>
           Já tem conta?{' '}
@@ -157,27 +174,35 @@ export function RegisterPage() {
     >
       <form onSubmit={handleSubmit}>
         <FieldGroup>
-          {virkiSignupEnabled ? (
-            <>
-              <Button
-                type='button'
-                variant='outline'
-                className='w-full'
-                disabled={submitting || virkiStarting}
-                aria-busy={virkiStarting}
-                onClick={() => void handleVirkiSignup()}
-              >
-                {virkiStarting ? <Spinner data-icon='inline-start' /> : null}
-                {sso.provider === 'google'
-                  ? 'Cadastrar com Google'
-                  : 'Cadastrar com Google (via Virki)'}
-              </Button>
-              <FieldDescription>
-                {sso.provider === 'google'
-                  ? 'Use um e-mail verificado no Google.'
-                  : 'Use um e-mail verificado no Google; o Virki precisa confirmar a origem do login.'}
-              </FieldDescription>
-            </>
+          {googleSignupEnabled ? (
+            <Button
+              type='button'
+              variant='outline'
+              className='min-h-11 w-full'
+              disabled={submitting || externalStarting !== null}
+              aria-busy={externalStarting === 'google'}
+              onClick={() => void handleGoogleSignup()}
+            >
+              {externalStarting === 'google' ? (
+                <Spinner data-icon='inline-start' />
+              ) : null}
+              {nativeGoogle ? 'Cadastrar com Google' : 'Entrar com Google'}
+            </Button>
+          ) : null}
+          {virkiEnabled ? (
+            <Button
+              type='button'
+              variant='outline'
+              className='min-h-11 w-full'
+              disabled={submitting || externalStarting !== null}
+              aria-busy={externalStarting === 'virki'}
+              onClick={() => void handleVirkiLogin()}
+            >
+              {externalStarting === 'virki' ? (
+                <Spinner data-icon='inline-start' />
+              ) : null}
+              Entrar com Virki
+            </Button>
           ) : null}
           {error ? (
             <p role='alert' className='text-sm text-destructive'>
@@ -231,7 +256,7 @@ export function RegisterPage() {
           <Button
             type='submit'
             className='w-full'
-            disabled={submitting || virkiStarting}
+            disabled={submitting || externalStarting !== null}
           >
             {submitting ? <Spinner data-icon='inline-start' /> : null}
             Criar conta

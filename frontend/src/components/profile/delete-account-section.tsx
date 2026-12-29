@@ -17,7 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { getApiErrorMessage } from '@/lib/api-error';
-import { useSsoStatus } from '@/lib/sso';
+import { ssoNameForLinkedProvider, useSsoStatus } from '@/lib/sso';
 import { useAuthStore } from '@/stores/auth-store';
 
 const CONFIRMATION_WORD = 'EXCLUIR';
@@ -27,10 +27,17 @@ export function DeleteAccountSection() {
   const hasLocalPassword = useAuthStore((state) =>
     Boolean(state.user?.hasLocalPassword),
   );
+  const linkedProvider = useAuthStore((state) => state.user?.linkedProvider);
+  const linkedIdp = useAuthStore((state) => state.user?.linkedIdp);
   const navigate = useNavigate();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
-  const { name: ssoName } = useSsoStatus();
+  const { name: configuredName } = useSsoStatus();
+  const ssoName = ssoNameForLinkedProvider(
+    linkedProvider,
+    configuredName,
+    linkedIdp,
+  );
   const [confirmation, setConfirmation] = useState('');
   const [deleting, setDeleting] = useState(false);
 

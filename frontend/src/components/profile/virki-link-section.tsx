@@ -6,15 +6,26 @@ import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
-import { type SsoProvider, useSsoStatus } from '@/lib/sso';
+import {
+  ssoNameForLinkedProvider,
+  type SsoProvider,
+  useSsoStatus,
+} from '@/lib/sso';
 
 type VirkiLinkSectionProps = {
   linkedProvider: SsoProvider | null | undefined;
+  linkedIdp?: 'google' | null;
 };
 
-export function VirkiLinkSection({ linkedProvider }: VirkiLinkSectionProps) {
-  const { enabled, provider, name } = useSsoStatus();
+export function VirkiLinkSection({
+  linkedProvider,
+  linkedIdp,
+}: VirkiLinkSectionProps) {
+  const { enabled, provider, name: configuredName } = useSsoStatus();
   const linked = linkedProvider === provider;
+  const name = linked
+    ? ssoNameForLinkedProvider(linkedProvider, configuredName, linkedIdp)
+    : configuredName;
   const [currentPassword, setCurrentPassword] = useState('');
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);

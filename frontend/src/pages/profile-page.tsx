@@ -9,21 +9,26 @@ import { RecoverySection } from '@/components/profile/recovery-section';
 import { useCardsOverview } from '@/components/profile/use-cards-overview';
 import { VirkiLinkSection } from '@/components/profile/virki-link-section';
 import { virkiProfileMessage } from '@/lib/login-redirect';
-import { useSsoStatus } from '@/lib/sso';
+import { ssoNameForLinkedProvider, useSsoStatus } from '@/lib/sso';
 import { useAuthStore } from '@/stores/auth-store';
 
 export function ProfilePage() {
   const location = useLocation();
   const user = useAuthStore((state) => state.user);
   const sso = useSsoStatus();
-  const virkiMessage = sso.settled
-    ? virkiProfileMessage(location.search, sso.name)
-    : null;
   // An older API omits `linkedProvider` and only knows Virki; `null` is an answer.
   const linkedProvider =
     user?.linkedProvider === undefined && user?.virkiLinked
       ? 'virki'
       : user?.linkedProvider;
+  const ssoName = ssoNameForLinkedProvider(
+    linkedProvider,
+    sso.name,
+    user?.linkedIdp,
+  );
+  const virkiMessage = sso.settled
+    ? virkiProfileMessage(location.search, ssoName)
+    : null;
   const { cards, totalLimit, totalCommitted, isLoading, isError } =
     useCardsOverview();
 
@@ -36,6 +41,7 @@ export function ProfilePage() {
     user?.salaryReceiveDay,
     user?.notes,
     user?.linkedProvider,
+    user?.linkedIdp,
   ].join('|');
 
   return (
@@ -71,7 +77,10 @@ export function ProfilePage() {
           {virkiMessage.text}
         </p>
       ) : null}
-      <VirkiLinkSection linkedProvider={linkedProvider} />
+      <VirkiLinkSection
+        linkedProvider={linkedProvider}
+        linkedIdp={user?.linkedIdp}
+      />
 
       <DeleteAccountSection />
     </div>

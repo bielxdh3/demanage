@@ -68,13 +68,9 @@ export function LoginPage() {
           ? 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova pelo Google, use Cadastrar com Google na tela Criar conta.'
           : 'Se você já tem conta, entre com sua senha local e confirme o vínculo em Perfil. Para criar uma conta nova, use Criar conta.'
       : virkiResult === 'cadastro-nao-confirmado'
-        ? sso.name === 'provedor externo'
-          ? 'O cadastro pelo login externo está indisponível: faltou o e-mail verificado ou o horário da autenticação. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha.'
-          : nativeGoogle
-            ? 'O cadastro com Google está indisponível: faltou o e-mail verificado ou o horário da autenticação. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha.'
-            : 'O cadastro com Google está indisponível: o Virki precisa confirmar o login com Google, um e-mail verificado e o horário da autenticação. Nenhuma conta foi criada. Use Criar conta para cadastrar com e-mail e senha.'
+        ? 'Não foi possível confirmar o cadastro com Google. Nenhuma conta foi criada.'
         : virkiResult === 'erro'
-          ? `Não foi possível concluir a entrada ${sso.name === 'provedor externo' ? 'externa' : `com ${sso.name}`}. Tente novamente ou use e-mail e senha.`
+          ? 'Não foi possível concluir a entrada. Tente novamente.'
           : null;
 
   useEffect(() => {
@@ -133,7 +129,8 @@ export function LoginPage() {
 
   async function handleVirkiLogin(idpHint?: 'google') {
     setError(null);
-    setVirkiStarting(idpHint ? 'google' : 'virki');
+    const googleFlow = idpHint === 'google' || nativeGoogle;
+    setVirkiStarting(googleFlow ? 'google' : 'virki');
     try {
       const { data } = await api.post<{ authorizationUrl: string }>(
         '/auth/virki/start',
@@ -144,10 +141,12 @@ export function LoginPage() {
     } catch (err) {
       const message = isTransientFailure(err)
         ? TRANSIENT_MESSAGE
-        : getApiErrorMessage(
-            err,
-            `Não foi possível iniciar a entrada com ${sso.name}`,
-          );
+        : googleFlow
+          ? 'Não foi possível iniciar a entrada com Google'
+          : getApiErrorMessage(
+              err,
+              `Não foi possível iniciar a entrada com ${sso.name}`,
+            );
       setError(message);
       toast.error(message);
     } finally {
@@ -157,11 +156,7 @@ export function LoginPage() {
 
   return (
     <AuthCard
-      brandTitle='deManage'
-      brandSubtitle='Suas finanças, no controle'
-      glow='amber'
       title='Entrar'
-      description='Acesse sua conta para continuar gerenciando suas finanças.'
       footer={
         <FieldDescription>
           Não tem conta?{' '}
@@ -214,7 +209,35 @@ export function LoginPage() {
             </FieldDescription>
           </Field>
           {nativeGoogle ? (
+            <Button
+              type='button'
+              variant='outline'
+              className='min-h-11 w-full'
+              disabled={submitting || virkiStarting !== null}
+              onClick={() => void handleVirkiLogin()}
+            >
+              {virkiStarting === 'google' ? (
+                <Spinner data-icon='inline-start' />
+              ) : null}
+              Entrar com Google
+            </Button>
+          ) : null}
+          {virkiEnabled ? (
             <>
+              {virkiGoogleHintEnabled ? (
+                <Button
+                  type='button'
+                  variant='outline'
+                  className='min-h-11 w-full'
+                  disabled={submitting || virkiStarting !== null}
+                  onClick={() => void handleVirkiLogin('google')}
+                >
+                  {virkiStarting === 'google' ? (
+                    <Spinner data-icon='inline-start' />
+                  ) : null}
+                  Entrar com Google
+                </Button>
+              ) : null}
               <Button
                 type='button'
                 variant='outline'
@@ -225,50 +248,8 @@ export function LoginPage() {
                 {virkiStarting === 'virki' ? (
                   <Spinner data-icon='inline-start' />
                 ) : null}
-                Entrar com Google
-              </Button>
-              <FieldDescription>
-                {virkiAutoSignupEnabled
-                  ? 'Para criar uma conta nova, use Cadastrar com Google na tela Criar conta. '
-                  : 'O login com Google não cria contas novas. '}
-                E-mails já cadastrados exigem senha e vínculo confirmado em
-                Perfil.
-              </FieldDescription>
-            </>
-          ) : null}
-          {virkiEnabled ? (
-            <>
-              <Button
-                type='button'
-                variant='outline'
-                className='w-full'
-                disabled={submitting || virkiStarting !== null}
-                onClick={() => void handleVirkiLogin()}
-              >
-                {virkiStarting === 'virki' ? (
-                  <Spinner data-icon='inline-start' />
-                ) : null}
                 Entrar com Virki
               </Button>
-              {virkiGoogleHintEnabled ? (
-                <Button
-                  type='button'
-                  variant='outline'
-                  className='w-full'
-                  disabled={submitting || virkiStarting !== null}
-                  onClick={() => void handleVirkiLogin('google')}
-                >
-                  {virkiStarting === 'google' ? (
-                    <Spinner data-icon='inline-start' />
-                  ) : null}
-                  Entrar com Google (via Virki)
-                </Button>
-              ) : null}
-              <FieldDescription>
-                {virkiAutoSignupEnabled
-                  ? 'Para criar uma conta nova pelo Google, use Cadastrar com Google na tela Criar conta. E-mails já cadastrados exigem senha e vínculo confirmado em Perfil.'
-                  : 'O login com Virki não cria contas novas. Use Criar conta para registrar uma conta local; e-mails já cadastrados exigem senha e vínculo confirmado em Perfil.'}
-              </FieldDescription>
             </>
           ) : null}
           <Button
@@ -290,11 +271,6 @@ export function LoginPage() {
           >
             Entrar usando dispositivo confiável
           </Button>
-          <FieldDescription>
-            Disponível somente neste navegador após cadastro no Perfil. Continua
-            exigindo sua senha e funciona mesmo quando o limite de falhas por
-            e-mail foi esgotado.
-          </FieldDescription>
         </FieldGroup>
       </form>
     </AuthCard>

@@ -162,6 +162,7 @@ export function toPublicUser(
           ? 'google'
           : 'virki'
         : null,
+    linkedIdp: user.virkiIdp === 'google' ? 'google' : null,
     salary: Number(user.salary),
     salaryReceiveDay,
     notes: user.notes,

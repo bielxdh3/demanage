@@ -47,15 +47,16 @@ em 24/12/2026 ainda não há uma versão publicada que inclua `allowGoogleSignup
 Até existir uma versão com esse suporte, o cadastro de pessoas novas não pode
 ser habilitado em uma instalação publicada do Virki.
 
-Com as quatro variáveis OIDC completas e `VIRKI_GOOGLE_HINT=true`, a tela de
-login mostra **Entrar com Google (via Virki)**. Esse botão inicia o login e
-acrescenta `idp_hint=google` à solicitação de autorização. **Entrar com Virki**
-continua iniciando o login normal. Nenhum dos dois botões de entrada cria uma
-conta nova.
+Com as quatro variáveis OIDC completas e `VIRKI_GOOGLE_HINT=true`, as telas de
+login e **Criar conta** mostram **Entrar com Google** e **Entrar com Virki**.
+No login, Google envia `idp_hint=google` e Virki não envia hint; os dois iniciam
+login de uma conta existente. Na tela **Criar conta**, o Google aparece quando
+`VIRKI_AUTO_SIGNUP=true` e inicia o fluxo de cadastro dedicado. O botão Virki
+inicia login sem hint e não cria contas.
 
 Quando `VIRKI_AUTO_SIGNUP=true` também está definido, a tela **Criar conta**
-mostra **Cadastrar com Google (via Virki)**. Esse botão inicia um estado OIDC
-próprio de cadastro e envia `idp_hint=google` com `prompt=login`, pedindo ao
+mostra **Entrar com Google**. Esse botão inicia um estado OIDC próprio de
+cadastro e envia `idp_hint=google` com `prompt=login`, pedindo ao
 Virki uma autenticação nova e indicando o Google, inclusive quando já existe
 uma sessão central iniciada por senha. A pessoa precisa concluir a autenticação
 com Google; o hint e o prompt não comprovam qual provedor autenticou a sessão.

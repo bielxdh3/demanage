@@ -103,6 +103,7 @@ model User {
   trustedProofWindowAt  DateTime?
   virkiIssuer           String?
   virkiSubject          String?
+  virkiIdp              String?
   salary                Decimal            @default(0) @db.Decimal(12, 2)
   notes                 String?
   createdAt             DateTime           @default(now())

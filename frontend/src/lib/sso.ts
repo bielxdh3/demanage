@@ -6,6 +6,16 @@ export type SsoProvider = 'virki' | 'google';
 /** 'provedor externo' stands in while the installation's provider is unknown. */
 export type SsoName = 'Virki' | 'Google' | 'provedor externo';
 
+export function ssoNameForLinkedProvider(
+  linkedProvider: SsoProvider | null | undefined,
+  fallback: SsoName,
+  linkedIdp?: 'google' | null,
+): SsoName {
+  if (linkedProvider === 'google' || linkedIdp === 'google') return 'Google';
+  if (linkedProvider === 'virki') return 'Virki';
+  return fallback;
+}
+
 type SsoStatus = {
   enabled: boolean;
   provider?: SsoProvider | null;

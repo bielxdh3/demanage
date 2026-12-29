@@ -10,23 +10,49 @@ const ACCOUNT_FIELDS = {
   sessionVersion: true,
   virkiIssuer: true,
   virkiSubject: true,
+  virkiIdp: true,
 } as const;
 
 export function createVirkiUserStore(
   database: Pick<typeof prisma, 'user'> = prisma,
 ): VirkiUserStore {
-  return {
-    findByVirkiIdentity(issuer, subject) {
-      return database.user.findUnique({
-        where: {
-          virkiIssuer_virkiSubject: {
-            virkiIssuer: issuer,
-            virkiSubject: subject,
-          },
+  async function findByVirkiIdentity(issuer: string, subject: string) {
+    return database.user.findUnique({
+      where: {
+        virkiIssuer_virkiSubject: {
+          virkiIssuer: issuer,
+          virkiSubject: subject,
         },
-        select: ACCOUNT_FIELDS,
-      });
-    },
+      },
+      select: ACCOUNT_FIELDS,
+    });
+  }
+
+  async function recordGoogleIdp(
+    userId: string,
+    sessionVersion: number,
+    issuer: string,
+    subject: string,
+  ) {
+    await database.user.updateMany({
+      where: {
+        id: userId,
+        sessionVersion,
+        virkiIssuer: issuer,
+        virkiSubject: subject,
+        virkiIdp: null,
+      },
+      data: { virkiIdp: 'google' },
+    });
+    const user = await findByVirkiIdentity(issuer, subject);
+    return user?.id === userId && user.sessionVersion === sessionVersion
+      ? user
+      : null;
+  }
+
+  return {
+    findByVirkiIdentity,
+    recordGoogleIdp,
 
     async hasVerifiedEmailMatch(email) {
       return Boolean(
@@ -37,7 +63,13 @@ export function createVirkiUserStore(
       );
     },
 
-    async createPasswordlessAccount({ name, email, issuer, subject }) {
+    async createPasswordlessAccount({
+      name,
+      email,
+      issuer,
+      subject,
+      virkiIdp,
+    }) {
       try {
         return await database.user.create({
           data: {
@@ -46,21 +78,23 @@ export function createVirkiUserStore(
             passwordHash: null,
             virkiIssuer: issuer,
             virkiSubject: subject,
+            virkiIdp: virkiIdp ?? null,
           },
           select: ACCOUNT_FIELDS,
         });
       } catch (error) {
         if (!isUniqueViolation(error)) throw error;
-        const linked = await database.user.findUnique({
-          where: {
-            virkiIssuer_virkiSubject: {
-              virkiIssuer: issuer,
-              virkiSubject: subject,
-            },
-          },
-          select: ACCOUNT_FIELDS,
-        });
-        if (linked) return linked;
+        const linked = await findByVirkiIdentity(issuer, subject);
+        if (linked) {
+          return virkiIdp === 'google'
+            ? recordGoogleIdp(
+                linked.id,
+                linked.sessionVersion,
+                issuer,
+                subject,
+              )
+            : linked;
+        }
         const emailMatch = await database.user.findUnique({
           where: { email },
           select: { id: true },
@@ -70,7 +104,13 @@ export function createVirkiUserStore(
       }
     },
 
-    async linkVirkiIdentity(userId, sessionVersion, issuer, subject) {
+    async linkVirkiIdentity(
+      userId,
+      sessionVersion,
+      issuer,
+      subject,
+      virkiIdp,
+    ) {
       try {
         const result = await database.user.updateMany({
           where: {
@@ -84,7 +124,11 @@ export function createVirkiUserStore(
               { virkiIssuer: { not: issuer } },
             ],
           },
-          data: { virkiIssuer: issuer, virkiSubject: subject },
+          data: {
+            virkiIssuer: issuer,
+            virkiSubject: subject,
+            virkiIdp: virkiIdp ?? null,
+          },
         });
         if (result.count !== 1) return null;
       } catch (error) {

@@ -207,6 +207,7 @@ test('recovery from a passwordless Virki account keeps the verified identity lin
     trustedDeviceVersion: 0,
     virkiIssuer: 'https://virki.test' as string | null,
     virkiSubject: 'verified-subject' as string | null,
+    virkiIdp: 'google' as string | null,
   };
   const tx = {
     user: {
@@ -233,6 +234,8 @@ test('recovery from a passwordless Virki account keeps the verified identity lin
           state.virkiIssuer = data.virkiIssuer as string | null;
         if ('virkiSubject' in data)
           state.virkiSubject = data.virkiSubject as string | null;
+        if ('virkiIdp' in data)
+          state.virkiIdp = data.virkiIdp as string | null;
         return { count: 1 };
       },
     },
@@ -282,6 +285,7 @@ test('recovery from a passwordless Virki account keeps the verified identity lin
   );
   assert.equal(state.virkiIssuer, 'https://virki.test');
   assert.equal(state.virkiSubject, 'verified-subject');
+  assert.equal(state.virkiIdp, 'google');
   assert.equal(result.user.virkiIssuer, 'https://virki.test');
 });
 
