@@ -4,10 +4,10 @@ import { createAuthEmailToken, hashAuthEmailToken } from '@/lib/auth-email-token
 import { prisma } from '@/lib/prisma';
 import { generateRecoveryCode, hashRecoveryCode } from '@/lib/recovery-code';
 import {
+  type AuthEmailMessage,
   createAuthEmailLink,
   isAuthEmailEnabled,
   sendAuthEmail,
-  type AuthEmailMessage,
 } from '@/lib/smtp-mailer';
 import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
 
