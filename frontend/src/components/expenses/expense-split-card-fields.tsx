@@ -89,26 +89,11 @@ function CardLimitHint({
     f.limitContext,
   );
   if (!check) return null;
-  if (check.available == null) {
-    return (
-      <p className='text-xs text-muted-foreground'>
-        {check.card.name}: sem limite
-      </p>
-    );
-  }
+  if (check.available == null || !check.exceeded) return null;
   return (
-    <p
-      className={
-        check.exceeded
-          ? 'text-xs text-rose-400'
-          : 'text-xs text-muted-foreground'
-      }
-    >
-      {check.card.name}: disponível {formatCurrency(check.available)}
-      {check.exceeded ? ' — insuficiente para esta parte' : ''}
-      {f.limitContext.editing
-        ? ' (a própria despesa é desconsiderada ao salvar)'
-        : ''}
+    <p className='text-xs text-rose-400'>
+      {check.card.name}: disponível {formatCurrency(check.available)} —
+      insuficiente para esta parte
     </p>
   );
 }

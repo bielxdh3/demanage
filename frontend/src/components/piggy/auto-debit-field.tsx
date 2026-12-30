@@ -45,12 +45,7 @@ export function AutoDebitField({
           onCheckedChange={(checked) => onEnabledChange(checked === true)}
           className='mt-0.5'
         />
-        <span className='flex flex-col gap-1'>
-          <span>Débito automático mensal</span>
-          <span className='text-xs text-muted-foreground'>
-            Cria uma transferência interna para o Cofrinho no dia escolhido.
-          </span>
-        </span>
+        <span>Débito automático mensal</span>
       </label>
 
       {enabled ? (

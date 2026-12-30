@@ -96,11 +96,6 @@ export function ExpensePaymentFields({ f }: { f: ExpenseFormApi }) {
       {payMode === 'two_cards' || payMode === 'card_pix' ? (
         <ExpenseSplitCardFields f={f} />
       ) : null}
-      {f.cards.some((card) => card.expired) ? (
-        <p className='text-xs text-muted-foreground'>
-          Cartões vencidos não podem receber novas despesas.
-        </p>
-      ) : null}
     </div>
   );
 }

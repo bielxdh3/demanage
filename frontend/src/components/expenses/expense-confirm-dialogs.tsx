@@ -50,48 +50,6 @@ const PAY_COPY: Record<PayVariant, { title: string; action: string }> = {
   already_paid: { title: 'Pagamento já registrado', action: 'Entendi' },
 };
 
-function PayDescription({
-  variant,
-  expense,
-}: {
-  variant: PayVariant;
-  expense: RecurringExpense | null;
-}) {
-  if (variant === 'invoice') {
-    return (
-      <>
-        Isso registra o pagamento da fatura fechada em{' '}
-        {formatDayKeyBr(expense?.billingPeriodEnd) ?? 'data indisponível'}. O
-        valor sairá do caixa na data da confirmação.
-      </>
-    );
-  }
-  if (variant === 'in_balance') {
-    return (
-      <>
-        Isso registra que o ciclo deste mês de &quot;{expense?.name}&quot; foi
-        pago. O saldo já considerava o desconto na data prevista; essa
-        confirmação atualiza o histórico de pagamentos.
-      </>
-    );
-  }
-  if (variant === 'early') {
-    return (
-      <>
-        Isso marca o ciclo deste mês de &quot;{expense?.name}&quot; como pago
-        agora. A recorrência continua normalmente nos próximos meses e o valor
-        entra no saldo imediatamente.
-      </>
-    );
-  }
-  return (
-    <>
-      Despesas avulsas já representam valores pagos no histórico. Use o botão
-      de excluir somente para remover um lançamento.
-    </>
-  );
-}
-
 export function ExpensePayDialog({
   expense,
   now,
@@ -113,7 +71,17 @@ export function ExpensePayDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
           <AlertDialogDescription>
-            <PayDescription variant={variant} expense={expense} />
+            {variant === 'invoice' ? (
+              <>
+                Fatura fechada em{' '}
+                {formatDayKeyBr(expense?.billingPeriodEnd) ??
+                  'data indisponível'}. O valor sairá do caixa na confirmação.
+              </>
+            ) : variant === 'in_balance' || variant === 'early' ? (
+              <>
+                Ciclo deste mês de &quot;{expense?.name}&quot;.
+              </>
+            ) : null}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

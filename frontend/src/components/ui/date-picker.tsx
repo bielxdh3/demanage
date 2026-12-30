@@ -103,7 +103,7 @@ export function DatePicker({
       </div>
       <PopoverContent
         align='start'
-        className='w-auto rounded-2xl border border-border bg-popover p-0'
+        className='w-auto rounded-2xl bg-popover p-0'
       >
         <Calendar
           mode='single'

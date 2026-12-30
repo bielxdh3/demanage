@@ -55,12 +55,7 @@ export function CardsSection({
   return (
     <section className='space-y-4 rounded-2xl border border-border bg-card/20 p-6'>
       <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
-        <div>
-          <h2 className='text-lg font-medium'>Cartões</h2>
-          <p className='text-sm text-muted-foreground'>
-            Vincule despesas recorrentes e acompanhe o limite.
-          </p>
-        </div>
+        <h2 className='text-lg font-medium'>Cartões</h2>
         <Button onClick={openCreateCard} className='rounded-lg'>
           <Plus className='size-4' />
           Adicionar
@@ -80,12 +75,7 @@ export function CardsSection({
           <div className='flex size-12 items-center justify-center rounded-2xl bg-neon-amber/10'>
             <CreditCard className='size-6 text-neon-amber' />
           </div>
-          <div className='space-y-1'>
-            <p className='font-medium'>Nenhum cartão ainda</p>
-            <p className='text-sm text-muted-foreground'>
-              Cadastre o primeiro para organizar parcelas e assinaturas.
-            </p>
-          </div>
+          <p className='font-medium'>Nenhum cartão ainda</p>
           <Button
             variant='secondary'
             onClick={openCreateCard}

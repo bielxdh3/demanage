@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -79,11 +78,6 @@ export function TrustedDeviceSection() {
           <ShieldCheck className='mt-1 size-6 shrink-0 text-neon-green' />
           <div className='flex-1 space-y-2'>
             <h2 className='text-lg font-medium'>Dispositivos confiáveis</h2>
-            <p className='text-sm text-muted-foreground'>
-              {hasLocalPassword
-                ? 'Cadastre este navegador confirmando sua senha. O dispositivo recebe um cookie secreto HttpOnly válido por até 30 dias; a senha continua obrigatória. O código de recuperação offline permanece independente.'
-                : 'Dispositivos confiáveis exigem uma senha local. Gere um código de recuperação e use Esqueci minha senha para definir uma depois.'}
-            </p>
             <Button
               type='button'
               variant='secondary'
@@ -140,9 +134,6 @@ export function TrustedDeviceSection() {
                 ? 'Revogar dispositivo'
                 : 'Confiar neste navegador'}
             </DialogTitle>
-            <DialogDescription>
-              Confirme a senha atual. Você poderá remover este acesso depois.
-            </DialogDescription>
           </DialogHeader>
           <form onSubmit={(event) => void submit(event)} className='space-y-4'>
             {!action?.revokeId ? (

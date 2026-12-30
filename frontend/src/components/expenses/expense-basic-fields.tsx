@@ -52,7 +52,6 @@ export function ExpenseNotesField({ f }: { f: ExpenseFormApi }) {
         id='expense-notes'
         value={f.form.notes}
         onChange={(event) => f.patch({ notes: event.target.value })}
-        placeholder='Opcional'
         maxLength={500}
         className='max-h-40 min-h-20 field-sizing-fixed overflow-y-auto rounded-lg'
       />

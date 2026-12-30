@@ -84,23 +84,14 @@ export function OpenFinanceConnectionCard() {
         {connection.lastSyncedAt
           ? new Date(connection.lastSyncedAt).toLocaleString('pt-BR')
           : 'nenhuma'}
-        .
-        {connection.pendingCount > 0
-          ? ` Movimentações para revisar na última sincronização: ${connection.pendingCount}.`
-          : ''}
-      </p>
-      {connection.consentExpiresAt && !connection.consentExpired ? (
-        <p className='text-sm text-muted-foreground'>
-          Autorização válida até{' '}
-          {new Date(connection.consentExpiresAt).toLocaleDateString('pt-BR')}.
-        </p>
-      ) : null}
-      <p className='text-sm text-muted-foreground'>
-        Última verificação do consentimento:{' '}
+        . Última verificação do consentimento:{' '}
         {connection.consentCheckedAt
           ? new Date(connection.consentCheckedAt).toLocaleString('pt-BR')
           : 'não registrada'}
         .
+        {connection.pendingCount > 0
+          ? ` Movimentações para revisar na última sincronização: ${connection.pendingCount}.`
+          : ''}
       </p>
       <div role='status' aria-atomic='true'>
         {getConnectionNotices(connection).map((notice) => (

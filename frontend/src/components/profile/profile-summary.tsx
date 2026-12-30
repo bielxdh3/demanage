@@ -21,15 +21,14 @@ export function ProfileSummary({
       <div className='pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(255,184,0,0.12),transparent_45%),radial-gradient(ellipse_at_bottom_right,rgba(52,211,153,0.1),transparent_40%)]' />
       <div className='relative grid gap-5 p-4 sm:grid-cols-[1.2fr_1fr] sm:items-end sm:gap-6 sm:p-6'>
         <div className='space-y-2'>
-          <p className='text-sm text-muted-foreground'>Bem-vindo de volta</p>
           <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
             {user?.name || 'Usuário'}
           </h2>
-          <p className='max-w-md text-sm text-muted-foreground'>
-            {user?.notes?.trim()
-              ? user.notes
-              : 'Configure salário e cartões para acompanhar o mês com mais clareza.'}
-          </p>
+          {user?.notes?.trim() ? (
+            <p className='max-w-md text-sm text-muted-foreground'>
+              {user.notes}
+            </p>
+          ) : null}
         </div>
 
         <div className='grid gap-3 sm:grid-cols-2'>
@@ -51,8 +50,7 @@ export function ProfileSummary({
               {totalLimit > 0 ? formatCurrency(totalLimit) : '—'}
             </p>
             <p className='mt-1 text-xs text-muted-foreground'>
-              {cardCount} cartão
-              {cardCount === 1 ? '' : 'ões'}
+              {cardCount} {cardCount === 1 ? 'cartão' : 'cartões'}
               {totalLimit > 0
                 ? ` · ${formatCurrency(totalCommitted)} em uso`
                 : ''}

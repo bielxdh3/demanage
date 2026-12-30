@@ -50,7 +50,6 @@ export function AssetTransactionForm({
     <div id='asset-transaction-form'>
       <SectionPanel
         title={form.editingId ? 'Editar movimentação' : 'Registrar movimentação'}
-        description='O valor em BRL é sempre o total efetivamente debitado ou recebido. Taxas são informativas e não são somadas duas vezes.'
       >
         <form
           onSubmit={(event) => void form.submit(event)}
@@ -121,11 +120,6 @@ export function AssetTransactionForm({
               onChange={(event) => form.setQuantity(event.target.value)}
               placeholder={quantityPlaceholder(form.asset, form.btcUnit)}
             />
-            {isSats ? (
-              <p className='text-xs text-muted-foreground'>
-                1 sat = 0,00000001 BTC. Ex.: 1.000.411 sats = 0,01000411 BTC.
-              </p>
-            ) : null}
           </div>
 
           <div className='space-y-2'>

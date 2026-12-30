@@ -7,7 +7,6 @@ import { CurrencyInput } from '@/components/ui/currency-input';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -182,9 +181,6 @@ function CardForm({ card, onDone }: CardFormProps) {
     <>
       <DialogHeader>
         <DialogTitle>{card ? 'Editar cartão' : 'Novo cartão'}</DialogTitle>
-        <DialogDescription>
-          Fechamento da fatura e validade do cartão (MM/AA).
-        </DialogDescription>
       </DialogHeader>
 
       <form
@@ -240,11 +236,6 @@ function CardForm({ card, onDone }: CardFormProps) {
             disabled={form.noLimit}
             className='rounded-lg'
           />
-          {form.noLimit ? (
-            <p className='text-xs text-muted-foreground'>
-              O cartão não entra no gráfico de comprometimento do limite.
-            </p>
-          ) : null}
         </div>
 
         <div className='grid grid-cols-2 gap-3'>
@@ -296,20 +287,12 @@ function CardForm({ card, onDone }: CardFormProps) {
           </div>
         </div>
 
-        {card ? (
-          <div className='space-y-1 text-xs text-muted-foreground'>
-            {pendingClosingDay ? (
-              <p className='text-neon-amber'>
-                Fechamento agendado para o dia {pendingClosingDay} após o ciclo
-                atual. O campo acima mostra o dia em vigor; altere-o apenas para
-                trocar esse agendamento.
-              </p>
-            ) : null}
-            <p>
-              Uma mudança no dia de fechamento entra em vigor após o próximo
-              ciclo. O primeiro ciclo ajustado terá pelo menos 28 dias.
-            </p>
-          </div>
+        {card && pendingClosingDay ? (
+          <p className='text-xs text-neon-amber'>
+            Fechamento agendado para o dia {pendingClosingDay} após o ciclo
+            atual. O campo acima mostra o dia em vigor; altere-o apenas para
+            trocar esse agendamento.
+          </p>
         ) : null}
 
         <DialogFooter>

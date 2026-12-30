@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -46,9 +45,6 @@ function ExpenseFormBody({ expense, onClose }: ExpenseFormBodyProps) {
     <>
       <DialogHeader>
         <DialogTitle>{expense ? 'Editar despesa' : 'Nova despesa'}</DialogTitle>
-        <DialogDescription>
-          Cadastre assinaturas, parcelas e outras despesas.
-        </DialogDescription>
       </DialogHeader>
 
       <form

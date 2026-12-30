@@ -4,6 +4,7 @@ import { OpenFinanceProviderSection } from '@/components/integrations/open-finan
 import { OpenFinanceSection } from '@/components/integrations/open-finance-section';
 import { PageHeader } from '@/components/layout/page-header';
 import { OpenFinanceConnectionCard } from '@/components/open-finance/connection-card';
+import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 
 type Connection = {
@@ -64,13 +65,13 @@ export function IntegrationsPage() {
   return (
     <div className='space-y-7'>
       <title>Integrações | deManage</title>
-      <PageHeader title='Integrações' description='Gerencie os aplicativos autorizados a acessar seus dados financeiros.' />
+      <PageHeader title='Integrações' />
       <p className='text-sm text-muted-foreground'>A emissão de um token confirma a etapa OAuth no deManage, mas não confirma a instalação no aplicativo externo.</p>
       <OpenFinanceProviderSection />
       <OpenFinanceSection />
       {error && <p role='alert' className='text-sm text-destructive'>{error}</p>}
-      {loading ? <p>Carregando integrações…</p> : connections.length === 0 ? (
-        <div className='rounded-xl border border-border p-6 text-sm text-muted-foreground'>Você não possui aplicativos autorizados.</div>
+      {loading ? <Spinner role='status' aria-label='Carregando integrações' className='size-5' /> : connections.length === 0 ? (
+        <p className='text-sm text-muted-foreground'>Você não possui aplicativos autorizados.</p>
       ) : (
         <ul className='space-y-3'>
           {connections.map((connection) => (

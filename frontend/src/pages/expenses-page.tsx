@@ -72,7 +72,6 @@ export function ExpensesPage() {
       <title>Despesas | deManage</title>
       <PageHeader
         title='Despesas'
-        description='Assinaturas, parcelas, dívidas e outros gastos recorrentes.'
         actions={
           <div className='flex flex-col gap-2 sm:flex-row'>
             <Button
@@ -123,7 +122,6 @@ export function ExpensesPage() {
             iconClassName='text-neon-amber'
             iconBoxClassName='bg-neon-amber/10'
             title='Nenhuma despesa encontrada'
-            description='Ajuste o filtro ou cadastre uma nova recorrência.'
           />
         ) : (
           <>

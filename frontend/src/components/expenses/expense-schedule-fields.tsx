@@ -21,7 +21,6 @@ export function ExpenseScheduleFields({ f }: { f: ExpenseFormApi }) {
       errorId={ERROR_ID}
       heading='Quando será descontado'
       firstLabel='Primeiro desconto'
-      frequency={form.frequency}
       values={{ day: form.dueDay, month: form.dueMonth, endsAt: form.endsAt }}
       onChange={(changes) =>
         f.patch({
@@ -55,13 +54,7 @@ export function ExpenseOneOffDate({ f }: { f: ExpenseFormApi }) {
           ariaDescribedBy={props['aria-describedby']}
         />
         <FieldError error={f.error} fieldId={OCCURRED_ID} errorId={ERROR_ID} />
-        <p className='text-xs text-muted-foreground'>
-          Use o dia em que o gasto aconteceu.
-        </p>
       </div>
-      <p className='text-xs text-muted-foreground'>
-        Despesa única usa a data de hoje e não tem vencimento.
-      </p>
     </>
   );
 }

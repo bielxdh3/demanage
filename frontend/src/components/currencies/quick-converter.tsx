@@ -30,7 +30,7 @@ export function QuickConverter({
   }, [asset, brl, quoteBrl]);
 
   return (
-    <SectionPanel title='Conversor rápido' description='Somente cálculo. Não cria movimentação.'>
+    <SectionPanel title='Conversor rápido'>
       <div className='space-y-4'>
         <AssetToggle value={asset} onChange={onAssetChange} ariaLabel='Ativo do conversor' />
         <div className='space-y-2'>

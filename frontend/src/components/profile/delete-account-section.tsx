@@ -78,7 +78,7 @@ export function DeleteAccountSection() {
             </div>
             <div>
               <h2 className='text-lg font-medium'>Excluir conta</h2>
-              <p className='text-sm text-muted-foreground'>
+              <p className='text-sm text-destructive'>
                 Apaga para sempre seu perfil, entradas, despesas, cartões,
                 cofrinhos, patrimônio e integrações. Não dá para desfazer.
               </p>
@@ -103,7 +103,7 @@ export function DeleteAccountSection() {
         <DialogContent className='rounded-xl sm:max-w-sm'>
           <DialogHeader>
             <DialogTitle>Excluir conta definitivamente?</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className='text-destructive'>
               {hasLocalPassword
                 ? 'Todos os seus dados serão apagados e não poderão ser recuperados, nem com o código de recuperação.'
                 : `Todos os seus dados serão apagados e não poderão ser recuperados. Exige uma entrada com o ${ssoName} feita há menos de 10 minutos. Se precisar, entre de novo e repita a ação.`}

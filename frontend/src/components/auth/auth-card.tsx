@@ -4,7 +4,6 @@ import { AuthShell } from '@/components/layout/auth-shell';
 import {
   Card,
   CardContent,
-  CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
@@ -12,51 +11,20 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 
 type AuthCardProps = {
-  brandTitle?: string;
-  brandSubtitle?: string;
   title: string;
-  description?: string;
   footer?: ReactNode;
   children: ReactNode;
 };
 
 /** Shell comum das telas de autenticação: marca + cartão com título. */
-export function AuthCard({
-  brandTitle,
-  brandSubtitle,
-  title,
-  description,
-  footer,
-  children,
-}: AuthCardProps) {
+export function AuthCard({ title, footer, children }: AuthCardProps) {
   return (
     <AuthShell>
-      <div className='mb-8 flex flex-col items-center gap-3 text-center'>
-        <img
-          src='/favicon.svg'
-          alt='deManage'
-          className='size-16'
-        />
-        {brandTitle || brandSubtitle ? (
-          <div>
-            {brandTitle ? (
-              <p className='text-2xl font-semibold tracking-tight'>
-                {brandTitle}
-              </p>
-            ) : null}
-            {brandSubtitle ? (
-              <p className='mt-1 text-sm text-muted-foreground'>
-                {brandSubtitle}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+      <img src='/favicon.svg' alt='deManage' className='mx-auto mb-8 size-16' />
 
       <Card className='w-full bg-card/55 backdrop-blur-xl' size='sm'>
         <CardHeader>
           <CardTitle>{title}</CardTitle>
-          {description ? <CardDescription>{description}</CardDescription> : null}
         </CardHeader>
         <CardContent>{children}</CardContent>
         {footer ? <CardFooter>{footer}</CardFooter> : null}

@@ -99,7 +99,7 @@ export function PatrimonyPage() {
   if (settings === undefined) {
     return (
       <PatrimonyShell>
-        <PageHeader title='Patrimônio' description='Não foi possível carregar a configuração.' />
+        <PageHeader title='Patrimônio' />
         <SectionPanel>
           <div role='alert' className='flex flex-wrap items-center gap-3'>
             <p className='text-sm text-destructive'>
@@ -122,7 +122,7 @@ export function PatrimonyPage() {
   if (!piggyCash.data || piggyCash.isError) {
     return (
       <PatrimonyShell>
-        <PageHeader title='Patrimônio' description='Resumo patrimonial e movimentações' />
+        <PageHeader title='Patrimônio' />
         <PiggyCashStatus
           isError={piggyCash.isError}
           isFetching={piggyCash.isFetching}
@@ -135,10 +135,7 @@ export function PatrimonyPage() {
   if (settings === null || editingSettings) {
     return (
       <PatrimonyShell>
-        <PageHeader
-          title='Patrimônio'
-          description='Defina a data-base e quanto existia em reais naquele dia. Meta e investimentos passam a ser reconstruídos a partir daí.'
-        />
+        <PageHeader title='Patrimônio' />
         <PatrimonyBaseForm
           settings={settings}
           suggestedBalance={dashboardBalance}
@@ -160,7 +157,6 @@ export function PatrimonyPage() {
     <PatrimonyShell>
       <PageHeader
         title='Patrimônio'
-        description='Tudo o que você possui hoje, comparado com 100% CDI e preservação do poder de compra pelo IPCA.'
         actions={
           <Button variant='outline' onClick={() => setEditingSettings(true)}>
             <Settings2 data-icon='inline-start' />
@@ -217,10 +213,7 @@ export function PatrimonyPage() {
             <SummaryCard label='Para acompanhar o IPCA' value={formatCurrency(Number(summary.ipcaBrl))} hint={`${formatCurrency(Number(summary.versusIpcaBrl))} · ${percent(summary.versusIpcaPercent)} vs patrimônio`} />
           </div>
 
-          <SectionPanel
-            title='Evolução patrimonial'
-            description='Transferências internas mudam a composição real, mas não são tratadas como aportes ou retiradas nas linhas CDI/IPCA.'
-          >
+          <SectionPanel title='Evolução patrimonial'>
             <DateRangeFilter
               from={range.from ?? settings.baseDate}
               to={range.to ?? today}

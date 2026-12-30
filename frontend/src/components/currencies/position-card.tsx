@@ -25,11 +25,11 @@ function Metric({ label, value }: { label: string; value: string }) {
 export function PositionCard({ position }: { position: AssetPosition }) {
   const positive = Number(position.totalPnlBrl) >= 0;
   return (
-    <SectionPanel
-      title={position.asset === 'BTC' ? 'Bitcoin' : 'Dólar'}
-      description={`Cotação ${formatCurrency(Number(position.quoteBrl))}`}
-    >
+    <SectionPanel title={position.asset === 'BTC' ? 'Bitcoin' : 'Dólar'}>
       <div className='space-y-4'>
+        <p className='text-xs text-muted-foreground'>
+          Cotação {formatCurrency(Number(position.quoteBrl))}
+        </p>
         <div className='flex flex-wrap items-center gap-2'>
           <p className='text-2xl font-semibold tabular-nums'>
             {formatAssetQuantity(position.asset, position.quantity)}

@@ -33,8 +33,7 @@ export function CardCommitmentChart() {
   if (data.length === 0) {
     return (
       <div className='flex h-72 items-center justify-center text-sm text-muted-foreground'>
-        Cadastre cartões com limite e vincule despesas para ver o
-        comprometimento.
+        Sem cartões com limite.
       </div>
     );
   }
