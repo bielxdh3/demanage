@@ -68,7 +68,11 @@ on:
         required: false
         type: string
       reviewed_issue207_rehearsal_sha256:
-        description: 'Issue 207 exact release: isolated PostgreSQL 18 rehearsal proof SHA256'
+        description: 'Issue 207 exact release: isolated PostgreSQL 18 rehearsal backup SHA256'
+        required: false
+        type: string
+      reviewed_issue207_live_migration_sha256:
+        description: 'Issue 207 exact release: verified live migration receipt SHA256'
         required: false
         type: string
 
@@ -109,6 +113,7 @@ jobs:
       REVIEWED_ISSUE122_LIVE_MIGRATION_SHA256: ${{ inputs.reviewed_issue122_live_migration_sha256 }}
       REVIEWED_ISSUE207_BACKUP_SHA256: ${{ inputs.reviewed_issue207_backup_sha256 }}
       REVIEWED_ISSUE207_REHEARSAL_SHA256: ${{ inputs.reviewed_issue207_rehearsal_sha256 }}
+      REVIEWED_ISSUE207_LIVE_MIGRATION_SHA256: ${{ inputs.reviewed_issue207_live_migration_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -173,10 +178,10 @@ jobs:
             [[ "$(git rev-parse "$PREVIOUS_SHA^{tree}")" == "$(git rev-parse '65a92946837354ffb689a47d877b5fadd69ba535^{tree}')" ]] || exit 1
             git merge-base --is-ancestor '65a92946837354ffb689a47d877b5fadd69ba535' origin/master
             git merge-base --is-ancestor '65a92946837354ffb689a47d877b5fadd69ba535' "$TARGET_SHA"
-            # The stand-in is only valid under the Issue207 gate, whatever the
-            # target changes: require its proofs and run it on every such release.
+            # Keep the historical Issue207 baseline fail-closed; the current
+            # authorization is bound to the newer exact release pair below.
             if [[ -z "$REVIEWED_ISSUE207_BACKUP_SHA256" || -z "$REVIEWED_ISSUE207_REHEARSAL_SHA256" ]]; then
-              echo "::error::A promotion from this live release requires both Issue207 proofs."
+              echo "::error::The historical Issue207 baseline requires its reviewed proofs."
               exit 1
             fi
             echo "ISSUE207_IMAGE_CHECK_REQUIRED=1" >> "$GITHUB_ENV"
@@ -218,8 +223,11 @@ jobs:
               exit 1
             fi
           fi
-          if [[ -n "$REVIEWED_ISSUE207_BACKUP_SHA256" || -n "$REVIEWED_ISSUE207_REHEARSAL_SHA256" ]]; then
-            if [[ "$PREVIOUS_SHA" != '13f860b851d1e2a8ae8789bfe2aeb99909d73be4' ]]; then
+          if [[ -n "$REVIEWED_ISSUE207_BACKUP_SHA256" ||
+                -n "$REVIEWED_ISSUE207_REHEARSAL_SHA256" ||
+                -n "$REVIEWED_ISSUE207_LIVE_MIGRATION_SHA256" ]]; then
+            if [[ "$PREVIOUS_SHA" != '39f00c0e793e93caac1252d5a5631911808b7ee6' ||
+                  "$TARGET_SHA" != '347bd5c88645626fdb28cf376a4cfce387f3c9e7' ]]; then
               echo "::error::Issue207 proof inputs cannot be reused on another release."
               exit 1
             fi
@@ -263,9 +271,13 @@ jobs:
                     -n "$REVIEWED_ISSUE122_LIVE_MIGRATION_SHA256" ]]; then
               echo "ISSUE122_IMAGE_CHECK_REQUIRED=1" >> "$GITHUB_ENV"
               echo "::notice::Issue122 pre-migrated DB release: verifying exact reviewed blobs, four private receipts and both OCI digests."
-            elif [[ "$PREVIOUS_SHA" == '13f860b851d1e2a8ae8789bfe2aeb99909d73be4' ]]; then
-              # Proofs already required above; the gate checks bytes and digests.
-              echo "::notice::Issue207 candidate: verifying reviewed target, bytes, proofs and both OCI digests."
+            elif [[ "$PREVIOUS_SHA" == '39f00c0e793e93caac1252d5a5631911808b7ee6' &&
+                    "$TARGET_SHA" == '347bd5c88645626fdb28cf376a4cfce387f3c9e7' &&
+                    -n "$REVIEWED_ISSUE207_BACKUP_SHA256" &&
+                    -n "$REVIEWED_ISSUE207_REHEARSAL_SHA256" &&
+                    -n "$REVIEWED_ISSUE207_LIVE_MIGRATION_SHA256" ]]; then
+              echo "ISSUE207_IMAGE_CHECK_REQUIRED=1" >> "$GITHUB_ENV"
+              echo "::notice::Issue207 exact release: verifying reviewed bytes, three proofs and both OCI digests."
             else
               echo "::error::Migrations, entrypoint or base Compose changed; production promotion blocked. A separate reviewed migration is required."
               exit 1
@@ -315,6 +327,7 @@ jobs:
               --repo . --previous "$PREVIOUS_SHA" --target "$TARGET_SHA" \
               --backup-sha256 "$REVIEWED_ISSUE207_BACKUP_SHA256" \
               --rehearsal-sha256 "$REVIEWED_ISSUE207_REHEARSAL_SHA256" \
+              --live-migration-sha256 "$REVIEWED_ISSUE207_LIVE_MIGRATION_SHA256" \
               --backend "$BACKEND_IMAGE" --frontend "$FRONTEND_IMAGE"
           fi
           if [[ "${ISSUE122_IMAGE_CHECK_REQUIRED:-}" == 1 ]]; then
