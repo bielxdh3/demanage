@@ -36,9 +36,9 @@ import {
   rotateRecoveryCode,
 } from '@/services/auth';
 import {
-  parseEmailPasswordReset,
   parseEmailRequest,
   parseEmailToken,
+  parsePasswordResetPassword,
   requestPasswordReset,
   resendVerificationEmail,
   resetPasswordWithEmail,
@@ -156,8 +156,10 @@ authRoutes.post('/auth/verify-email', async (req, res) => {
 });
 
 authRoutes.post('/auth/reset-password', async (req, res) => {
+  const body = bodyOf(req);
   const result = await resetPasswordWithEmail(
-    parseEmailPasswordReset(bodyOf(req)),
+    parseEmailToken(body),
+    parsePasswordResetPassword(body),
   );
   setAuthCookie(
     res,

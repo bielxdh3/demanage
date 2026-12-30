@@ -40,13 +40,13 @@ export function parseEmailToken(body: Record<string, unknown>) {
   return token;
 }
 
-export function parseEmailPasswordReset(body: Record<string, unknown>) {
-  const token = parseEmailToken(body);
-  if (typeof body.newPassword !== 'string' || !body.newPassword) {
+export function parsePasswordResetPassword(body: Record<string, unknown>) {
+  const newPassword = body.newPassword;
+  if (typeof newPassword !== 'string' || !newPassword) {
     throw badRequest('Informe a nova senha');
   }
-  assertValidNewPassword(body.newPassword);
-  return { token, newPassword: body.newPassword };
+  assertValidNewPassword(newPassword);
+  return newPassword;
 }
 
 async function deliverTokenEmail(
@@ -237,11 +237,11 @@ export async function verifyEmailToken(token: string) {
   };
 }
 
-export async function resetPasswordWithEmail(input: {
-  token: string;
-  newPassword: string;
-}) {
-  const tokenHash = hashAuthEmailToken(input.token);
+export async function resetPasswordWithEmail(
+  token: string,
+  newPassword: string,
+) {
+  const tokenHash = hashAuthEmailToken(token);
   const now = new Date();
   const stored = await prisma.authEmailToken.findUnique({
     where: { tokenHash },
@@ -257,7 +257,7 @@ export async function resetPasswordWithEmail(input: {
     throw badRequest(INVALID_EMAIL_TOKEN_MESSAGE);
   }
 
-  const passwordHash = await hashPassword(input.newPassword);
+  const passwordHash = await hashPassword(newPassword);
   const recoveryCode = generateRecoveryCode();
   const recoveryCodeHash = hashRecoveryCode(recoveryCode);
   const sessionVersion = stored.user.sessionVersion + 1;

@@ -99,10 +99,7 @@ test('an expired email token cannot confirm an account or reset its password', a
 
     await assert.rejects(verifyEmailToken(verifyToken.token));
     await assert.rejects(
-      resetPasswordWithEmail({
-        token: resetToken.token,
-        newPassword: 'UpdatedPassword123!',
-      }),
+      resetPasswordWithEmail(resetToken.token, 'UpdatedPassword123!'),
     );
 
     const unchanged = await prisma.user.findUniqueOrThrow({
@@ -180,10 +177,10 @@ test('email reset is one-use and revokes sessions, trusted devices and OAuth gra
       ],
     });
 
-    const result = await resetPasswordWithEmail({
-      token: token.token,
-      newPassword: 'UpdatedPassword123!',
-    });
+    const result = await resetPasswordWithEmail(
+      token.token,
+      'UpdatedPassword123!',
+    );
     const updated = await prisma.user.findUniqueOrThrow({
       where: { id: user.id },
     });
@@ -215,10 +212,7 @@ test('email reset is one-use and revokes sessions, trusted devices and OAuth gra
       0,
     );
     await assert.rejects(
-      resetPasswordWithEmail({
-        token: token.token,
-        newPassword: 'AnotherPassword123!',
-      }),
+      resetPasswordWithEmail(token.token, 'AnotherPassword123!'),
     );
   } finally {
     await prisma.user.delete({ where: { id: user.id } });
