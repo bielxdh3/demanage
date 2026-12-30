@@ -294,66 +294,62 @@ export function RegisterPage() {
               {error}
             </p>
           ) : null}
-          {authEmail.emailAuthEnabled ? (
-            <>
-              <Field>
-                <FieldLabel htmlFor='register-name'>Nome</FieldLabel>
-                <Input
-                  id='register-name'
-                  type='text'
-                  autoComplete='name'
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  required
-                />
-              </Field>
-              <Field data-invalid={emailError ? true : undefined}>
-                <FieldLabel htmlFor='register-email'>E-mail</FieldLabel>
-                <Input
-                  id='register-email'
-                  type='email'
-                  autoComplete='email'
-                  value={email}
-                  onChange={(event) => {
-                    setEmail(event.target.value);
-                    setEmailError(null);
-                  }}
-                  aria-invalid={Boolean(emailError)}
-                  aria-describedby={
-                    emailError ? 'register-email-error' : undefined
-                  }
-                  required
-                />
-                {emailError ? (
-                  <FieldError id='register-email-error'>{emailError}</FieldError>
-                ) : null}
-              </Field>
-              {authEmail.emailAuthEnabled ? null : (
-                <PasswordFields
-                  idPrefix='register'
-                  password={password}
-                  confirmPassword={confirmPassword}
-                  confirmError={confirmPasswordError}
-                  onPasswordChange={(value) => {
-                    setPassword(value);
-                    setConfirmPasswordError(null);
-                  }}
-                  onConfirmPasswordChange={(value) => {
-                    setConfirmPassword(value);
-                    setConfirmPasswordError(null);
-                  }}
-                />
-              )}
-              <Button
-                type='submit'
-                className='w-full'
-                disabled={submitting || externalStarting !== null}
-              >
-                {submitting ? <Spinner data-icon='inline-start' /> : null}
-                Criar conta
-              </Button>
-            </>
-          ) : null}
+          <Field>
+            <FieldLabel htmlFor='register-name'>Nome</FieldLabel>
+            <Input
+              id='register-name'
+              type='text'
+              autoComplete='name'
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+            />
+          </Field>
+          <Field data-invalid={emailError ? true : undefined}>
+            <FieldLabel htmlFor='register-email'>E-mail</FieldLabel>
+            <Input
+              id='register-email'
+              type='email'
+              autoComplete='email'
+              value={email}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                setEmailError(null);
+              }}
+              aria-invalid={Boolean(emailError)}
+              aria-describedby={
+                emailError ? 'register-email-error' : undefined
+              }
+              required
+            />
+            {emailError ? (
+              <FieldError id='register-email-error'>{emailError}</FieldError>
+            ) : null}
+          </Field>
+          {authEmail.emailAuthEnabled ? null : (
+            <PasswordFields
+              idPrefix='register'
+              password={password}
+              confirmPassword={confirmPassword}
+              confirmError={confirmPasswordError}
+              onPasswordChange={(value) => {
+                setPassword(value);
+                setConfirmPasswordError(null);
+              }}
+              onConfirmPasswordChange={(value) => {
+                setConfirmPassword(value);
+                setConfirmPasswordError(null);
+              }}
+            />
+          )}
+          <Button
+            type='submit'
+            className='w-full'
+            disabled={submitting || externalStarting !== null}
+          >
+            {submitting ? <Spinner data-icon='inline-start' /> : null}
+            Criar conta
+          </Button>
         </FieldGroup>
       </form>
     </AuthCard>

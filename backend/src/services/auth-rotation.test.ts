@@ -111,6 +111,7 @@ test('S01: password recovery wins after rotation reads old credentials; rotation
         };
         oAuthArtifact: { deleteMany: () => Promise<{ count: number }> };
         trustedLoginDevice: { updateMany: () => Promise<{ count: number }> };
+        authEmailToken: { deleteMany: () => Promise<{ count: number }> };
       }) => Promise<unknown>,
     ) {
       return run({
@@ -134,6 +135,11 @@ test('S01: password recovery wins after rotation reads old credentials; rotation
         },
         trustedLoginDevice: {
           async updateMany() {
+            return { count: 0 };
+          },
+        },
+        authEmailToken: {
+          async deleteMany() {
             return { count: 0 };
           },
         },
