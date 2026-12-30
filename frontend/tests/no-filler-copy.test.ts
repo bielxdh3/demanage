@@ -77,3 +77,10 @@ test('delete account and first-password guidance stay visible', () => {
   const recovery = source('components/profile/recovery-section.tsx');
   assert.match(recovery, /Esqueci minha senha/);
 });
+
+test('states kept after the filler cleanup stay visible', () => {
+  assert.match(source('components/profile/recovery-section.tsx'), /invalida o atual/);
+  assert.match(source('pages/integrations-page.tsx'), /não possui aplicativos autorizados/);
+  assert.match(source('components/expenses/file-statement-import-dialog.tsx'), /Carregando lançamentos/);
+  assert.match(source('components/integrations/open-finance-section.tsx'), /Sugestão: /);
+});

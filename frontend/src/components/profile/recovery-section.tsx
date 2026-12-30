@@ -83,10 +83,16 @@ export function RecoverySection({
             </div>
             <div>
               <h2 className='text-lg font-medium'>Recuperação de senha</h2>
-              {hasLocalPassword ? null : (
+              {hasLocalPassword ? (
+                hasRecoveryCode ? (
+                  <p className='text-sm text-amber-400'>
+                    Gerar um novo código invalida o atual.
+                  </p>
+                ) : null
+              ) : (
                 <p className='text-sm text-muted-foreground'>
                   {hasRecoveryCode
-                    ? 'Guarde o código. Saia da sessão e, na tela de login, escolha Esqueci minha senha para definir sua primeira senha local.'
+                    ? 'Gerar um novo código invalida o atual. Guarde o código. Saia da sessão e, na tela de login, escolha Esqueci minha senha para definir sua primeira senha local.'
                     : 'Gere e guarde um código. Depois, saia da sessão e, na tela de login, escolha Esqueci minha senha para definir sua primeira senha local.'}
                 </p>
               )}

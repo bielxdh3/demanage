@@ -759,7 +759,7 @@ export function FileStatementImportDialog({
 
   const loadMessage = dataLoadFailed
     ? 'Não foi possível carregar os lançamentos existentes. Atualize a página para conciliar com segurança.'
-    : '';
+    : 'Carregando lançamentos…';
 
   return (
     <Dialog

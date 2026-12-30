@@ -524,6 +524,7 @@ function OpenFinanceReviewPanel({
         <ul className='space-y-3'>
           {rows.map((row, index) => {
             const selectedMatch = row.matches.find((match) => match.id === row.selectedRecordId);
+            const suggestedMatch = row.matches.find((match) => match.id === row.suggestedRecordId);
             const selectId = `open-finance-review-record-${index}`;
             const statusLabel = row.status === 'draft'
               ? `Rascunho · ${selectedMatch?.name ?? 'registro fictício'}`
@@ -566,6 +567,11 @@ function OpenFinanceReviewPanel({
                         </option>
                       ))}
                     </select>
+                    {!selectedMatch && suggestedMatch ? (
+                      <p className='text-xs text-muted-foreground'>
+                        Sugestão: {suggestedMatch.name} · {suggestedMatch.reason.toLocaleLowerCase('pt-BR')}.
+                      </p>
+                    ) : null}
                   </div>
                 </div>
 

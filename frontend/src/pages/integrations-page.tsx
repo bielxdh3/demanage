@@ -70,7 +70,9 @@ export function IntegrationsPage() {
       <OpenFinanceProviderSection />
       <OpenFinanceSection />
       {error && <p role='alert' className='text-sm text-destructive'>{error}</p>}
-      {loading ? <Spinner role='status' aria-label='Carregando integrações' className='size-5' /> : connections.length === 0 ? null : (
+      {loading ? <Spinner role='status' aria-label='Carregando integrações' className='size-5' /> : connections.length === 0 ? (
+        <p className='text-sm text-muted-foreground'>Você não possui aplicativos autorizados.</p>
+      ) : (
         <ul className='space-y-3'>
           {connections.map((connection) => (
             <li key={connection.clientId} className='flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border p-5'>

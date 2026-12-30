@@ -217,6 +217,7 @@ export function OpenFinanceProviderSection() {
                     {account.name ?? 'Conta'}
                   </p>
                   <p className='text-base text-muted-foreground sm:text-sm'>
+                    {account.type === 'CREDIT' ? 'Cartão: ' : ''}
                     {account.balance === null
                       ? '—'
                       : formatProviderCurrency(
