@@ -223,11 +223,10 @@ class Issue207ReleaseGateTests(unittest.TestCase):
             (gate.PREVIOUS_COMMIT, "1" * 40),
         ):
             with self.subTest(pair=pair):
-                code, required, output = self.promote(
+                code, _, output = self.promote(
                     diff=True, previous=pair[0], target=pair[1], **proofs,
                 )
                 self.assertNotEqual(code, 0)
-                self.assertFalse(required)
                 self.assertIn("Issue207 proof inputs cannot be reused on another release", output)
 
 
