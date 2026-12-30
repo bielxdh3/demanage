@@ -76,6 +76,7 @@ class MigrationGateTests(unittest.TestCase):
             '20261023210100_oauth_token_connection_status',
             '20261023211000_c04_owner_composite_fks',
             '20261023213000_expense_obligation_versions',
+            '20261229153000_virki_idp',
         ):
             path = f'backend/prisma/migrations/{folder}/migration.sql'
             sql = (root / path).read_text(encoding='utf-8')

@@ -35,6 +35,9 @@ REVIEWED_SQL = {
     "backend/prisma/migrations/20261023213000_expense_obligation_versions/migration.sql": (
         "01a359d263051d5745325ec099b5e12e633171c0ec64146e3bd7cc9a33f8915e"
     ),
+    "backend/prisma/migrations/20261229153000_virki_idp/migration.sql": (
+        "dd88cbae4760043b2c49f022fe937d42a14b9c4613c99e07b1488cc79894c0ed"
+    ),
 }
 
 
