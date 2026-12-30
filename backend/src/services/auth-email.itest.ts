@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 
 import { AppError } from '@/http/errors';
-import { hashPassword, comparePassword } from '@/lib/auth';
+import { comparePassword, hashPassword } from '@/lib/auth';
 import { createAuthEmailToken } from '@/lib/auth-email-token';
 import { hashRecoveryCode } from '@/lib/recovery-code';
 import { prisma } from '@/lib/prisma';
@@ -20,7 +20,6 @@ test('email confirmation consumes one expiring hash and issues recovery once', a
     data: {
       name: 'Email verification test',
       email,
-      passwordHash: await hashPassword('OriginalPassword123!'),
       emailVerificationPending: true,
     },
   });
@@ -41,8 +40,16 @@ test('email confirmation consumes one expiring hash and issues recovery once', a
     });
     assert.notEqual(stored.tokenHash, token.token);
 
-    const verified = await verifyEmailToken(token.token);
+    const verified = await verifyEmailToken(
+      token.token,
+      'UpdatedPassword123!',
+    );
     assert.equal(verified.user.emailVerificationPending, false);
+    assert.equal(verified.user.passwordHash !== null, true);
+    assert.equal(
+      await comparePassword('UpdatedPassword123!', verified.user.passwordHash),
+      true,
+    );
     assert.ok(verified.recoveryCode);
     assert.equal(
       (await prisma.user.findUniqueOrThrow({ where: { id: user.id } }))
@@ -53,11 +60,14 @@ test('email confirmation consumes one expiring hash and issues recovery once', a
       await prisma.authEmailToken.count({ where: { userId: user.id } }),
       0,
     );
-    await assert.rejects(verifyEmailToken(token.token), (error: unknown) => {
-      assert.ok(error instanceof AppError);
-      assert.equal(error.status, 400);
-      return true;
-    });
+    await assert.rejects(
+      verifyEmailToken(token.token, 'AnotherPassword123!'),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.status, 400);
+        return true;
+      },
+    );
   } finally {
     await prisma.user.delete({ where: { id: user.id } });
   }
@@ -94,7 +104,9 @@ test('an expired email token cannot confirm an account or reset its password', a
       ],
     });
 
-    await assert.rejects(verifyEmailToken(verifyToken.token));
+    await assert.rejects(
+      verifyEmailToken(verifyToken.token, 'UpdatedPassword123!'),
+    );
     await assert.rejects(
       resetPasswordWithEmail(resetToken.token, 'UpdatedPassword123!'),
     );

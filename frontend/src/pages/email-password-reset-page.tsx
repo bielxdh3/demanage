@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import { AuthCard, AuthLoading } from '@/components/auth/auth-card';
 import { PasswordFields } from '@/components/auth/password-fields';
@@ -24,7 +24,6 @@ export function EmailPasswordResetPage() {
     (state) => state.acknowledgeRecoveryCode,
   );
   const recoveryCode = useAuthStore((state) => state.pendingRecoveryCode);
-  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const isLoading = useAuthStore((state) => state.isLoading);
 
   const token = window.location.hash.slice(1);
@@ -34,29 +33,28 @@ export function EmailPasswordResetPage() {
     string | null
   >(null);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(
+  const [linkError, setLinkError] = useState<string | null>(
     token ? null : 'Link inválido ou expirado',
   );
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     void fetchMe();
   }, [fetchMe]);
 
   if (isLoading) return <AuthLoading />;
-  if (isAuthenticated && !recoveryCode && !submitting) {
-    return <Navigate to='/' replace />;
-  }
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    setError(null);
+    setLinkError(null);
+    setFormError(null);
     setConfirmPasswordError(null);
     const issue = validatePasswordPair(password, confirmPassword);
     if (issue) {
       if (issue.field === 'confirm-password') {
         setConfirmPasswordError(issue.message);
       } else {
-        setError(issue.message);
+        setFormError(issue.message);
       }
       document.getElementById(`email-reset-${issue.field}`)?.focus();
       return;
@@ -66,7 +64,9 @@ export function EmailPasswordResetPage() {
     try {
       await resetPasswordWithEmail(token, password);
     } catch (err) {
-      setError(getApiErrorMessage(err, 'Link inválido ou expirado'));
+      const message = getApiErrorMessage(err, 'Não foi possível redefinir a senha');
+      if (message === 'Link inválido ou expirado') setLinkError(message);
+      else setFormError(message);
     } finally {
       setSubmitting(false);
     }
@@ -107,13 +107,18 @@ export function EmailPasswordResetPage() {
     >
       <form onSubmit={handleSubmit}>
         <FieldGroup>
-          {error ? (
+          {linkError ? (
             <p role='alert' className='text-sm text-destructive'>
-              {error}
+              {linkError}
             </p>
           ) : null}
-          {!error ? (
+          {!linkError ? (
             <>
+              {formError ? (
+                <p role='alert' className='text-sm text-destructive'>
+                  {formError}
+                </p>
+              ) : null}
               <PasswordFields
                 idPrefix='email-reset'
                 passwordLabel='Nova senha'

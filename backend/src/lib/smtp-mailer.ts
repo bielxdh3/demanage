@@ -10,6 +10,7 @@ type AuthEmailSettings = {
   host: string;
   port: number;
   secure: boolean;
+  requireTLS: boolean;
   user?: string;
   password?: string;
   from: string;
@@ -41,11 +42,17 @@ export function getAuthEmailSettings(
   if (secureText && secureText !== 'true' && secureText !== 'false') {
     throw new Error('SMTP_SECURE must be true or false');
   }
+  const requireTlsText = env.SMTP_REQUIRE_TLS?.trim().toLowerCase();
+  if (requireTlsText && requireTlsText !== 'true' && requireTlsText !== 'false') {
+    throw new Error('SMTP_REQUIRE_TLS must be true or false');
+  }
+  const secure = secureText ? secureText === 'true' : port === 465;
 
   return {
     host,
     port,
-    secure: secureText ? secureText === 'true' : port === 465,
+    secure,
+    requireTLS: !secure && requireTlsText !== 'false',
     ...(user ? { user, password } : {}),
     from,
   };
@@ -70,6 +77,7 @@ export async function sendAuthEmail(message: AuthEmailMessage) {
     host: settings.host,
     port: settings.port,
     secure: settings.secure,
+    requireTLS: settings.requireTLS,
     ...(settings.user && settings.password
       ? { auth: { user: settings.user, pass: settings.password } }
       : {}),

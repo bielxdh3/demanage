@@ -5,8 +5,11 @@ import { createServer } from 'http';
 
 import { createApp } from './app';
 import { prisma } from './lib/prisma';
+import { getAuthEmailSettings } from './lib/smtp-mailer';
 import { installGracefulShutdown } from './server-shutdown';
 import { API_PORT, NODE_ENV } from './utils/var';
+
+getAuthEmailSettings();
 
 const httpServer = createServer(createApp());
 installGracefulShutdown(httpServer, () => prisma.$disconnect());

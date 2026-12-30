@@ -3,21 +3,18 @@ import { Link, Navigate, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
 import { AuthCard, AuthLoading } from '@/components/auth/auth-card';
-import { PasswordFields } from '@/components/auth/password-fields';
-import { validatePasswordPair } from '@/components/auth/password-validation';
 import { RecoveryCodePanel } from '@/components/auth/recovery-code-panel';
 import { Button } from '@/components/ui/button';
 import {
   Field,
   FieldDescription,
-  FieldError,
   FieldGroup,
   FieldLabel,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
-import { getApiErrorMessage, getApiErrorStatus } from '@/lib/api-error';
+import { getApiErrorMessage } from '@/lib/api-error';
 import { useAuthEmailStatus } from '@/lib/auth-email';
 import { useSsoStatus } from '@/lib/sso';
 import { markVirkiLoginStarted, useAuthStore } from '@/stores/auth-store';
@@ -34,8 +31,6 @@ export function RegisterPage() {
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
   const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
@@ -53,10 +48,6 @@ export function RegisterPage() {
   >(null);
   const recoveryCode = useAuthStore((state) => state.pendingRecoveryCode);
   const [error, setError] = useState<string | null>(null);
-  const [emailError, setEmailError] = useState<string | null>(null);
-  const [confirmPasswordError, setConfirmPasswordError] = useState<
-    string | null
-  >(null);
   const resendVerificationEmail = useAuthStore(
     (state) => state.resendVerificationEmail,
   );
@@ -85,34 +76,19 @@ export function RegisterPage() {
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
-    setEmailError(null);
-    setConfirmPasswordError(null);
-
-    const issue = validatePasswordPair(password, confirmPassword);
-    if (issue) {
-      if (issue.field === 'confirm-password') {
-        setConfirmPasswordError(issue.message);
-      } else {
-        setError(issue.message);
-      }
-      toast.error(issue.message);
-      document.getElementById(`register-${issue.field}`)?.focus();
-      return;
-    }
 
     setSubmitting(true);
 
     try {
-      const result = await register(name.trim(), email.trim(), password);
+      const result = await register(name.trim(), email.trim());
       setVerificationEmail(email.trim());
-      setVerificationMessage(result.message);
+      setVerificationMessage(
+        result.message ??
+          'Se o cadastro puder ser concluído, enviaremos um link para confirmar o e-mail.',
+      );
     } catch (err) {
       const message = getApiErrorMessage(err, 'Não foi possível criar a conta');
-      if (getApiErrorStatus(err) === 409) {
-        setEmailError(message);
-      } else {
-        setError(message);
-      }
+      setError(message);
       toast.error(message);
     } finally {
       setSubmitting(false);
@@ -121,6 +97,7 @@ export function RegisterPage() {
 
   async function handleResendVerification() {
     if (!verificationEmail) return;
+    setError(null);
     setResending(true);
     try {
       await resendVerificationEmail(verificationEmail);
@@ -300,39 +277,17 @@ export function RegisterPage() {
                   required
                 />
               </Field>
-              <Field data-invalid={emailError ? true : undefined}>
+              <Field>
                 <FieldLabel htmlFor='register-email'>E-mail</FieldLabel>
                 <Input
                   id='register-email'
                   type='email'
                   autoComplete='email'
                   value={email}
-                  onChange={(event) => {
-                    setEmail(event.target.value);
-                    setEmailError(null);
-                  }}
-                  aria-invalid={Boolean(emailError)}
-                  aria-describedby={emailError ? 'register-email-error' : undefined}
+                  onChange={(event) => setEmail(event.target.value)}
                   required
                 />
-                {emailError ? (
-                  <FieldError id='register-email-error'>{emailError}</FieldError>
-                ) : null}
               </Field>
-              <PasswordFields
-                idPrefix='register'
-                password={password}
-                confirmPassword={confirmPassword}
-                confirmError={confirmPasswordError}
-                onPasswordChange={(value) => {
-                  setPassword(value);
-                  setConfirmPasswordError(null);
-                }}
-                onConfirmPasswordChange={(value) => {
-                  setConfirmPassword(value);
-                  setConfirmPasswordError(null);
-                }}
-              />
               <Button
                 type='submit'
                 className='w-full'

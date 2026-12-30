@@ -166,8 +166,6 @@ test('A01 registration waits for email confirmation before displaying its recove
     };
     await fill('register-name', 'Registered');
     await fill('register-email', 'registered@example.invalid');
-    await fill('register-password', 'TestPassPhrase2026');
-    await fill('register-confirm-password', 'TestPassPhrase2026');
     const previousRevision = useAuthStore.getState().sessionRevision;
     await act(async () => {
       host
@@ -188,7 +186,9 @@ test('A01 registration waits for email confirmation before displaying its recove
     assert.match(host.textContent ?? '', /registered@example\.invalid/);
 
     await act(async () => {
-      await useAuthStore.getState().verifyEmail('synthetic-verification-token');
+      await useAuthStore
+        .getState()
+        .verifyEmail('synthetic-verification-token', 'UpdatedPassword123!');
       await new Promise<void>((resolve) => setImmediate(resolve));
     });
     assert.equal(verifications, 1);

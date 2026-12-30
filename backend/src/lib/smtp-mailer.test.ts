@@ -16,6 +16,7 @@ test('SMTP defaults to STARTTLS and enables implicit TLS on port 465', () => {
     host: 'smtp.example.invalid',
     port: 587,
     secure: false,
+    requireTLS: true,
     from: 'no-reply@example.invalid',
   });
 
@@ -25,6 +26,15 @@ test('SMTP defaults to STARTTLS and enables implicit TLS on port 465', () => {
     SMTP_FROM: 'no-reply@example.invalid',
   });
   assert.equal(implicitTls?.secure, true);
+  assert.equal(implicitTls?.requireTLS, false);
+  assert.equal(
+    getAuthEmailSettings({
+      SMTP_HOST: 'smtp.example.invalid',
+      SMTP_FROM: 'no-reply@example.invalid',
+      SMTP_REQUIRE_TLS: 'false',
+    })?.requireTLS,
+    false,
+  );
 });
 
 test('partial SMTP credentials fail closed and auth links keep tokens in fragments', () => {

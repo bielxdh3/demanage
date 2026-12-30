@@ -130,13 +130,7 @@ test('email auth stays hidden without SMTP and reset requests stay generic', asy
 
       const registration = await request(
         '/auth/register',
-        json(
-          JSON.stringify({
-            name: 'Pessoa',
-            email: 'new@example.invalid',
-            password: 'ValidPassword123!',
-          }),
-        ),
+        json(JSON.stringify({ name: 'Pessoa', email: 'new@example.invalid' })),
       );
       assert.equal(registration.status, 503);
       assert.equal(
@@ -229,7 +223,7 @@ test('body parser failures are 4xx and missing or non-string fields are 400', as
 
     const register = await request(
       '/auth/register',
-      json(JSON.stringify({ name: 'A', email: 'a@b.c', password: 'curta' })),
+      json(JSON.stringify({ name: 'A', email: 'nao-e-um-email' })),
     );
     assert.equal(register.status, 400);
   });

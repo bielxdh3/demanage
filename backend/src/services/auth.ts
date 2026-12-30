@@ -1,7 +1,6 @@
 import type { Prisma } from '@/generated/prisma/client';
 import {
   badRequest,
-  conflict,
   forbidden,
   isUniqueViolation,
   serviceUnavailable,
@@ -18,10 +17,10 @@ import {
   verifyRecoveryCode,
 } from '@/lib/recovery-code';
 import { isAuthEmailEnabled } from '@/lib/smtp-mailer';
+import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
 
 const ABNT2_PASSWORD_MESSAGE =
   'Use apenas caracteres do teclado ABNT2 na senha';
-const EMAIL_TAKEN_MESSAGE = 'E-mail já cadastrado';
 const INVALID_RECOVERY_MESSAGE = 'E-mail ou código de recuperação inválidos';
 // bcrypt cost 10, generated once offline. No request ever hashes a dummy
 // password at runtime; missing and existing accounts both compare one hash.
@@ -58,23 +57,13 @@ export function assertValidNewPassword(password: string) {
   if (policyError) throw badRequest(policyError);
 }
 
-export type RegisterInput = { name: string; email: string; password: string };
+export type RegisterInput = { name: string; email: string };
 
 export function parseRegister(body: Record<string, unknown>): RegisterInput {
   const name = parseAbnt2Text(body.name, { maxLength: 100, required: true });
   const email = parseAbnt2Text(body.email, { required: true })?.toLowerCase();
-  const password = body.password;
-
-  if (
-    // codeql[js/user-controlled-bypass] -- This validates required fields on intentionally public registration; it grants no existing-user permission.
-    !name ||
-    // codeql[js/user-controlled-bypass] -- This validates required fields on intentionally public registration; it grants no existing-user permission.
-    !email ||
-    typeof password !== 'string' ||
-    // codeql[js/user-controlled-bypass] -- This validates required fields on intentionally public registration; it grants no existing-user permission.
-    !password
-  ) {
-    throw badRequest('Campos obrigatórios: name, email, password');
+  if (!name || !email) {
+    throw badRequest('Campos obrigatórios: name, email');
   }
 
   if (
@@ -84,8 +73,7 @@ export function parseRegister(body: Record<string, unknown>): RegisterInput {
     throw badRequest('E-mail inválido');
   }
 
-  assertValidNewPassword(password);
-  return { name, email, password };
+  return { name, email };
 }
 
 export async function registerUser(input: RegisterInput) {
@@ -95,11 +83,37 @@ export async function registerUser(input: RegisterInput) {
 
   const existing = await prisma.user.findUnique({
     where: { email: input.email },
-    select: { id: true },
+    select: { id: true, emailVerificationPending: true },
   });
-  if (existing) throw conflict(EMAIL_TAKEN_MESSAGE);
+  if (existing && !existing.emailVerificationPending) return null;
 
-  const passwordHash = await hashPassword(input.password);
+  if (existing?.emailVerificationPending) {
+    const expired = await withUserWriteLockTransaction(
+      existing.id,
+      async (tx) => {
+        const stillPending = await tx.user.findUnique({
+          where: { id: existing.id },
+          select: { emailVerificationPending: true },
+        });
+        if (!stillPending?.emailVerificationPending) return false;
+
+        const activeToken = await tx.authEmailToken.findFirst({
+          where: {
+            userId: existing.id,
+            purpose: 'EMAIL_VERIFICATION',
+            expiresAt: { gt: new Date() },
+          },
+          select: { id: true },
+        });
+        if (activeToken) return false;
+
+        await tx.user.delete({ where: { id: existing.id } });
+        return true;
+      },
+    );
+    if (!expired) return null;
+  }
+
   try {
     return await prisma.$transaction(async (tx) => {
       const token = createAuthEmailToken('EMAIL_VERIFICATION');
@@ -107,7 +121,6 @@ export async function registerUser(input: RegisterInput) {
         data: {
           name: input.name,
           email: input.email,
-          passwordHash,
           emailVerificationPending: true,
         },
       });
@@ -122,8 +135,8 @@ export async function registerUser(input: RegisterInput) {
       return { user, verificationToken: token.token };
     });
   } catch (error) {
-    // Cadastro concorrente com o mesmo e-mail passa pelo pré-check acima.
-    if (isUniqueViolation(error)) throw conflict(EMAIL_TAKEN_MESSAGE);
+    // Cadastro concorrente é indistinguível do cadastro já iniciado.
+    if (isUniqueViolation(error)) return null;
     throw error;
   }
 }

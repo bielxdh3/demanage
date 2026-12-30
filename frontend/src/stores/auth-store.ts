@@ -57,9 +57,8 @@ type AuthState = {
   register: (
     name: string,
     email: string,
-    password: string,
   ) => Promise<RegisterResult>;
-  verifyEmail: (token: string) => Promise<AuthUser>;
+  verifyEmail: (token: string, newPassword: string) => Promise<AuthUser>;
   resendVerificationEmail: (email: string) => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
   resetPasswordWithEmail: (
@@ -259,18 +258,18 @@ export const useAuthStore = create<AuthState>((set, get) => {
       });
     },
 
-    register: async (name, email, password) => {
+    register: async (name, email) => {
       const { data } = await api.post<RegisterResult>('/auth/register', {
         name,
         email,
-        password,
       });
       return data;
     },
-    verifyEmail: async (token) => {
+    verifyEmail: async (token, newPassword) => {
       ++meRequestVersion;
       const { data } = await api.post<RecoveryResult>('/auth/verify-email', {
         token,
+        newPassword,
       });
       ++meRequestVersion;
       setLocalLogoutPending(false);

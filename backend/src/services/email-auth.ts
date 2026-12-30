@@ -1,8 +1,8 @@
 import { badRequest } from '@/http/errors';
 import { hashPassword } from '@/lib/auth';
 import { createAuthEmailToken, hashAuthEmailToken } from '@/lib/auth-email-token';
-import { generateRecoveryCode, hashRecoveryCode } from '@/lib/recovery-code';
 import { prisma } from '@/lib/prisma';
+import { generateRecoveryCode, hashRecoveryCode } from '@/lib/recovery-code';
 import {
   createAuthEmailLink,
   isAuthEmailEnabled,
@@ -40,13 +40,13 @@ export function parseEmailToken(body: Record<string, unknown>) {
   return token;
 }
 
-export function parsePasswordResetPassword(body: Record<string, unknown>) {
-  const newPassword = body.newPassword;
-  if (typeof newPassword !== 'string' || !newPassword) {
+export function parseEmailFlowPassword(body: Record<string, unknown>) {
+  const password = body.newPassword;
+  if (typeof password !== 'string' || !password) {
     throw badRequest('Informe a nova senha');
   }
-  assertValidNewPassword(newPassword);
-  return newPassword;
+  assertValidNewPassword(password);
+  return password;
 }
 
 async function deliverTokenEmail(
@@ -57,16 +57,15 @@ async function deliverTokenEmail(
   sender: AuthEmailSender,
 ) {
   const verifying = purpose === 'verification';
-  const path = verifying ? '/confirmar-email' : '/redefinir-senha';
-  const link = createAuthEmailLink(path, token);
-  const subject = verifying
-    ? 'Confirme seu e-mail no deManage'
-    : 'Redefina sua senha no deManage';
-  const text = verifying
-    ? `Para confirmar seu e-mail, abra este link:\n\n${link}\n\nO link expira em 24 horas.`
-    : `Para redefinir sua senha, abra este link:\n\n${link}\n\nO link expira em 1 hora.`;
-
   try {
+    const path = verifying ? '/confirmar-email' : '/redefinir-senha';
+    const link = createAuthEmailLink(path, token);
+    const subject = verifying
+      ? 'Confirme seu e-mail no deManage'
+      : 'Redefina sua senha no deManage';
+    const text = verifying
+      ? `Para confirmar seu e-mail e escolher sua senha, abra este link:\n\n${link}\n\nSe você não pediu o cadastro, ignore esta mensagem; nenhuma senha será ativada sem a confirmação. O link expira em 24 horas.`
+      : `Para redefinir sua senha, abra este link:\n\n${link}\n\nO link expira em 1 hora.`;
     await sender({ to: email, subject, text });
   } catch {
     console.warn('[security] auth_email_delivery_failed', {
@@ -121,7 +120,7 @@ export async function resendVerificationEmail(
   });
 
   if (issued) {
-    await deliverTokenEmail(
+    void deliverTokenEmail(
       user.id,
       issued.email,
       issued.token,
@@ -169,7 +168,7 @@ export async function requestPasswordReset(
   });
 
   if (issued) {
-    await deliverTokenEmail(
+    void deliverTokenEmail(
       user.id,
       issued.email,
       issued.token,
@@ -179,7 +178,8 @@ export async function requestPasswordReset(
   }
 }
 
-export async function verifyEmailToken(token: string) {
+export async function verifyEmailToken(token: string, newPassword: string) {
+  assertValidNewPassword(newPassword);
   const tokenHash = hashAuthEmailToken(token);
   const now = new Date();
   const stored = await prisma.authEmailToken.findUnique({
@@ -195,6 +195,7 @@ export async function verifyEmailToken(token: string) {
     throw badRequest(INVALID_EMAIL_TOKEN_MESSAGE);
   }
 
+  const passwordHash = await hashPassword(newPassword);
   const recoveryCode = generateRecoveryCode();
   const recoveryCodeHash = hashRecoveryCode(recoveryCode);
   const verifiedAt = new Date();
@@ -216,6 +217,7 @@ export async function verifyEmailToken(token: string) {
         emailVerificationPending: true,
       },
       data: {
+        passwordHash,
         emailVerificationPending: false,
         recoveryCodeHash,
         recoveryCodeCreatedAt: verifiedAt,
@@ -229,6 +231,7 @@ export async function verifyEmailToken(token: string) {
   return {
     user: {
       ...stored.user,
+      passwordHash,
       emailVerificationPending: false,
       recoveryCodeHash,
       recoveryCodeCreatedAt: verifiedAt,
