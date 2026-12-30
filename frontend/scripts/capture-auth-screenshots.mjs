@@ -12,7 +12,13 @@ const viewports = [
 ];
 const pages = [
   { path: '/login', heading: 'Entrar', name: 'login' },
-  { path: '/register', heading: 'Criar conta', name: 'register' },
+  {
+    path: '/register',
+    heading: 'Criar conta',
+    name: 'register',
+    emailAuthEnabled: false,
+  },
+  { path: '/register', heading: 'Criar conta', name: 'register-email' },
   {
     path: '/recuperar-senha',
     heading: 'Código de recuperação',
@@ -35,6 +41,14 @@ const pages = [
   },
   { path: '/perfil', heading: 'Perfil', name: 'profile-password-change' },
 ];
+
+// O CardTitle do shadcn é um div, sem papel de heading.
+function title(page, text) {
+  return page
+    .locator('h1, [data-slot="card-title"]')
+    .filter({ hasText: text })
+    .first();
+}
 
 async function waitForPreview() {
   for (let attempt = 0; attempt < 40; attempt++) {
@@ -104,10 +118,11 @@ async function capture(browser, viewport, pageSpec) {
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
   const authenticated = pageSpec.path === '/perfil';
-  await stubAuthApi(page, { emailAuthEnabled: true, authenticated });
+  const { emailAuthEnabled = true } = pageSpec;
+  await stubAuthApi(page, { emailAuthEnabled, authenticated });
 
   await page.goto(`${origin}${pageSpec.path}`, { waitUntil: 'networkidle' });
-  await page.getByRole('heading', { name: pageSpec.heading }).first().waitFor();
+  await title(page, pageSpec.heading).waitFor();
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
@@ -129,9 +144,9 @@ async function checkEmailScreensHidden(browser) {
     await page.goto(`${origin}/esqueci-senha`);
     await page.waitForURL(`${origin}/login`);
     await page.goto(`${origin}/register`);
-    await page.waitForURL(`${origin}/login`);
+    await page.locator('#register-password').waitFor();
     await page.goto(`${origin}/recuperar-senha`);
-    await page.getByRole('heading', { name: 'Código de recuperação' }).waitFor();
+    await title(page, 'Código de recuperação').waitFor();
   } finally {
     await context.close();
   }

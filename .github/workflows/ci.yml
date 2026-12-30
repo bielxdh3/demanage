@@ -183,7 +183,7 @@ jobs:
       - name: Install Chromium for auth screen captures
         run: pnpm exec playwright install --with-deps chromium
       - name: Capture auth screens at 1280px and 375px
-        run: node ../scripts/capture-auth-screenshots.mjs
+        run: node scripts/capture-auth-screenshots.mjs
       - name: Upload auth screen captures
         if: always()
         uses: actions/upload-artifact@v4

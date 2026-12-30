@@ -31,7 +31,9 @@ import {
   parseOptionalCurrentPassword,
   parseRecoverPassword,
   parseRegister,
+  parseRegisterPassword,
   recoverPasswordWithSession,
+  registerPendingUser,
   registerUser,
   rotateRecoveryCode,
 } from '@/services/auth';
@@ -108,8 +110,19 @@ authRoutes.post('/auth/trusted-device/login', async (req, res) => {
 });
 
 authRoutes.post('/auth/register', async (req, res) => {
-  const input = parseRegister(bodyOf(req));
-  const registration = await registerUser(input);
+  const body = bodyOf(req);
+  const input = parseRegister(body);
+  if (!isAuthEmailEnabled()) {
+    const { user, recoveryCode } = await registerUser(
+      input,
+      parseRegisterPassword(body),
+    );
+    setAuthCookie(res, signAuthToken(user.id, user.sessionVersion), req);
+    res.status(201).json({ user: toPublicUser(user, null), recoveryCode });
+    return;
+  }
+
+  const registration = await registerPendingUser(input);
   if (registration) {
     void sendVerificationEmail(
       registration.user.id,

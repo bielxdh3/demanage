@@ -132,10 +132,11 @@ test('email auth stays hidden without SMTP and reset requests stay generic', asy
         '/auth/register',
         json(JSON.stringify({ name: 'Pessoa', email: 'new@example.invalid' })),
       );
-      assert.equal(registration.status, 503);
+      // Sem SMTP o cadastro é o direto, que exige senha válida.
+      assert.equal(registration.status, 400);
       assert.equal(
         (await registration.json() as { error: string }).error,
-        'Cadastro por e-mail indisponível',
+        'Campos obrigatórios: name, email, password',
       );
     });
   } finally {
@@ -226,6 +227,12 @@ test('body parser failures are 4xx and missing or non-string fields are 400', as
       json(JSON.stringify({ name: 'A', email: 'nao-e-um-email' })),
     );
     assert.equal(register.status, 400);
+
+    const shortPassword = await request(
+      '/auth/register',
+      json(JSON.stringify({ name: 'A', email: 'a@b.c', password: 'curta' })),
+    );
+    assert.equal(shortPassword.status, 400);
   });
 });
 

@@ -1,9 +1,9 @@
 import type { Prisma } from '@/generated/prisma/client';
 import {
   badRequest,
+  conflict,
   forbidden,
   isUniqueViolation,
-  serviceUnavailable,
   unauthorized,
 } from '@/http/errors';
 import { parseAbnt2Text, sanitizeAbnt2 } from '@/lib/abnt2';
@@ -16,11 +16,11 @@ import {
   hashRecoveryCode,
   verifyRecoveryCode,
 } from '@/lib/recovery-code';
-import { isAuthEmailEnabled } from '@/lib/smtp-mailer';
 import { withUserWriteLockTransaction } from '@/lib/user-write-transaction';
 
 const ABNT2_PASSWORD_MESSAGE =
   'Use apenas caracteres do teclado ABNT2 na senha';
+const EMAIL_TAKEN_MESSAGE = 'E-mail já cadastrado';
 const INVALID_RECOVERY_MESSAGE = 'E-mail ou código de recuperação inválidos';
 // bcrypt cost 10, generated once offline. No request ever hashes a dummy
 // password at runtime; missing and existing accounts both compare one hash.
@@ -76,11 +76,59 @@ export function parseRegister(body: Record<string, unknown>): RegisterInput {
   return { name, email };
 }
 
-export async function registerUser(input: RegisterInput) {
-  if (!isAuthEmailEnabled()) {
-    throw serviceUnavailable('Cadastro por e-mail indisponível');
+/** Senha do cadastro direto (sem SMTP). */
+export function parseRegisterPassword(body: Record<string, unknown>) {
+  const password = body.password;
+  // codeql[js/user-controlled-bypass] -- This validates required fields on intentionally public registration; it grants no existing-user permission.
+  if (typeof password !== 'string' || !password) {
+    throw badRequest('Campos obrigatórios: name, email, password');
+  }
+  assertValidNewPassword(password);
+  return password;
+}
+
+/** Cadastro direto, usado quando não há SMTP para confirmar o e-mail. */
+export async function registerUser(input: RegisterInput, password: string) {
+  const existing = await prisma.user.findUnique({
+    where: { email: input.email },
+    select: { id: true, emailVerificationPending: true },
+  });
+  if (existing && !existing.emailVerificationPending) {
+    throw conflict(EMAIL_TAKEN_MESSAGE);
   }
 
+  const recoveryCode = generateRecoveryCode();
+  const data = {
+    name: input.name,
+    passwordHash: await hashPassword(password),
+    recoveryCodeHash: hashRecoveryCode(recoveryCode),
+    recoveryCodeCreatedAt: new Date(),
+    emailVerificationPending: false,
+  };
+  try {
+    const user = await prisma.$transaction(async (tx) => {
+      if (!existing) {
+        return tx.user.create({ data: { ...data, email: input.email } });
+      }
+      // Pendente de quando havia SMTP: ninguém mais consegue confirmar.
+      const { count } = await tx.user.updateMany({
+        where: { id: existing.id, emailVerificationPending: true },
+        data,
+      });
+      if (count !== 1) throw conflict(EMAIL_TAKEN_MESSAGE);
+      await tx.authEmailToken.deleteMany({ where: { userId: existing.id } });
+      return tx.user.findUniqueOrThrow({ where: { id: existing.id } });
+    });
+    return { user, recoveryCode };
+  } catch (error) {
+    // Cadastro concorrente com o mesmo e-mail passa pelo pré-check acima.
+    if (isUniqueViolation(error)) throw conflict(EMAIL_TAKEN_MESSAGE);
+    throw error;
+  }
+}
+
+/** Cadastro com SMTP: a conta só vale depois da confirmação por e-mail. */
+export async function registerPendingUser(input: RegisterInput) {
   const existing = await prisma.user.findUnique({
     where: { email: input.email },
     select: { id: true, emailVerificationPending: true },

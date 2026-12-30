@@ -54,10 +54,12 @@ type AuthState = {
     deviceId: string,
     currentPassword: string,
   ) => Promise<void>;
+  /** Without SMTP the account is created and signed in; with it, only a link is sent. */
   register: (
     name: string,
     email: string,
-  ) => Promise<RegisterResult>;
+    password?: string,
+  ) => Promise<RegisterResult | RecoveryResult>;
   verifyEmail: (token: string, newPassword: string) => Promise<AuthUser>;
   resendVerificationEmail: (email: string) => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
@@ -258,11 +260,18 @@ export const useAuthStore = create<AuthState>((set, get) => {
       });
     },
 
-    register: async (name, email) => {
-      const { data } = await api.post<RegisterResult>('/auth/register', {
-        name,
-        email,
-      });
+    register: async (name, email, password) => {
+      ++meRequestVersion;
+      const { data } = await api.post<RegisterResult | RecoveryResult>(
+        '/auth/register',
+        { name, email, password },
+      );
+      if ('recoveryCode' in data) {
+        ++meRequestVersion;
+        setLocalLogoutPending(false);
+        setSessionUser(data.user, true, data.recoveryCode);
+        publishAuthSessionChange();
+      }
       return data;
     },
     verifyEmail: async (token, newPassword) => {
