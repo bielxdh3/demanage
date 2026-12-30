@@ -85,8 +85,8 @@
       "ip-address": "10.7.4",
       "js-yaml": "4.3.2",
       "koa": "3.3.1",
-      "minimatch@10": "11.0.13",
-      "minimatch@11": "11.0.13",
+      "minimatch@10": "11.0.25",
+      "minimatch@11": "11.0.25",
       "mysql2": "3.25.0",
       "qs": "6.16.1",
       "semver@7": "7.8.6"
