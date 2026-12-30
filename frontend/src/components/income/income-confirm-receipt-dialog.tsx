@@ -42,9 +42,8 @@ function ConfirmReceiptForm({
       <DialogHeader>
         <DialogTitle>Confirmar recebimento</DialogTitle>
         <DialogDescription>
-          Confirme que {formatCurrency(income.amount)} realmente entrou e
-          informe o dia em que recebeu. Previsões não entram no saldo
-          automaticamente.
+          Confirme que {formatCurrency(income.amount)} entrou e informe o dia em
+          que recebeu.
         </DialogDescription>
       </DialogHeader>
       <form
@@ -68,8 +67,7 @@ function ConfirmReceiptForm({
           {income.date ? (
             <p className='text-xs text-muted-foreground'>
               Data prevista no lançamento:{' '}
-              {income.date.split('-').reverse().join('/')}. Escolha a data real,
-              mesmo que seja anterior a hoje.
+              {income.date.split('-').reverse().join('/')}
             </p>
           ) : null}
           {!valid ? (

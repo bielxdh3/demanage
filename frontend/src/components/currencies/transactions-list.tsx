@@ -58,10 +58,7 @@ export function TransactionsList({
   }
 
   return (
-    <SectionPanel
-      title={`Movimentações ${asset}`}
-      description='Compras e vendas ficam vinculadas ao financeiro; ajustes manuais não criam caixa.'
-    >
+    <SectionPanel title={`Movimentações ${asset}`}>
       {query.isLoading ? (
         <Spinner className='size-4' />
       ) : query.isError ? (

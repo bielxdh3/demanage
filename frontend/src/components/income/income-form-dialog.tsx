@@ -9,7 +9,6 @@ import { DatePicker } from '@/components/ui/date-picker';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -53,10 +52,6 @@ function IncomeOneOffDate({ f }: { f: IncomeFormApi }) {
         ariaDescribedBy={props['aria-describedby']}
       />
       <FieldError error={f.error} fieldId={DATE_ID} errorId={ERROR_ID} />
-      <p className='text-xs text-muted-foreground'>
-        Depois que o valor entrar, confirme &quot;Já recebi&quot; para
-        incluí-lo no histórico.
-      </p>
     </div>
   );
 }
@@ -77,9 +72,6 @@ function IncomeFormBody({
     <>
       <DialogHeader>
         <DialogTitle>{income ? 'Editar entrada' : 'Nova entrada'}</DialogTitle>
-        <DialogDescription>
-          Cadastre fontes de renda mensais, semanais ou únicas.
-        </DialogDescription>
       </DialogHeader>
 
       <form
@@ -155,7 +147,6 @@ function IncomeFormBody({
             errorId={ERROR_ID}
             heading='Quando recebe'
             firstLabel='Primeiro recebimento'
-            frequency={form.frequency}
             values={{
               day: form.receiveDay,
               month: form.receiveMonth,

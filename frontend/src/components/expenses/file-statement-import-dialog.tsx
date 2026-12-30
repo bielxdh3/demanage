@@ -5,18 +5,14 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Check,
-  CircleHelp,
-  FileUp,
   LoaderCircle,
   RefreshCw,
-  ShieldCheck,
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -763,7 +759,7 @@ export function FileStatementImportDialog({
 
   const loadMessage = dataLoadFailed
     ? 'Não foi possível carregar os lançamentos existentes. Atualize a página para conciliar com segurança.'
-    : 'Carregando seus lançamentos para identificar possíveis duplicidades…';
+    : '';
 
   return (
     <Dialog
@@ -779,14 +775,7 @@ export function FileStatementImportDialog({
       >
         <div className='flex min-h-0 w-full flex-1 flex-col'>
           <DialogHeader className='shrink-0 border-b border-border/70 px-4 py-5 pr-14 sm:px-6'>
-            <div className='mb-2 flex items-center gap-2 text-neon-amber'>
-              <FileUp className='size-4' aria-hidden='true' />
-              <span className='text-xs font-semibold uppercase tracking-[0.16em]'>Importação gratuita</span>
-            </div>
             <DialogTitle className='text-xl sm:text-2xl'>Importar extrato ou fatura</DialogTitle>
-            <DialogDescription>
-              O arquivo é lido no navegador e não é enviado. Revise cada linha e escolha o que deve entrar no deManage.
-            </DialogDescription>
           </DialogHeader>
 
           <div className='min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5'>
@@ -879,14 +868,8 @@ export function FileStatementImportDialog({
                       <SelectItem value='negative'>Valor negativo</SelectItem>
                     </SelectContent>
                   </Select>
-                  <p className='text-xs leading-relaxed text-muted-foreground'>Se o arquivo não indicar crédito ou débito, o sinal define compra ou crédito. Confira estornos antes de aplicar.</p>
                 </div>
-              ) : (
-                <div className='flex items-start gap-2 rounded-2xl bg-background/70 p-3 text-xs text-muted-foreground'>
-                  <ShieldCheck className='mt-0.5 size-4 shrink-0 text-neon-green' aria-hidden='true' />
-                  <span>O arquivo permanece no navegador. Só as movimentações escolhidas são enviadas.</span>
-                </div>
-              )}
+              ) : null}
 
               <div className='space-y-2'>
                 <Label htmlFor='statement-file'>Arquivo OFX ou CSV</Label>
@@ -902,13 +885,6 @@ export function FileStatementImportDialog({
                 />
                 <p id='statement-file-hint' className='text-xs text-muted-foreground'>Até 5 MB e 2.000 movimentações por arquivo.</p>
               </div>
-
-              {kind === 'card' ? (
-                <div className='flex items-start gap-2 rounded-2xl bg-neon-amber/5 p-3 text-xs text-muted-foreground sm:col-span-2 lg:col-span-4'>
-                  <CircleHelp className='mt-0.5 size-4 shrink-0 text-neon-amber' aria-hidden='true' />
-                  <span>Compras viram despesas no cartão. Créditos e estornos da fatura ficam para revisão manual, sem alterar o saldo da conta.</span>
-                </div>
-              ) : null}
             </div>
 
             {dataLoadFailed || !canReadFile ? (
@@ -941,10 +917,9 @@ export function FileStatementImportDialog({
 
             {fileName ? (
               <div className='flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-background/70 px-4 py-3'>
-                <div className='min-w-0'>
-                  <p className='truncate text-sm font-medium text-foreground'>{fileName}</p>
-                  <p className='text-xs text-muted-foreground'>Arquivo lido no navegador · {reviewRows.length} movimentações válidas</p>
-                </div>
+                <p className='min-w-0 truncate text-sm font-medium text-foreground'>
+                  {fileName}
+                </p>
                 <div className='flex flex-wrap gap-2 text-xs'>
                   <span className='rounded-full bg-neon-green/10 px-2.5 py-1 text-neon-green'>{importableRows.length} para importar</span>
                   <span className='rounded-full bg-neon-amber/10 px-2.5 py-1 text-neon-amber'>{rowsToReconcile.length} para conciliar</span>
@@ -973,10 +948,7 @@ export function FileStatementImportDialog({
             {reviewRows.length > 0 ? (
               <div className='space-y-3'>
                 <div className='flex flex-wrap items-end justify-between gap-2'>
-                  <div>
-                    <h3 className='text-sm font-semibold text-foreground'>Conferir e conciliar</h3>
-                    <p className='max-w-3xl text-xs leading-relaxed text-muted-foreground'>As sugestões usam valor, data e descrição. Ao conciliar, o lançamento existente é mantido e pagamentos ou recebimentos pendentes são registrados; só as linhas marcadas para importar criam novos lançamentos.</p>
-                  </div>
+                  <h3 className='text-sm font-semibold text-foreground'>Conferir e conciliar</h3>
                   <p className='text-xs text-muted-foreground' role='status' aria-live='polite'>
                     {finishedRows.length} de {reviewRows.length} concluídas · mostrando {visibleRows.length} linhas
                   </p>

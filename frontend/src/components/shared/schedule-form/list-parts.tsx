@@ -118,13 +118,11 @@ export function ListEmpty({
   iconClassName,
   iconBoxClassName,
   title,
-  description,
 }: {
   icon: ComponentType<{ className?: string }>;
   iconClassName: string;
   iconBoxClassName: string;
   title: string;
-  description: string;
 }) {
   return (
     <div className={cn(STATE_BOX, 'h-40 flex-col gap-2 text-center')}>
@@ -137,7 +135,6 @@ export function ListEmpty({
         <Icon className={cn('size-6', iconClassName)} />
       </div>
       <p className='font-medium'>{title}</p>
-      <p className='text-sm text-muted-foreground'>{description}</p>
     </div>
   );
 }

@@ -88,12 +88,7 @@ export function ProfileInfoForm({ user }: ProfileInfoFormProps) {
       onSubmit={(event) => void handleSave(event)}
       className='space-y-5 rounded-2xl border border-border bg-card/30 p-4 sm:p-6'
     >
-      <div>
-        <h2 className='text-lg font-medium'>Informações gerais</h2>
-        <p className='text-sm text-muted-foreground'>
-          Esses dados alimentam o dashboard e os cálculos do mês.
-        </p>
-      </div>
+      <h2 className='text-lg font-medium'>Informações gerais</h2>
 
       <div className='grid gap-4 sm:grid-cols-2'>
         <div className='space-y-2'>
@@ -131,9 +126,6 @@ export function ProfileInfoForm({ user }: ProfileInfoFormProps) {
             placeholder='05'
             className='rounded-lg'
           />
-          <p className='text-xs text-muted-foreground'>
-            Dia do mês em que o salário entra no saldo.
-          </p>
         </div>
       </div>
 

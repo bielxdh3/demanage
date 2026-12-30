@@ -11,11 +11,7 @@ export function IncomeSummaryHero({
   filteredTotal: number;
 }) {
   return (
-    <PageHero
-      eyebrow='Receitas'
-      title={`${count} entrada${count === 1 ? '' : 's'}`}
-      description='O salário segue a agenda configurada; entradas avulsas só entram no histórico após confirmar o recebimento.'
-    >
+    <PageHero title={`${count} entrada${count === 1 ? '' : 's'}`}>
       <SummaryTiles
         total={total}
         filteredTotal={filteredTotal}

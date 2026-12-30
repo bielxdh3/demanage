@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -36,9 +35,6 @@ export function CustomTagFormDialog({
       <DialogContent className='rounded-xl sm:max-w-sm'>
         <DialogHeader>
           <DialogTitle>Novo tipo</DialogTitle>
-          <DialogDescription>
-            Crie uma tag personalizada e escolha a cor.
-          </DialogDescription>
         </DialogHeader>
 
         {/* Radix desmonta o conteúdo ao fechar: cada abertura começa vazia. */}
@@ -141,7 +137,7 @@ function CustomTagForm({ scope, onCreated, onDone }: CustomTagFormProps) {
             color,
           }}
         >
-          {name.trim() || 'Prévia'}
+          {name.trim() || '—'}
         </p>
       </div>
 

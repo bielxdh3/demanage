@@ -10,7 +10,6 @@ import { useSavePatrimonySettings } from '@/hooks/use-patrimony';
 import { getApiErrorMessage } from '@/lib/api-error';
 import { todayKey } from '@/lib/dates';
 import { normalizePtBrDecimal, toPtBrDecimalInput } from '@/lib/decimal-input';
-import { formatCurrency } from '@/lib/format';
 import type { PatrimonySettings } from '@/types/patrimony';
 
 type PatrimonyBaseFormProps = {
@@ -67,7 +66,6 @@ export function PatrimonyBaseForm({
   return (
     <SectionPanel
       title={settings ? 'Editar base patrimonial' : 'Configuração inicial'}
-      description={`Sugestão do Dashboard atual: ${formatCurrency(suggestedBalance)}. Você pode corrigir esse valor antes de salvar.`}
     >
       <form onSubmit={(event) => void submit(event)} className='grid gap-4 sm:grid-cols-2'>
         <div className='space-y-2'>

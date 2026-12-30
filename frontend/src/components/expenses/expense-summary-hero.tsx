@@ -11,11 +11,7 @@ export function ExpenseSummaryHero({
   filteredTotal: number;
 }) {
   return (
-    <PageHero
-      eyebrow='Recorrências'
-      title={`${count} despesa${count === 1 ? '' : 's'}`}
-      description='O saldo conta o pagamento antecipado na hora ou desconta automaticamente no dia configurado.'
-    >
+    <PageHero title={`${count} despesa${count === 1 ? '' : 's'}`}>
       <SummaryTiles
         total={total}
         filteredTotal={filteredTotal}

@@ -67,6 +67,7 @@ export function PiggyPage() {
   const banks = bankData ?? NO_BANKS;
   const hasBanksData = bankData !== undefined;
   const loadFailed = isError && !hasBanksData;
+  const hasBanks = hasBanksData && !loadFailed;
   const archiveBank = useArchivePiggyBank();
   const deleteBank = useDeletePiggyBank();
   const [formOpen, setFormOpen] = useState(false);
@@ -132,7 +133,6 @@ export function PiggyPage() {
       <title>Cofrinho | deManage</title>
       <PageHeader
         title='Cofrinho'
-        description='Reservas internas do patrimônio. Meta, data e rendimento são opcionais.'
         actions={
           <Button onClick={openCreate} disabled={!hasBanksData} className='rounded-lg'>
             <Plus data-icon='inline-start' />
@@ -142,20 +142,16 @@ export function PiggyPage() {
       />
 
       <PageHero
-        eyebrow='Reservas'
         title={
-          hasBanksData
+          hasBanks
             ? `${banks.length} cofre${banks.length === 1 ? '' : 's'}`
-            : isPending
-              ? 'Carregando cofres…'
-              : 'Cofres indisponíveis'
+            : undefined
         }
-        description='Guardar normalmente transfere valor do saldo para o Cofrinho; você também pode guardar sem descontar do saldo. Se houver rendimento, o CDI é capitalizado diariamente.'
       >
         <div className='min-w-0 rounded-xl border border-border bg-black/25 p-4'>
           <p className='text-xs text-muted-foreground'>Total nos cofres</p>
           <p className='mt-2 text-2xl font-semibold tabular-nums text-violet-300'>
-            {hasBanksData ? formatCurrency(totalBalance) : '—'}
+            {hasBanks ? formatCurrency(totalBalance) : '—'}
           </p>
         </div>
       </PageHero>
@@ -197,9 +193,6 @@ export function PiggyPage() {
               <PiggyIcon className='size-6 text-violet-300' />
             </div>
             <p className='font-medium'>Nenhum cofre ainda</p>
-            <p className='text-sm text-muted-foreground'>
-              Crie uma reserva com ou sem meta. Você decide se ela rende CDI.
-            </p>
             <Button onClick={openCreate}>Criar cofre</Button>
           </div>
         </SectionPanel>

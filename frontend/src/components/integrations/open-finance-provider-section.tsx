@@ -11,7 +11,6 @@ import {
   formatProviderCurrency,
   getNextProviderActionKey,
   getProviderRowView,
-  summarizeProviderRows,
 } from '@/lib/open-finance-provider-view';
 import { invalidateDomain, queryKeys } from '@/lib/query-keys';
 
@@ -164,7 +163,6 @@ export function OpenFinanceProviderSection() {
 
   if (!available) return null;
 
-  const summary = preview ? summarizeProviderRows(preview.transactions) : null;
   const failedRow = preview?.transactions.find(
     (row) => row.providerImportKey === error?.key,
   )?.providerImportKey;
@@ -174,16 +172,9 @@ export function OpenFinanceProviderSection() {
       aria-labelledby='open-finance-provider-title'
       className='space-y-4 rounded-2xl border border-border bg-card/30 p-4 sm:p-6'
     >
-      <div className='space-y-2'>
-        <h2 id='open-finance-provider-title' className='text-lg font-medium'>
-          Banco conectado (Meu Pluggy)
-        </h2>
-        <p className='max-w-3xl text-sm text-muted-foreground'>
-          Somente leitura do banco. Nada entra em Despesas ou Entradas sem a sua
-          confirmação, linha por linha. Não importe transferências entre suas
-          próprias contas nem salário que já está cadastrado.
-        </p>
-      </div>
+      <h2 id='open-finance-provider-title' className='text-lg font-medium'>
+        Banco conectado (Meu Pluggy)
+      </h2>
 
       <Button
         ref={reviewButtonRef}
@@ -213,15 +204,8 @@ export function OpenFinanceProviderSection() {
         ) : null}
       </p>
 
-      {preview && !preview.consentExpired && summary ? (
+      {preview && !preview.consentExpired ? (
         <>
-          <p className='text-sm text-muted-foreground'>
-            Última consulta:{' '}
-            {new Date(preview.syncedAt).toLocaleString('pt-BR')}.{' '}
-            {summary.actionable} para revisar, {summary.imported} já importadas,{' '}
-            {summary.held} retidas.
-          </p>
-
           <ul aria-label='Contas conectadas' className='space-y-3'>
             {preview.accounts.map((account) => (
               <li
@@ -233,10 +217,6 @@ export function OpenFinanceProviderSection() {
                     {account.name ?? 'Conta'}
                   </p>
                   <p className='text-base text-muted-foreground sm:text-sm'>
-                    {account.type === 'CREDIT'
-                      ? 'Saldo do cartão informado pelo banco'
-                      : 'Saldo informado pelo banco'}
-                    :{' '}
                     {account.balance === null
                       ? '—'
                       : formatProviderCurrency(

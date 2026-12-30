@@ -48,15 +48,11 @@ export function PiggyMoneyDialog({
           <DialogTitle>
             {isDeposit ? 'Guardar no cofre' : 'Sacar do cofre'}
           </DialogTitle>
-          <DialogDescription>
-            {isDeposit
-              ? piggyHasGoal(bank?.goalAmount)
-                ? `Restam ${formatCurrency(bank?.remaining ?? 0)} para a meta. O valor será descontado do saldo do mês, a menos que você escolha não descontar.`
-                : 'O valor será descontado do saldo do mês, a menos que você escolha não descontar.'
-              : bank?.isEmergency
-                ? 'Atenção: cofre de emergência. Saques voltam ao saldo; correções removem sem creditar.'
-                : 'Sacar devolve o valor ao saldo. Excluir saldo incorreto remove apenas do cofrinho.'}
-          </DialogDescription>
+          {!isDeposit && bank?.isEmergency ? (
+            <DialogDescription className='text-amber-400'>
+              Atenção: cofre de emergência.
+            </DialogDescription>
+          ) : null}
         </DialogHeader>
         {/* Content unmounts when closed; the key resets state per bank/mode. */}
         <PiggyMoneyForm
@@ -163,10 +159,6 @@ function PiggyMoneyForm({
             Meta por mês para bater o objetivo:{' '}
             {formatCurrency(monthlyHint.monthly)}
           </p>
-          <p className='mt-1 text-xs text-violet-200/80'>
-            Ainda faltam {formatCurrency(monthlyHint.remaining)}. Você
-            escolhe o valor que deseja guardar.
-          </p>
         </div>
       ) : null}
 
@@ -189,7 +181,6 @@ function PiggyMoneyForm({
               onCheckedChange={(checked) =>
                 setSkipBalanceDeduction(checked === true)
               }
-              aria-describedby='piggy-skip-balance-deduction-description'
             />
             <div className='space-y-1'>
               <Label
@@ -198,14 +189,6 @@ function PiggyMoneyForm({
               >
                 Não descontar este valor do meu saldo
               </Label>
-              <p
-                id='piggy-skip-balance-deduction-description'
-                className='text-xs text-muted-foreground'
-              >
-                Marcando esta opção, o cofrinho recebe o valor sem criar uma
-                despesa no mês atual. Saques normais devolvem ao saldo; para
-                desfazer um depósito errado, use “Excluir saldo incorreto”.
-              </p>
             </div>
           </div>
         </div>
@@ -220,8 +203,7 @@ function PiggyMoneyForm({
             <div role='alert' className='rounded-lg border border-neon-green/40 bg-neon-green/10 p-3 text-sm'>
               <p className='font-semibold text-neon-green'>Confirmar correção de saldo</p>
               <p className='mt-1 text-muted-foreground'>
-                O valor será retirado do cofrinho. Para manter seu saldo correto,
-                informe se o depósito original foi descontado. A correção ficará no histórico.
+                Informe se o depósito original foi descontado.
               </p>
               <fieldset className='mt-3 space-y-2'>
                 <legend className='font-medium'>Como o dinheiro entrou no cofrinho?</legend>
@@ -234,12 +216,7 @@ function PiggyMoneyForm({
                     onChange={() => setCorrectionOrigin('not_debited')}
                     className='mt-1 accent-green-500'
                   />
-                  <span>
-                    <span className='font-medium'>Sem descontar do saldo</span>
-                    <span className='block text-xs text-muted-foreground'>
-                      Apaga o valor incorreto do cofrinho sem aumentar nem reduzir seu saldo.
-                    </span>
-                  </span>
+                  <span className='font-medium'>Sem descontar do saldo</span>
                 </label>
                 <label className='flex cursor-pointer items-start gap-2 rounded-lg border border-border px-3 py-2'>
                   <input
@@ -250,17 +227,10 @@ function PiggyMoneyForm({
                     onChange={() => setCorrectionOrigin('debited')}
                     className='mt-1 accent-green-500'
                   />
-                  <span>
-                    <span className='font-medium'>O depósito descontou do meu saldo</span>
-                    <span className='block text-xs text-muted-foreground'>
-                      Desfaz o desconto antigo junto com o depósito, sem criar dinheiro extra.
-                    </span>
-                  </span>
+                  <span className='font-medium'>O depósito descontou do meu saldo</span>
                 </label>
               </fieldset>
-              <p className='mt-2 text-xs text-muted-foreground'>
-                Se o erro era só o número exibido no Dashboard, não exclua um depósito válido.
-              </p>
+
               {bank.yieldEnabled && bank.cdiPercent > 0 ? (
                 <p className='mt-2 text-muted-foreground'>
                   Cofrinhos com CDI exigem revisão dos juros antes de desfazer depósitos.

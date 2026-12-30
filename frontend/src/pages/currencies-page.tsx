@@ -40,10 +40,7 @@ export function CurrenciesPage() {
   return (
     <div className='space-y-6'>
       <title>Moedas | deManage</title>
-      <PageHeader
-        title='Moedas'
-        description='BTC e dólar como patrimônio: posição, preço médio, taxas e resultado contábil.'
-      />
+      <PageHeader title='Moedas' />
 
       {isLoading ? (
         <div className='flex h-48 items-center justify-center' role='status' aria-label='Carregando moedas'>

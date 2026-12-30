@@ -27,12 +27,7 @@ export function YieldField({
           onCheckedChange={(checked) => onEnabledChange(checked === true)}
           className='mt-0.5'
         />
-        <span className='flex flex-col gap-1'>
-          <span>Este Cofrinho rende?</span>
-          <span className='text-xs text-muted-foreground'>
-            O rendimento é calculado diariamente e capitalizado no saldo.
-          </span>
-        </span>
+        <span>Este Cofrinho rende?</span>
       </label>
       {enabled ? (
         <div className='mt-3 flex flex-col gap-2 pl-6'>
@@ -44,9 +39,6 @@ export function YieldField({
             onChange={(event) => onCdiPercentChange(event.target.value)}
             placeholder='100'
           />
-          <p className='text-xs text-muted-foreground'>
-            Ex.: 100 = 100% do CDI; 120 = 120% do CDI. Sem desconto de IR.
-          </p>
         </div>
       ) : null}
     </div>

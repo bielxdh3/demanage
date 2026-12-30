@@ -71,7 +71,6 @@ export function IncomePage() {
       <title>Entradas | deManage</title>
       <PageHeader
         title='Entradas'
-        description='Salário, freelances e outras fontes de renda.'
         actions={
           <Button onClick={() => openForm(null)} className='rounded-lg'>
             <Plus className='size-4' />
@@ -112,7 +111,6 @@ export function IncomePage() {
             iconClassName='text-neon-green'
             iconBoxClassName='bg-neon-green/10'
             title='Nenhuma entrada encontrada'
-            description='Ajuste o filtro ou cadastre uma nova fonte de renda.'
           />
         ) : (
           <>

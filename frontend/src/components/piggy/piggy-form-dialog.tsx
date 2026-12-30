@@ -10,7 +10,6 @@ import { DatePicker } from '@/components/ui/date-picker';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -49,10 +48,6 @@ export function PiggyFormDialog({
       <DialogContent className='max-h-[min(90dvh,760px)] overflow-y-auto rounded-xl sm:max-w-md'>
         <DialogHeader>
           <DialogTitle>{bank ? 'Editar cofre' : 'Novo cofre'}</DialogTitle>
-          <DialogDescription>
-            Meta e data são opcionais. O rendimento também é opcional e usa o
-            CDI bruto diário informado pelo Banco Central.
-          </DialogDescription>
         </DialogHeader>
         {/* Content unmounts when closed, so every open starts from the bank. */}
         <PiggyForm

@@ -55,18 +55,14 @@ export function VirkiLinkSection({
     <section className='space-y-4 rounded-2xl border border-border bg-card/30 p-4 sm:p-6'>
       <div>
         <h2 className='text-lg font-medium'>Conta {name}</h2>
-        <p className='mt-1 text-sm text-muted-foreground'>
-          {linked
-            ? `Sua conta ${name} está vinculada a este perfil.`
-            : `Confirme sua senha atual antes de vincular uma conta ${name}.`}
-        </p>
+        {linked ? (
+          <p className='mt-1 text-sm text-muted-foreground'>
+            Sua conta {name} está vinculada a este perfil.
+          </p>
+        ) : null}
       </div>
 
-      {linked ? (
-        <p role='status' className='text-sm text-emerald-400'>
-          Vínculo ativo
-        </p>
-      ) : (
+      {linked ? null : (
         <form onSubmit={(event) => void handleLink(event)} className='space-y-3'>
           {error ? (
             <p role='alert' className='text-sm text-destructive'>

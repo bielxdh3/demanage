@@ -30,16 +30,9 @@ export function MonthCompareBarChart({
         <div className='flex size-12 items-center justify-center rounded-2xl bg-neon-green/10'>
           <CalendarClock className='size-6 text-neon-green' />
         </div>
-        <div className='space-y-1'>
-          <p className='font-medium'>
-            Ainda não há pagamentos ou recebimentos anteriores
-          </p>
-          <p className='text-sm text-muted-foreground'>
-            A comparação aparece quando houver movimentações registradas em um
-            mês anterior. Este mês: {formatCurrencyCompact(currentIncome)}{' '}
-            recebidos · {formatCurrencyCompact(currentExpense)} pagos.
-          </p>
-        </div>
+        <p className='font-medium'>
+          Ainda não há pagamentos ou recebimentos anteriores
+        </p>
       </div>
     );
   }

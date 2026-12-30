@@ -231,25 +231,20 @@ export function OpenFinanceSection() {
       className='space-y-5 rounded-2xl border border-border bg-card/30 p-4 sm:p-6'
     >
       <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
-        <div className='space-y-2'>
-          <h2 id='open-finance-title' className='text-lg font-medium'>
-            Pluggy local (demonstração)
-          </h2>
-          <p className='max-w-3xl text-sm text-muted-foreground'>
-            Use apenas chaves fictícias começando com <code>fake_</code>. Esta tela usa dados sintéticos,
-            não acessa a Pluggy e não altera Despesas, Entradas ou Patrimônio.
-          </p>
-        </div>
+        <h2 id='open-finance-title' className='text-lg font-medium'>
+          Pluggy local (demonstração)
+        </h2>
         <span className='w-fit rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground'>
           Somente local
         </span>
       </div>
 
       {loading ? (
-        <p role='status' className='flex items-center gap-2 text-sm text-muted-foreground'>
-          <Spinner aria-label='Carregando demonstração local' />
-          Carregando demonstração local…
-        </p>
+        <Spinner
+          role='status'
+          aria-label='Carregando demonstração local'
+          className='size-5'
+        />
       ) : loadError ? (
         <div className='space-y-3'>
           <p role='alert' className='text-sm text-destructive'>{loadError}</p>
@@ -270,9 +265,6 @@ export function OpenFinanceSection() {
         <div className='space-y-3 rounded-xl border border-border p-4'>
           {notice ? <p role='status' aria-live='polite' className='text-sm text-emerald-400'>{notice}</p> : null}
           {actionError ? <p role='alert' className='text-sm text-destructive'>{actionError}</p> : null}
-          <p role='status' className='text-sm text-muted-foreground'>
-            A demonstração local está desativada. Você ainda pode remover qualquer configuração ou dado fictício salvo.
-          </p>
           <Button
             type='button'
             variant='destructive'
@@ -295,14 +287,6 @@ export function OpenFinanceSection() {
                     : 'Demonstração configurada; aguardando sincronização.'
                   : 'Demonstração local sem configuração.'}
               </p>
-              <p className='text-sm text-muted-foreground'>
-                {status.configured
-                  ? 'As chaves sintéticas ficam ocultas depois de salvas.'
-                  : 'Nenhuma conexão de provedor está ativa neste ambiente.'}
-              </p>
-              {status.syncedAt ? (
-                <p className='text-sm text-muted-foreground'>Última sincronização local: {new Date(status.syncedAt).toLocaleString('pt-BR')}</p>
-              ) : null}
             </div>
             <span className='w-fit shrink-0 rounded-full border border-border px-3 py-1 text-xs font-medium text-muted-foreground'>
               {status.configured ? status.syncedAt ? 'Dados sintéticos atualizados' : 'Aguardando sincronização' : 'Não conectada'}
@@ -494,9 +478,7 @@ export function OpenFinanceSection() {
                     }}
                   />
                 </>
-              ) : (
-                <p className='text-sm text-muted-foreground'>Ainda não há dados fictícios sincronizados.</p>
-              )}
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -528,12 +510,6 @@ function OpenFinanceReviewPanel({
             {counts.pending} pendentes
           </span>
         </div>
-        <p className='max-w-3xl text-sm text-muted-foreground'>
-          Confira cada movimento e escolha um lançamento fictício correspondente. A prévia usa apenas registros sintéticos.
-        </p>
-        <p className='rounded-lg border border-neon-amber/20 bg-neon-amber/5 p-3 text-sm text-muted-foreground'>
-          Esta conciliação é um rascunho desta sessão: não é salva e não altera Despesas, Entradas ou faturas. Compras ligadas a uma fatura são tratadas como movimentações de cartão, não como débito bancário.
-        </p>
         <p role='status' aria-live='polite' className='text-xs text-muted-foreground'>
           {reviewedCount} de {rows.length} revisadas nesta sessão
           {counts.draft > 0 ? ` · ${counts.draft} rascunho${counts.draft === 1 ? '' : 's'}` : ''}
@@ -543,14 +519,11 @@ function OpenFinanceReviewPanel({
       </div>
 
       {rows.length === 0 ? (
-        <div className='rounded-lg border border-dashed border-border px-4 py-6 text-sm text-muted-foreground'>
-          Ainda não há movimentações fictícias. Sincronize a demonstração local para iniciar a revisão.
-        </div>
+        <p className='text-sm text-muted-foreground'>Nenhuma movimentação.</p>
       ) : (
         <ul className='space-y-3'>
           {rows.map((row, index) => {
             const selectedMatch = row.matches.find((match) => match.id === row.selectedRecordId);
-            const suggestedMatch = row.matches.find((match) => match.id === row.suggestedRecordId);
             const selectId = `open-finance-review-record-${index}`;
             const statusLabel = row.status === 'draft'
               ? `Rascunho · ${selectedMatch?.name ?? 'registro fictício'}`
@@ -593,13 +566,6 @@ function OpenFinanceReviewPanel({
                         </option>
                       ))}
                     </select>
-                    {selectedMatch ? (
-                      <p className='text-xs text-muted-foreground'>Registro selecionado · {selectedMatch.reason.toLocaleLowerCase('pt-BR')}.</p>
-                    ) : suggestedMatch ? (
-                      <p className='text-xs text-muted-foreground'>Sugestão: {suggestedMatch.name} · {suggestedMatch.reason.toLocaleLowerCase('pt-BR')}. Selecione para preparar um rascunho.</p>
-                    ) : (
-                      <p className='text-xs text-muted-foreground'>Nenhuma correspondência sugerida; compare os dados antes de concluir.</p>
-                    )}
                   </div>
                 </div>
 

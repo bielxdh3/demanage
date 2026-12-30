@@ -34,16 +34,9 @@ export function IncomeExpenseAreaChart({
         <div className='flex size-12 items-center justify-center rounded-2xl bg-neon-amber/10'>
           <CalendarClock className='size-6 text-neon-amber' />
         </div>
-        <div className='space-y-1'>
-          <p className='font-medium'>
-            Sem pagamentos ou recebimentos registrados
-          </p>
-          <p className='text-sm text-muted-foreground'>
-            Não há movimentações no período. Este mês:{' '}
-            {formatCurrencyCompact(currentIncome)} em entradas ·{' '}
-            {formatCurrencyCompact(currentExpense)} em saídas.
-          </p>
-        </div>
+        <p className='font-medium'>
+          Sem pagamentos ou recebimentos registrados
+        </p>
       </div>
     );
   }

@@ -20,10 +20,7 @@ export function HistoryPanel({ asset }: { asset: Asset }) {
   }));
 
   return (
-    <SectionPanel
-      title={`Histórico ${asset}`}
-      description='Cotação em BRL. Finais de semana são avaliados pelo último ponto conhecido no patrimônio.'
-    >
+    <SectionPanel title={`Histórico ${asset}`}>
       <DateRangeFilter
         from={range.from}
         to={range.to}

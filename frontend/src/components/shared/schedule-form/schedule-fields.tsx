@@ -27,7 +27,6 @@ type ScheduleFieldsProps = {
   heading: string;
   /** "Primeiro desconto" / "Primeiro recebimento" */
   firstLabel: string;
-  frequency: 'mensal' | 'semanal';
   values: ScheduleFieldValues;
   onChange: (patch: Partial<ScheduleFieldValues>) => void;
   error: FormFieldError | null;
@@ -42,7 +41,6 @@ export function ScheduleFields({
   errorId,
   heading,
   firstLabel,
-  frequency,
   values,
   onChange,
   error,
@@ -114,15 +112,8 @@ export function ScheduleFields({
         {preview ? (
           <p className='text-xs text-muted-foreground'>
             {firstLabel} em <span className='text-foreground'>{preview}</span>
-            {frequency === 'semanal'
-              ? ' · semanal equivale a ~4× no mês.'
-              : ', depois repete todo mês.'}
           </p>
-        ) : (
-          <p className='text-xs text-muted-foreground'>
-            Escolha o dia e o mês do {firstLabel.toLowerCase()}.
-          </p>
-        )}
+        ) : null}
       </div>
 
       <div className='flex flex-col gap-2'>
@@ -137,9 +128,6 @@ export function ScheduleFields({
           ariaDescribedBy={endsAtProps['aria-describedby']}
         />
         <FieldError error={error} fieldId={ids.endsAt} errorId={errorId} />
-        <p className='text-xs text-muted-foreground'>
-          Opcional. Vazio = sem fim.
-        </p>
       </div>
     </>
   );

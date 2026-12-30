@@ -18,13 +18,10 @@ import { usePiggyCashMovements, usePiggyTotal } from '@/hooks/use-piggy-banks';
 import {
   formatCurrencyCompact,
   formatPercent,
-  getFirstName,
   moneyValueClass,
 } from '@/lib/format';
-import { useAuthStore } from '@/stores/auth-store';
 
 export function DashboardPage() {
-  const userName = useAuthStore((state) => state.user?.name ?? '');
   const {
     history,
     income,
@@ -38,7 +35,6 @@ export function DashboardPage() {
   const piggyTotalQuery = usePiggyTotal();
   const piggyCashQuery = usePiggyCashMovements();
   const assetCashQuery = useAssetCashTransactions();
-  const hasHistory = history.slice(0, -1).some((month) => month.hasActivity);
   const balanceLabel = formatCurrencyCompact(balance);
   const piggyLabel = formatCurrencyCompact(piggyTotalQuery.total ?? 0);
   const shareLabel = formatPercent(recurringShare);
@@ -63,10 +59,7 @@ export function DashboardPage() {
     return (
       <div className='space-y-6'>
         <title>Dashboard | deManage</title>
-        <PageHeader
-          title={`Olá, ${getFirstName(userName)}`}
-          description='Resumo financeiro até hoje'
-        />
+        <PageHeader title='Dashboard' />
         <div
           role={failed ? 'alert' : 'status'}
           className='rounded-xl border border-border p-5 space-y-3'
@@ -99,20 +92,9 @@ export function DashboardPage() {
   return (
     <div className='space-y-6'>
       <title>Dashboard | deManage</title>
-      <PageHeader
-        title={`Olá, ${getFirstName(userName)}`}
-        description='Saldo acumulado de meses anteriores e movimentações já efetivadas neste mês.'
-      />
+      <PageHeader title='Dashboard' />
 
-      <PageHero
-        eyebrow='Resumo até hoje'
-        title={balance >= 0 ? 'Saldo positivo' : 'Saldo negativo'}
-        description={
-          balance >= 0
-            ? 'Saldo acumulado com as movimentações registradas de meses anteriores e as já creditadas ou debitadas neste mês.'
-            : 'As saídas acumuladas superam as entradas. Vale revisar cartões e recorrências.'
-        }
-      >
+      <PageHero>
         <div className='grid min-w-0 gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'>
           <div className='min-w-0 rounded-xl border border-border bg-black/25 p-4'>
             <p className='text-xs text-muted-foreground'>Saldo acumulado até hoje</p>
@@ -153,45 +135,29 @@ export function DashboardPage() {
         </div>
       </PageHero>
 
-      <p className='text-sm text-muted-foreground'>
-        Despesas vinculadas a cartão não entram no saldo até virarem fatura no
-        fechamento.
-      </p>
-
       <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
         <KpiCard
           label='Entradas deste mês'
           value={formatCurrencyCompact(income)}
-          hint='Após o dia de recebimento'
           tone='positive'
           icon={<ArrowUpRight className='size-4 text-neon-green' />}
         />
         <KpiCard
           label='Saídas deste mês'
           value={formatCurrencyCompact(expenses)}
-          hint='Após o dia de desconto (sem cartão aberto)'
           tone='amber'
           icon={<ArrowDownRight className='size-4 text-neon-amber' />}
         />
         <KpiCard
           label='Gasto médio mensal'
           value={formatCurrencyCompact(averageExpense)}
-          hint={
-            hasHistory
-              ? 'Média dos meses com histórico'
-              : 'Sem histórico ainda — valor = mês atual'
-          }
           icon={<Wallet className='size-4' />}
           className='sm:col-span-2 lg:col-span-1'
         />
       </div>
 
       <div className='grid gap-4 lg:grid-cols-3'>
-        <SectionPanel
-          title='Entrada vs saída'
-          description='Meses anteriores: movimentações registradas. Mês atual: valores já no saldo.'
-          className='lg:col-span-2'
-        >
+        <SectionPanel title='Entrada vs saída' className='lg:col-span-2'>
           <IncomeExpenseAreaChart
             history={history}
             currentIncome={income}
@@ -199,37 +165,21 @@ export function DashboardPage() {
           />
         </SectionPanel>
 
-        <SectionPanel
-          title='Composição no saldo'
-          description='Despesas já no saldo por categoria'
-        >
+        <SectionPanel title='Composição no saldo'>
           <CategoryDonutChart />
         </SectionPanel>
       </div>
 
-      <SectionPanel
-        title='Suas maiores despesas'
-        description='Top categorias por valor mensal — use o olho para ver os itens'
-      >
+      <SectionPanel title='Suas maiores despesas'>
         <TopExpensesBarChart />
       </SectionPanel>
 
       <div className='grid gap-4 lg:grid-cols-2'>
-        <SectionPanel
-          title='Este mês vs mês passado'
-          description={
-            hasHistory
-              ? 'Comparação entre pagamentos e recebimentos registrados'
-              : 'A comparação aparece quando houver registros em um mês anterior'
-          }
-        >
+        <SectionPanel title='Este mês vs mês passado'>
           <MonthCompareBarChart history={history} />
         </SectionPanel>
 
-        <SectionPanel
-          title='Comprometimento do cartão'
-          description='% do limite usado por despesas vinculadas'
-        >
+        <SectionPanel title='Comprometimento do cartão'>
           <CardCommitmentChart />
         </SectionPanel>
       </div>

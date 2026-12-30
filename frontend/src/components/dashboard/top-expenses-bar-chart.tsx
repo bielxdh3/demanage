@@ -177,12 +177,7 @@ export function TopExpensesBarChart() {
         <div className='flex size-12 items-center justify-center rounded-2xl bg-neon-amber/10'>
           <Receipt className='size-6 text-neon-amber' />
         </div>
-        <div className='flex flex-col gap-1'>
-          <p className='font-medium'>Nenhuma categoria para rankear</p>
-          <p className='text-sm text-muted-foreground'>
-            Cadastre despesas para ver as maiores por categoria.
-          </p>
-        </div>
+        <p className='font-medium'>Nenhuma categoria para rankear</p>
       </div>
     );
   }
