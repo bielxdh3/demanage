@@ -88,6 +88,9 @@ test('A01 App and real router keep recovery code through session remount until e
         registrations++;
         return response({ user: account, recoveryCode: 'BCDF-GHJK-LMNP-QRST' });
       }
+      if (config.url === '/auth/capabilities') {
+        return response({ emailAuthEnabled: false });
+      }
       if (config.url === '/auth/me') {
         if (useAuthStore.getState().user) return response({ user: account });
         throw new AxiosError(

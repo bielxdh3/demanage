@@ -177,7 +177,20 @@ jobs:
       - name: Test
         run: pnpm test
       - name: Build
+        env:
+          VITE_API_URL: /api
         run: pnpm build
+      - name: Install Chromium for auth screen captures
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Capture auth screens at 1280px and 375px
+        run: node scripts/capture-auth-screenshots.mjs
+      - name: Upload auth screen captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auth-screen-captures-${{ github.sha }}
+          path: frontend/output/playwright/*.png
+          if-no-files-found: warn
 
   docker-build:
     # Build only (no push). Publishing happens in publish-ghcr.yml after CI succeeds on master.

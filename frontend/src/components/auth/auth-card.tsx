@@ -53,10 +53,7 @@ export function AuthCard({
         ) : null}
       </div>
 
-      <Card
-        className='w-full border-white/10 bg-card/55 backdrop-blur-xl'
-        size='sm'
-      >
+      <Card className='w-full bg-card/55 backdrop-blur-xl' size='sm'>
         <CardHeader>
           <CardTitle>{title}</CardTitle>
           {description ? <CardDescription>{description}</CardDescription> : null}

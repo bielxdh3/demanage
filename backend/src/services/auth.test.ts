@@ -104,6 +104,11 @@ function recoveryStore(waitForBothReads = false) {
             return { count: 0 };
           },
         },
+        authEmailToken: {
+          async deleteMany() {
+            return { count: 0 };
+          },
+        },
       });
     },
   } as unknown as NonNullable<Parameters<typeof recoverPassword>[1]>;
@@ -253,6 +258,11 @@ test('recovery from a passwordless Virki account keeps the verified identity lin
       },
     },
     oAuthArtifact: {
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
+    authEmailToken: {
       async deleteMany() {
         return { count: 0 };
       },

@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 
-import { createApp } from './app';
+import { createApp, skipGeneralMutationLimit } from './app';
 import { virkiResultUrl } from './routes/virki';
 
 async function withServer(
@@ -100,6 +100,66 @@ test('Google signup start fails closed unless both operator flags are enabled', 
   }
 });
 
+test('email auth stays hidden without SMTP and reset requests stay generic', async () => {
+  const keys = [
+    'SMTP_HOST',
+    'SMTP_PORT',
+    'SMTP_SECURE',
+    'SMTP_USER',
+    'SMTP_PASS',
+    'SMTP_FROM',
+  ] as const;
+  const previous = keys.map((key) => process.env[key]);
+  keys.forEach((key) => delete process.env[key]);
+
+  try {
+    await withServer(async (request) => {
+      const capabilities = await request('/auth/capabilities');
+      assert.deepEqual(await capabilities.json(), { emailAuthEnabled: false });
+
+      const reset = await request(
+        '/auth/request-password-reset',
+        json(JSON.stringify({ email: 'missing@example.invalid' })),
+      );
+      assert.equal(reset.status, 202);
+      assert.deepEqual(await reset.json(), {
+        ok: true,
+        message:
+          'Se houver uma conta com esse e-mail, enviaremos um link para redefinir a senha.',
+      });
+
+      const registration = await request(
+        '/auth/register',
+        json(JSON.stringify({ name: 'Pessoa', email: 'new@example.invalid' })),
+      );
+      // Sem SMTP o cadastro é o direto, que exige senha válida.
+      assert.equal(registration.status, 400);
+      assert.equal(
+        (await registration.json() as { error: string }).error,
+        'Campos obrigatórios: name, email, password',
+      );
+    });
+  } finally {
+    keys.forEach((key, index) => {
+      const value = previous[index];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    });
+  }
+});
+
+test('new email auth writes use the local auth rate limit', () => {
+  for (const path of [
+    '/auth/change-password',
+    '/auth/request-password-reset',
+    '/auth/reset-password',
+    '/auth/resend-verification',
+    '/auth/verify-email',
+  ]) {
+    assert.equal(skipGeneralMutationLimit('POST', path), true, path);
+  }
+});
+
 test('a rejected Google signup has a distinct callback result', () => {
   const target = new URL(virkiResultUrl({ kind: 'signup-rejected' }));
 
@@ -164,9 +224,15 @@ test('body parser failures are 4xx and missing or non-string fields are 400', as
 
     const register = await request(
       '/auth/register',
-      json(JSON.stringify({ name: 'A', email: 'a@b.c', password: 'curta' })),
+      json(JSON.stringify({ name: 'A', email: 'nao-e-um-email' })),
     );
     assert.equal(register.status, 400);
+
+    const shortPassword = await request(
+      '/auth/register',
+      json(JSON.stringify({ name: 'A', email: 'a@b.c', password: 'curta' })),
+    );
+    assert.equal(shortPassword.status, 400);
   });
 });
 

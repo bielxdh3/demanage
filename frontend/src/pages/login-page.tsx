@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { getApiErrorMessage } from '@/lib/api-error';
+import { useAuthEmailStatus } from '@/lib/auth-email';
 import { authenticatedRedirect, loginRedirect } from '@/lib/login-redirect';
 import { useSsoStatus } from '@/lib/sso';
 import { markVirkiLoginStarted, useAuthStore } from '@/stores/auth-store';
@@ -56,6 +57,7 @@ export function LoginPage() {
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  const authEmail = useAuthEmailStatus();
 
   const virkiResult = new URLSearchParams(location.search).get('virki');
   const virkiMessage = !sso.settled
@@ -158,12 +160,24 @@ export function LoginPage() {
     <AuthCard
       title='Entrar'
       footer={
-        <FieldDescription>
-          Não tem conta?{' '}
-          <Link to='/register' className='underline underline-offset-4'>
-            Criar conta
-          </Link>
-        </FieldDescription>
+        <div className='flex flex-col gap-2'>
+          <FieldDescription>
+            Não tem conta?{' '}
+            <Link to='/register' className='underline underline-offset-4'>
+              Criar conta
+            </Link>
+          </FieldDescription>
+          {authEmail.emailAuthEnabled ? (
+            <FieldDescription>
+              <Link
+                to='/reenviar-confirmacao'
+                className='underline underline-offset-4'
+              >
+                Reenviar confirmação
+              </Link>
+            </FieldDescription>
+          ) : null}
+        </div>
       }
     >
       <form onSubmit={handleSubmit}>
@@ -199,14 +213,22 @@ export function LoginPage() {
               onChange={(event) => setPassword(event.target.value)}
               required
             />
-            <FieldDescription>
+            <div className='flex flex-wrap gap-x-4 gap-y-2 text-sm'>
+              {authEmail.emailAuthEnabled ? (
+                <Link
+                  to='/esqueci-senha'
+                  className='underline underline-offset-4'
+                >
+                  Recuperar por e-mail
+                </Link>
+              ) : null}
               <Link
                 to='/recuperar-senha'
                 className='underline underline-offset-4'
               >
-                Esqueci minha senha
+                Usar código offline
               </Link>
-            </FieldDescription>
+            </div>
           </Field>
           {nativeGoogle ? (
             <Button

@@ -80,3 +80,25 @@ test('an account without a local password cannot use password login', async () =
     },
   );
 });
+
+test('an account awaiting email confirmation gets the same generic login failure', async () => {
+  const store = {
+    findUnique: async () => ({
+      id: 'unverified-user',
+      email: 'unverified@example.invalid',
+      passwordHash: await hashPassword('Correct-password-for-unit-test'),
+      emailVerificationPending: true,
+      sessionVersion: 0,
+    }),
+  } as unknown as Parameters<typeof authenticate>[2];
+
+  await assert.rejects(
+    authenticate('unverified@example.invalid', 'Correct-password-for-unit-test', store),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.status, 401);
+      assert.equal(error.message, 'E-mail ou senha inválidos');
+      return true;
+    },
+  );
+});

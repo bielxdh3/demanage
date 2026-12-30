@@ -85,14 +85,7 @@ export function RecoverPasswordPage() {
 
   return (
     <AuthCard
-      brandTitle='Recuperar senha'
-      brandSubtitle='Use o código que você guardou offline'
       title={nextRecoveryCode ? 'Senha alterada' : 'Código de recuperação'}
-      description={
-        nextRecoveryCode
-          ? 'Você já está conectado. Seu código antigo foi invalidado; salve o novo código abaixo antes de continuar.'
-          : 'Não é necessário e-mail, SMS ou serviço externo.'
-      }
       footer={nextRecoveryCode ? (
         <Button type='button' className='w-full' onClick={() => {
           acknowledgeRecoveryCode();
@@ -140,12 +133,8 @@ export function RecoverPasswordPage() {
                 spellCheck={false}
                 value={recoveryCode}
                 onChange={(event) => setRecoveryCode(event.target.value)}
-                placeholder='XXXXX-XXXXX-XXXXX-XXXXX'
                 required
               />
-              <FieldDescription>
-                Hífens e espaços são ignorados.
-              </FieldDescription>
             </Field>
 
             <PasswordFields

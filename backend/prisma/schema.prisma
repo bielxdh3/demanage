@@ -78,6 +78,11 @@ enum LedgerOrigin {
   openFinance
 }
 
+enum AuthEmailTokenPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
 enum Asset {
   BTC
   USD
@@ -94,6 +99,7 @@ model User {
   name                  String
   email                 String             @unique
   passwordHash          String?
+  emailVerificationPending Boolean          @default(false)
   recoveryCodeHash      String?
   recoveryCodeCreatedAt DateTime?
   sessionVersion        Int                @default(0)
@@ -120,6 +126,7 @@ model User {
   assetTransactions     AssetTransaction[]
   patrimonySettings     PatrimonySettings?
   trustedLoginDevices   TrustedLoginDevice[]
+  authEmailTokens       AuthEmailToken[]
   openFinanceConnection OpenFinanceConnection?
   openFinanceProviderItems OpenFinanceProviderItem[]
   openFinanceImportAudits  OpenFinanceImportAudit[]
@@ -172,6 +179,19 @@ model TrustedLoginChallenge {
 
   @@index([expiresAt])
   @@index([deviceId])
+}
+
+model AuthEmailToken {
+  id        String                @id @default(uuid())
+  userId    String
+  purpose   AuthEmailTokenPurpose
+  tokenHash String                @unique @db.Char(64)
+  expiresAt DateTime
+  createdAt DateTime              @default(now())
+  user      User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
 }
 
 model Card {

@@ -36,6 +36,7 @@ test('password recovery removes the linked Virki identity', async () => {
           findMany: async () => [],
           updateMany: async () => ({ count: 0 }),
         },
+        authEmailToken: { deleteMany: async () => ({ count: 0 }) },
       }),
   } as unknown as NonNullable<Parameters<typeof recoverPasswordWithSession>[1]>;
 

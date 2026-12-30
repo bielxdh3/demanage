@@ -57,7 +57,7 @@ export function createVirkiUserStore(
     async hasVerifiedEmailMatch(email) {
       return Boolean(
         await database.user.findUnique({
-          where: { email },
+          where: { email, emailVerificationPending: false },
           select: { id: true },
         }),
       );
@@ -97,8 +97,31 @@ export function createVirkiUserStore(
         }
         const emailMatch = await database.user.findUnique({
           where: { email },
-          select: { id: true },
+          select: { id: true, emailVerificationPending: true },
         });
+        if (emailMatch?.emailVerificationPending) {
+          const converted = await database.user.updateMany({
+            where: {
+              id: emailMatch.id,
+              emailVerificationPending: true,
+            },
+            data: {
+              name,
+              passwordHash: null,
+              emailVerificationPending: false,
+              recoveryCodeHash: null,
+              recoveryCodeCreatedAt: null,
+              virkiIssuer: issuer,
+              virkiSubject: subject,
+              virkiIdp: virkiIdp ?? null,
+            },
+          });
+          if (converted.count === 1) {
+            return findByVirkiIdentity(issuer, subject);
+          }
+          const linked = await findByVirkiIdentity(issuer, subject);
+          if (linked) return linked;
+        }
         if (emailMatch) return null;
         throw error;
       }

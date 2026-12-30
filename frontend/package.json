@@ -57,6 +57,7 @@
     "globals": "^17.15.1",
     "happy-dom": "21.0.4",
     "prettier": "^3.10.3",
+    "playwright": "1.66.1",
     "tsx": "^4.23.16",
     "tw-animate-css": "^1.5.0",
     "typescript": "~6.0.3",
