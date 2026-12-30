@@ -1,12 +1,15 @@
+import type { Prisma } from '@/generated/prisma/client';
 import {
   badRequest,
   conflict,
   forbidden,
   isUniqueViolation,
+  serviceUnavailable,
   unauthorized,
 } from '@/http/errors';
 import { parseAbnt2Text, sanitizeAbnt2 } from '@/lib/abnt2';
 import { comparePassword, hashPassword } from '@/lib/auth';
+import { createAuthEmailToken } from '@/lib/auth-email-token';
 import { passwordPolicyError } from '@/lib/password-policy';
 import { prisma } from '@/lib/prisma';
 import {
@@ -14,6 +17,7 @@ import {
   hashRecoveryCode,
   verifyRecoveryCode,
 } from '@/lib/recovery-code';
+import { isAuthEmailEnabled } from '@/lib/smtp-mailer';
 
 const ABNT2_PASSWORD_MESSAGE =
   'Use apenas caracteres do teclado ABNT2 na senha';
@@ -73,11 +77,22 @@ export function parseRegister(body: Record<string, unknown>): RegisterInput {
     throw badRequest('Campos obrigatórios: name, email, password');
   }
 
+  if (
+    email.length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ) {
+    throw badRequest('E-mail inválido');
+  }
+
   assertValidNewPassword(password);
   return { name, email, password };
 }
 
 export async function registerUser(input: RegisterInput) {
+  if (!isAuthEmailEnabled()) {
+    throw serviceUnavailable('Cadastro por e-mail indisponível');
+  }
+
   const existing = await prisma.user.findUnique({
     where: { email: input.email },
     select: { id: true },
@@ -85,18 +100,27 @@ export async function registerUser(input: RegisterInput) {
   if (existing) throw conflict(EMAIL_TAKEN_MESSAGE);
 
   const passwordHash = await hashPassword(input.password);
-  const recoveryCode = generateRecoveryCode();
   try {
-    const user = await prisma.user.create({
-      data: {
-        name: input.name,
-        email: input.email,
-        passwordHash,
-        recoveryCodeHash: hashRecoveryCode(recoveryCode),
-        recoveryCodeCreatedAt: new Date(),
-      },
+    return await prisma.$transaction(async (tx) => {
+      const token = createAuthEmailToken('EMAIL_VERIFICATION');
+      const user = await tx.user.create({
+        data: {
+          name: input.name,
+          email: input.email,
+          passwordHash,
+          emailVerificationPending: true,
+        },
+      });
+      await tx.authEmailToken.create({
+        data: {
+          userId: user.id,
+          purpose: 'EMAIL_VERIFICATION',
+          tokenHash: token.tokenHash,
+          expiresAt: token.expiresAt,
+        },
+      });
+      return { user, verificationToken: token.token };
     });
-    return { user, recoveryCode };
   } catch (error) {
     // Cadastro concorrente com o mesmo e-mail passa pelo pré-check acima.
     if (isUniqueViolation(error)) throw conflict(EMAIL_TAKEN_MESSAGE);
@@ -123,7 +147,7 @@ export async function authenticate(
     password,
     user?.passwordHash ?? DUMMY_LOGIN_PASSWORD_HASH,
   );
-  if (!user?.passwordHash || !matches) {
+  if (!user?.passwordHash || user.emailVerificationPending || !matches) {
     throw unauthorized('E-mail ou senha inválidos');
   }
   return user;
@@ -135,6 +159,16 @@ export function parseCurrentPassword(body: Record<string, unknown>) {
     throw badRequest('Informe a senha atual');
   }
   return password;
+}
+
+export function parseChangePassword(body: Record<string, unknown>) {
+  const currentPassword = parseCurrentPassword(body);
+  const newPassword = body.newPassword;
+  if (typeof newPassword !== 'string' || !newPassword) {
+    throw badRequest('Informe a nova senha');
+  }
+  assertValidNewPassword(newPassword);
+  return { currentPassword, newPassword };
 }
 
 export function parseOptionalCurrentPassword(body: Record<string, unknown>) {
@@ -323,6 +357,125 @@ export async function deleteAccount(
   });
 }
 
+type CredentialSnapshot = {
+  id: string;
+  passwordHash: string | null;
+  sessionVersion: number;
+};
+
+type PasswordRotationOptions = {
+  failureMessage: string;
+  expectedRecoveryCodeHash?: string;
+  nextRecoveryCodeHash?: string;
+  emailVerificationPending?: boolean;
+  clearVirkiIdentity?: boolean;
+};
+
+/** Reuse one transaction for every password change and account-wide revocation. */
+export async function rotatePasswordInTransaction(
+  tx: Prisma.TransactionClient,
+  user: CredentialSnapshot,
+  nextPasswordHash: string,
+  options: PasswordRotationOptions,
+) {
+  const where: Prisma.UserWhereInput = {
+    id: user.id,
+    passwordHash: user.passwordHash,
+    sessionVersion: user.sessionVersion,
+    ...(options.expectedRecoveryCodeHash !== undefined
+      ? { recoveryCodeHash: options.expectedRecoveryCodeHash }
+      : {}),
+    ...(options.emailVerificationPending !== undefined
+      ? { emailVerificationPending: options.emailVerificationPending }
+      : {}),
+  };
+  const data: Prisma.UserUpdateManyMutationInput = {
+    passwordHash: nextPasswordHash,
+    sessionVersion: { increment: 1 },
+    trustedDeviceVersion: { increment: 1 },
+    trustedProofFailures: 0,
+    trustedProofWindowAt: null,
+    ...(options.nextRecoveryCodeHash !== undefined
+      ? {
+          recoveryCodeHash: options.nextRecoveryCodeHash,
+          recoveryCodeCreatedAt: new Date(),
+        }
+      : {}),
+    ...(options.emailVerificationPending === false
+      ? { emailVerificationPending: false }
+      : {}),
+    ...(options.clearVirkiIdentity
+      ? { virkiIssuer: null, virkiSubject: null, virkiIdp: null }
+      : {}),
+  };
+  const { count } = await tx.user.updateMany({ where, data });
+  if (count !== 1) throw unauthorized(options.failureMessage);
+
+  await tx.trustedLoginDevice.updateMany({
+    where: { userId: user.id, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+
+  const connections = await tx.oAuthConnection.findMany({
+    where: { userId: user.id },
+    select: { grantId: true },
+  });
+  await tx.oAuthConnection.updateMany({
+    where: { userId: user.id, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+  const grantIds = connections.map((connection) => connection.grantId);
+  if (grantIds.length) {
+    await tx.oAuthArtifact.deleteMany({
+      where: {
+        OR: [
+          { grantId: { in: grantIds } },
+          { model: 'Grant', id: { in: grantIds } },
+        ],
+      },
+    });
+  }
+
+  await tx.authEmailToken.deleteMany({
+    where: { userId: user.id, purpose: 'PASSWORD_RESET' },
+  });
+}
+
+export async function changePassword(
+  userId: string,
+  currentPassword: string,
+  newPassword: string,
+) {
+  assertValidNewPassword(newPassword);
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) throw unauthorized();
+  if (!user.passwordHash) {
+    throw forbidden('Esta conta não possui uma senha local', 'NO_LOCAL_PASSWORD');
+  }
+  if (!(await comparePassword(currentPassword, user.passwordHash))) {
+    throw forbidden('Senha atual inválida', 'INVALID_PASSWORD');
+  }
+
+  const passwordHash = await hashPassword(newPassword);
+  await prisma.$transaction(
+    (tx) =>
+      rotatePasswordInTransaction(tx, user, passwordHash, {
+        failureMessage: 'Senha atual inválida',
+        emailVerificationPending: false,
+      }),
+    { maxWait: 10_000, timeout: 30_000 },
+  );
+
+  return {
+    ...user,
+    passwordHash,
+    sessionVersion: user.sessionVersion + 1,
+    trustedDeviceVersion: user.trustedDeviceVersion + 1,
+    trustedProofFailures: 0,
+    trustedProofWindowAt: null,
+  };
+}
+
 export type RecoverPasswordInput = {
   email: string;
   recoveryCode: string;
@@ -366,6 +519,7 @@ export async function recoverPasswordWithSession(
   });
   if (
     !user?.recoveryCodeHash ||
+    user.emailVerificationPending ||
     !verifyRecoveryCode(input.recoveryCode, user.recoveryCodeHash)
   ) {
     throw unauthorized(INVALID_RECOVERY_MESSAGE);
@@ -374,67 +528,28 @@ export async function recoverPasswordWithSession(
   const hadLocalPassword = Boolean(user.passwordHash);
   const passwordHash = await hashPassword(input.newPassword);
   const nextRecoveryCode = generateRecoveryCode();
+  const nextRecoveryCodeHash = hashRecoveryCode(nextRecoveryCode);
   const nextSessionVersion = user.sessionVersion + 1;
-  await database.$transaction(async (tx) => {
-    // Password, session epoch and OAuth revocation either commit together or
-    // all roll back. Updating User first locks its row against consent writes.
-    const { count } = await tx.user.updateMany({
-      where: {
-        id: user.id,
-        recoveryCodeHash: user.recoveryCodeHash,
-        sessionVersion: user.sessionVersion,
-      },
-      data: {
-        passwordHash,
-        recoveryCodeHash: hashRecoveryCode(nextRecoveryCode),
-        recoveryCodeCreatedAt: new Date(),
-        sessionVersion: { increment: 1 },
-        trustedDeviceVersion: { increment: 1 },
-        trustedProofFailures: 0,
-        trustedProofWindowAt: null,
-        // Setting the first local password does not invalidate the Virki identity.
-        ...(hadLocalPassword
-          ? { virkiIssuer: null, virkiSubject: null, virkiIdp: null }
-          : {}),
-      },
-    });
-    if (count !== 1) throw unauthorized(INVALID_RECOVERY_MESSAGE);
-
-    // Password recovery revokes the independent possession factor atomically
-    // with the session epoch and OAuth grants. Routine logout does not.
-    await tx.trustedLoginDevice.updateMany({
-      where: { userId: user.id, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-
-    const connections = await tx.oAuthConnection.findMany({
-      where: { userId: user.id },
-      select: { grantId: true },
-    });
-    await tx.oAuthConnection.updateMany({
-      where: { userId: user.id, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-    const grantIds = connections.map((connection) => connection.grantId);
-    if (grantIds.length) {
-      // Access, refresh and authorization-code objects all carry grantId.
-      // The Grant object itself uses the ID as primary key.
-      await tx.oAuthArtifact.deleteMany({
-        where: {
-          OR: [
-            { grantId: { in: grantIds } },
-            { model: 'Grant', id: { in: grantIds } },
-          ],
-        },
-      });
-    }
-  });
+  await database.$transaction((tx) =>
+    rotatePasswordInTransaction(tx, user, passwordHash, {
+      failureMessage: INVALID_RECOVERY_MESSAGE,
+      expectedRecoveryCodeHash: user.recoveryCodeHash!,
+      nextRecoveryCodeHash,
+      emailVerificationPending: false,
+      clearVirkiIdentity: hadLocalPassword,
+    }),
+  );
   return {
     recoveryCode: nextRecoveryCode,
     user: {
       ...user,
       passwordHash,
+      recoveryCodeHash: nextRecoveryCodeHash,
+      emailVerificationPending: false,
       sessionVersion: nextSessionVersion,
+      trustedDeviceVersion: user.trustedDeviceVersion + 1,
+      trustedProofFailures: 0,
+      trustedProofWindowAt: null,
       virkiIssuer: hadLocalPassword ? null : user.virkiIssuer,
       virkiSubject: hadLocalPassword ? null : user.virkiSubject,
       virkiIdp: hadLocalPassword ? null : user.virkiIdp,

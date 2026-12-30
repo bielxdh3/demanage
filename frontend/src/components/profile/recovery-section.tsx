@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -18,7 +17,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { getApiErrorMessage } from '@/lib/api-error';
-import { ssoNameForLinkedProvider, useSsoStatus } from '@/lib/sso';
 import { useAuthStore } from '@/stores/auth-store';
 
 type RecoverySectionProps = {
@@ -37,14 +35,6 @@ export function RecoverySection({
   const [generating, setGenerating] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
-  const linkedProvider = useAuthStore((state) => state.user?.linkedProvider);
-  const linkedIdp = useAuthStore((state) => state.user?.linkedIdp);
-  const { name: configuredName } = useSsoStatus();
-  const ssoName = ssoNameForLinkedProvider(
-    linkedProvider,
-    configuredName,
-    linkedIdp,
-  );
 
   function closeDialog() {
     setDialogOpen(false);
@@ -83,15 +73,6 @@ export function RecoverySection({
             </div>
             <div>
               <h2 className='text-lg font-medium'>Recuperação de senha</h2>
-              <p className='text-sm text-muted-foreground'>
-                {hasRecoveryCode
-                  ? hasLocalPassword
-                    ? 'Você já possui um código offline. Gere outro apenas se perdeu o atual.'
-                    : 'Guarde o código. Saia da sessão e, na tela de login, escolha Esqueci minha senha para definir sua primeira senha local.'
-                  : hasLocalPassword
-                    ? 'Gere um código offline para recuperar sua conta sem e-mail ou SMS.'
-                    : 'Gere e guarde um código. Depois, saia da sessão e, na tela de login, escolha Esqueci minha senha para definir sua primeira senha local.'}
-              </p>
             </div>
           </div>
 
@@ -127,11 +108,6 @@ export function RecoverySection({
                 ? 'Confirme sua senha'
                 : 'Gerar código de recuperação'}
             </DialogTitle>
-            <DialogDescription>
-              {hasLocalPassword
-                ? 'Digite sua senha atual para gerar um novo código de recuperação.'
-                : `Exige uma entrada com o ${ssoName} feita há menos de 10 minutos. Se precisar, entre de novo e repita a ação.`}
-            </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleGenerate} className='space-y-4'>
             {hasLocalPassword ? (

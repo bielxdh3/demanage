@@ -55,10 +55,10 @@ export function RecoveryCodePanel({
   }
 
   return (
-    <div className='space-y-3 rounded-xl border border-neon-green/25 bg-neon-green/5 p-4'>
+    <div className='space-y-3 rounded-xl bg-muted/20 p-4'>
       <div className='flex items-start gap-3'>
-        <div className='mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-neon-green/10'>
-          <KeyRound className='size-4 text-neon-green' />
+        <div className='mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted'>
+          <KeyRound className='size-4 text-foreground' />
         </div>
         <div className='min-w-0 flex-1'>
           <p className='text-sm font-medium'>Código de recuperação</p>

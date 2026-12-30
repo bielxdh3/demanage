@@ -16,6 +16,11 @@ type UpdateProfileInput = {
 };
 
 type RegisterResult = {
+  ok: true;
+  message: string;
+};
+
+type RecoveryResult = {
   user: AuthUser;
   recoveryCode: string;
 };
@@ -54,12 +59,23 @@ type AuthState = {
     email: string,
     password: string,
   ) => Promise<RegisterResult>;
+  verifyEmail: (token: string) => Promise<AuthUser>;
+  resendVerificationEmail: (email: string) => Promise<void>;
+  requestPasswordReset: (email: string) => Promise<void>;
+  resetPasswordWithEmail: (
+    token: string,
+    newPassword: string,
+  ) => Promise<string>;
   recoverWithCode: (
     email: string,
     recoveryCode: string,
     newPassword: string,
   ) => Promise<string>;
   acknowledgeRecoveryCode: () => void;
+  changePassword: (
+    currentPassword: string,
+    newPassword: string,
+  ) => Promise<AuthUser>;
   updateProfile: (input: UpdateProfileInput) => Promise<AuthUser>;
   generateRecoveryCode: (currentPassword?: string) => Promise<string>;
   logout: () => Promise<void>;
@@ -244,21 +260,45 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     register: async (name, email, password) => {
-      ++meRequestVersion;
       const { data } = await api.post<RegisterResult>('/auth/register', {
         name,
         email,
         password,
       });
+      return data;
+    },
+    verifyEmail: async (token) => {
+      ++meRequestVersion;
+      const { data } = await api.post<RecoveryResult>('/auth/verify-email', {
+        token,
+      });
       ++meRequestVersion;
       setLocalLogoutPending(false);
       setSessionUser(data.user, true, data.recoveryCode);
       publishAuthSessionChange();
-      return data;
+      return data.user;
+    },
+    resendVerificationEmail: async (email) => {
+      await api.post('/auth/resend-verification', { email });
+    },
+    requestPasswordReset: async (email) => {
+      await api.post('/auth/request-password-reset', { email });
+    },
+    resetPasswordWithEmail: async (token, newPassword) => {
+      ++meRequestVersion;
+      const { data } = await api.post<RecoveryResult>('/auth/reset-password', {
+        token,
+        newPassword,
+      });
+      ++meRequestVersion;
+      setLocalLogoutPending(false);
+      setSessionUser(data.user, true, data.recoveryCode);
+      publishAuthSessionChange();
+      return data.recoveryCode;
     },
     recoverWithCode: async (email, recoveryCode, newPassword) => {
       ++meRequestVersion;
-      const { data } = await api.post<RegisterResult>(
+      const { data } = await api.post<RecoveryResult>(
         '/auth/recover-password',
         { email, recoveryCode, newPassword },
       );
@@ -272,6 +312,18 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
     acknowledgeRecoveryCode: () => {
       set({ pendingRecoveryCode: null });
+    },
+    changePassword: async (currentPassword, newPassword) => {
+      ++meRequestVersion;
+      const { data } = await api.post<{ user: AuthUser }>(
+        '/auth/change-password',
+        { currentPassword, newPassword },
+      );
+      ++meRequestVersion;
+      setLocalLogoutPending(false);
+      setSessionUser(data.user, true);
+      publishAuthSessionChange();
+      return data.user;
     },
 
     updateProfile: async (input) => {

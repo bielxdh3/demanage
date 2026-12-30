@@ -1,6 +1,7 @@
 import { useLocation } from 'react-router';
 
 import { PageHeader } from '@/components/layout/page-header';
+import { ChangePasswordSection } from '@/components/profile/change-password-section';
 import { CardsSection } from '@/components/profile/cards-section';
 import { DeleteAccountSection } from '@/components/profile/delete-account-section';
 import { ProfileInfoForm } from '@/components/profile/profile-info-form';
@@ -47,10 +48,7 @@ export function ProfilePage() {
   return (
     <div className='space-y-8'>
       <title>Perfil | deManage</title>
-      <PageHeader
-        title='Perfil'
-        description='Salário, cartões e informações úteis para o mês.'
-      />
+      <PageHeader title='Perfil' />
 
       <ProfileSummary
         user={user}
@@ -63,6 +61,8 @@ export function ProfilePage() {
         <ProfileInfoForm key={profileKey} user={user} />
         <CardsSection cards={cards} isLoading={isLoading} isError={isError} />
       </div>
+
+      {user?.hasLocalPassword ? <ChangePasswordSection /> : null}
 
       <RecoverySection
         hasLocalPassword={Boolean(user?.hasLocalPassword)}

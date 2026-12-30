@@ -13,7 +13,7 @@ import test from 'node:test';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
 
-test('A01 App and real router keep recovery code through session remount until explicit confirmation', async () => {
+test('A01 registration waits for email confirmation before displaying its recovery code', async () => {
   // Some app-wide background timers outlive a mounted dashboard in a simulated
   // DOM. Track only timers created during this isolated client test so they can
   // be unrefed after unmount rather than keeping the Node test worker alive.
@@ -74,6 +74,7 @@ test('A01 App and real router keep recovery code through session remount until e
       updatedAt: '2026-01-01T00:00:00.000Z',
     };
     let registrations = 0;
+    let verifications = 0;
     api.defaults.adapter = async (
       config: InternalAxiosRequestConfig,
     ): Promise<AxiosResponse> => {
@@ -86,6 +87,21 @@ test('A01 App and real router keep recovery code through session remount until e
       });
       if (config.url === '/auth/register') {
         registrations++;
+        return response({ ok: true });
+      }
+      if (config.url === '/auth/capabilities') {
+        return response({ emailAuthEnabled: true });
+      }
+      if (config.url === '/auth/virki/status') {
+        return response({
+          enabled: false,
+          provider: null,
+          googleHintEnabled: false,
+          autoSignupEnabled: false,
+        });
+      }
+      if (config.url === '/auth/verify-email') {
+        verifications++;
         return response({ user: account, recoveryCode: 'BCDF-GHJK-LMNP-QRST' });
       }
       if (config.url === '/auth/me') {
@@ -165,6 +181,17 @@ test('A01 App and real router keep recovery code through session remount until e
       await new Promise<void>((resolve) => setImmediate(resolve));
     });
     assert.equal(registrations, 1);
+    assert.equal(useAuthStore.getState().sessionRevision, previousRevision);
+    assert.equal(useAuthStore.getState().isAuthenticated, false);
+    assert.equal(useAuthStore.getState().pendingRecoveryCode, null);
+    assert.match(host.textContent ?? '', /Se o cadastro puder ser concluído/);
+    assert.match(host.textContent ?? '', /registered@example\.invalid/);
+
+    await act(async () => {
+      await useAuthStore.getState().verifyEmail('synthetic-verification-token');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    });
+    assert.equal(verifications, 1);
     assert.ok(useAuthStore.getState().sessionRevision > previousRevision);
     assert.equal(
       useAuthStore.getState().pendingRecoveryCode,
