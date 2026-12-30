@@ -7,10 +7,7 @@ import test from 'node:test';
 
 import { AppError } from '@/http/errors';
 import { hashPassword, comparePassword } from '@/lib/auth';
-import {
-  createAuthEmailToken,
-  hashAuthEmailToken,
-} from '@/lib/auth-email-token';
+import { createAuthEmailToken } from '@/lib/auth-email-token';
 import { hashRecoveryCode } from '@/lib/recovery-code';
 import { prisma } from '@/lib/prisma';
 

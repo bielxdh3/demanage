@@ -1,8 +1,8 @@
 import { useLocation } from 'react-router';
 
 import { PageHeader } from '@/components/layout/page-header';
-import { ChangePasswordSection } from '@/components/profile/change-password-section';
 import { CardsSection } from '@/components/profile/cards-section';
+import { ChangePasswordSection } from '@/components/profile/change-password-section';
 import { DeleteAccountSection } from '@/components/profile/delete-account-section';
 import { ProfileInfoForm } from '@/components/profile/profile-info-form';
 import { ProfileSummary } from '@/components/profile/profile-summary';
