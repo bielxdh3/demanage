@@ -69,15 +69,47 @@ docker image inspect "$FRONTEND_IMAGE" --format '{{ index .Config.Labels "org.op
 As duas linhas de inspeção devem mostrar `$TARGET linux/amd64`. Guardar os dois
 digests (`sha256:...`) para o PR que abrirá `EVIDENCE`.
 
+### Funções de apoio
+
+```bash
+wait_no_other_db_clients() {
+  local clients=""
+  for i in $(seq 1 30); do
+    clients="$(docker exec "$DB_CONTAINER" psql -U demanage -d demanage \
+      -X -A -t -v ON_ERROR_STOP=1 -c \
+      "SELECT count(*) FROM pg_stat_activity
+        WHERE datname = 'demanage' AND backend_type = 'client backend'
+          AND pid <> pg_backend_pid()")"
+    [[ "$clients" == 0 ]] && return 0
+    sleep 1
+  done
+  echo "Ainda existem $clients sessoes de cliente no banco; captura abortada." >&2
+  return 1
+}
+
+wait_backend_healthy() {
+  local health=""
+  for i in $(seq 1 30); do
+    health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$BACKEND_CONTAINER")"
+    [[ "$health" == healthy ]] && return 0
+    sleep 2
+  done
+  echo "Backend nao ficou healthy (estado: $health)." >&2
+  return 1
+}
+```
+
 ## 1. Backup e foto do estado antes
 
 A única fonte de escrita é o backend em produção. Para o dump e o inventário
-saírem exatamente do mesmo estado, congele o backend durante a captura; sem
-isso, uma gravação legítima entre `before.json` e o `pg_dump` condenaria um
-backup íntegro no ensaio. O congelamento dura poucos segundos e o `trap` garante
-que o backend volte a rodar mesmo se algum comando falhar.
+saírem exatamente do mesmo estado, pare o backend de forma limpa e espere as
+sessões de cliente sumirem do banco: `docker pause` não basta, porque o
+PostgreSQL pode concluir uma instrução já recebida. Sem escritores, o dump e o
+inventário são do mesmo estado; o resumo repetido depois do dump confirma isso.
+O `trap` religa o container antigo se algum comando falhar (nesse ponto ainda
+não há migration nova, então o entrypoint antigo é um no-op seguro).
 
-Primeiro crie o inventário SQL (não toca no banco):
+Primeiro crie as consultas SQL (não tocam no banco):
 
 ```bash
 cat > "$WORKDIR/summary.sql" <<'SQL'
@@ -99,18 +131,40 @@ SELECT json_build_object(
                AND "finished_at" IS NOT NULL)
 )::text;
 SQL
+
+cat > "$WORKDIR/schema-state.sql" <<'SQL'
+SELECT json_build_object(
+  'token_table', to_regclass('"AuthEmailToken"') IS NOT NULL,
+  'purpose_enum', EXISTS (SELECT 1 FROM pg_type WHERE typname = 'AuthEmailTokenPurpose'),
+  'pending_column', EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'User'
+        AND column_name = 'emailVerificationPending'
+        AND data_type = 'boolean' AND is_nullable = 'NO'
+        AND column_default IS NOT NULL),
+  'token_indexes', (SELECT count(*) FROM pg_indexes
+      WHERE schemaname = 'public' AND tablename = 'AuthEmailToken'
+        AND indexname IN ('AuthEmailToken_pkey', 'AuthEmailToken_tokenHash_key',
+                          'AuthEmailToken_userId_purpose_idx',
+                          'AuthEmailToken_expiresAt_idx')),
+  'user_fk_cascade', EXISTS (SELECT 1 FROM pg_constraint
+      WHERE conname = 'AuthEmailToken_userId_fkey'
+        AND confdeltype = 'c' AND confupdtype = 'c')
+)::text;
+SQL
 ```
 
-Agora a captura com escrita congelada:
+Agora a captura sem escritores:
 
 ```bash
-docker pause "$BACKEND_CONTAINER" > /dev/null
-resume_backend() { docker unpause "$BACKEND_CONTAINER" > /dev/null 2>&1 || true; }
-trap resume_backend EXIT
+docker stop -t 30 "$BACKEND_CONTAINER" > /dev/null
+trap 'docker start "$BACKEND_CONTAINER" >/dev/null 2>&1 || true' EXIT
+wait_no_other_db_clients
 
 docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
   -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/before.json"
 cat "$WORKDIR/before.json"
+jq -e '.migrations == 52 and .incomplete == 0 and .target == 0' \
+  "$WORKDIR/before.json" > /dev/null
 
 docker exec "$DB_CONTAINER" pg_dump -U demanage -d demanage \
   --format=custom --no-owner --no-privileges > "$WORKDIR/demanage.dump"
@@ -121,15 +175,16 @@ docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
   -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/before-after-dump.json"
 diff -u "$WORKDIR/before.json" "$WORKDIR/before-after-dump.json"
 
-docker unpause "$BACKEND_CONTAINER" > /dev/null
+docker start "$BACKEND_CONTAINER" > /dev/null
 trap - EXIT
+wait_backend_healthy
 ```
 
-Se o `diff` falhar, existiu outro escritor durante o congelamento: descarte este
-dump e repita com todos os escritores parados. Exigir no `before.json`:
-`migrations=52`, `incomplete=0` e `target=0`; qualquer outro valor = **PARAR**.
-O `before-after-dump.json` igual ao `before.json` comprova que o dump e o
-inventário são do mesmo estado. Copiar o dump para outro dispositivo é
+Se o `diff` falhar, existiu outro escritor durante a captura: descarte este
+dump e repita com todos os escritores parados. O `before.json` já foi validado
+com `migrations=52`, `incomplete=0` e `target=0`; qualquer falha nessa validação
+= **PARAR**. O `before-after-dump.json` igual ao `before.json` comprova que o
+dump e o inventário são do mesmo estado. Copiar o dump para outro dispositivo é
 recomendado.
 
 ## 2. Ensaio em PostgreSQL 18 isolado
@@ -170,27 +225,20 @@ Exigir no clone migrado: `migrations=53`, `incomplete=0`, `target=1` e todas as
 contagens/somas de dados idênticas ao `before.json`:
 
 ```bash
+jq -e '.migrations == 53 and .incomplete == 0 and .target == 1' \
+  "$WORKDIR/rehearsal-after.json" > /dev/null
 jq -e --slurpfile before "$WORKDIR/before.json" \
   '(del(.migrations, .incomplete, .target)) ==
    ($before[0] | del(.migrations, .incomplete, .target))' \
   "$WORKDIR/rehearsal-after.json"
 
-cat > "$WORKDIR/schema-check.sql" <<'SQL'
-SELECT to_regclass('"AuthEmailToken"') IS NOT NULL AS token_table,
-       EXISTS (SELECT 1 FROM pg_type WHERE typname = 'AuthEmailTokenPurpose') AS purpose_enum,
-       EXISTS (SELECT 1 FROM information_schema.columns
-               WHERE table_name = 'User' AND column_name = 'emailVerificationPending'
-                 AND data_type = 'boolean' AND is_nullable = 'NO'
-                 AND column_default IS NOT NULL) AS pending_column,
-       EXISTS (SELECT 1 FROM pg_constraint
-               WHERE conname = 'AuthEmailToken_userId_fkey'
-                 AND confdeltype = 'c' AND confupdtype = 'c') AS user_fk_cascade;
-SQL
 docker exec -i "$PG" psql -U demanage -d demanage \
-  -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/schema-check.sql"
+  -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/schema-state.sql" > "$WORKDIR/rehearsal-schema.json"
+cat "$WORKDIR/rehearsal-schema.json"
+jq -e '.token_table and .purpose_enum and .pending_column
+       and .token_indexes == 4 and .user_fk_cascade' \
+  "$WORKDIR/rehearsal-schema.json"
 ```
-
-A última linha deve ser `t|t|t|t`.
 
 ### Compatibilidade da imagem anterior com a cópia migrada (DEM-01)
 
@@ -269,6 +317,77 @@ probe candidate "$BACKEND_IMAGE"
 
 Só continue se os dois modos imprimirem `ISOLATED_COMPATIBILITY_PASS`.
 
+### Ensaio da falha da migration e da recuperação
+
+Numa cópia descartável, provoque uma falha real do `prisma migrate deploy`
+(conflito no primeiro DDL), confirme o registro incompleto no histórico e
+execute o mesmo ramo de recuperação do passo 3: banco recriado, dump
+pré-migração restaurado, inventário idêntico e imagem antiga saudável.
+
+```bash
+PG_FAIL="issue218-db-fail-$(date -u +%s)"
+PG_FAIL_PASS="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+docker run -d --name "$PG_FAIL" --network "$NET" \
+  -e POSTGRES_USER=demanage -e POSTGRES_PASSWORD="$PG_FAIL_PASS" -e POSTGRES_DB=demanage \
+  "$POSTGRES_IMAGE" > /dev/null
+for i in $(seq 1 60); do
+  docker exec "$PG_FAIL" pg_isready -U demanage -d demanage > /dev/null 2>&1 && break
+  sleep 1
+done
+docker cp "$WORKDIR/demanage.dump" "$PG_FAIL:/tmp/demanage.dump"
+docker exec "$PG_FAIL" pg_restore -U demanage -d demanage \
+  --no-owner --no-privileges --exit-on-error /tmp/demanage.dump
+
+# Conflito proposital na primeira instrucao da migration.
+docker exec -i "$PG_FAIL" psql -U demanage -d demanage \
+  -X -v ON_ERROR_STOP=1 -c \
+  "CREATE TYPE \"AuthEmailTokenPurpose\" AS ENUM ('EMAIL_VERIFICATION', 'PASSWORD_RESET')"
+if docker run --rm --network "$NET" --security-opt no-new-privileges:true \
+  -e DATABASE_URL="postgresql://demanage:${PG_FAIL_PASS}@${PG_FAIL}:5432/demanage?schema=public" \
+  --entrypoint ./node_modules/.bin/prisma "$BACKEND_IMAGE" migrate deploy \
+  > "$WORKDIR/rehearsal-failure-prisma.log" 2>&1; then
+  echo "Falha esperada nao ocorreu"; exit 1
+fi
+cat "$WORKDIR/rehearsal-failure-prisma.log"
+
+failed_row="$(docker exec -i "$PG_FAIL" psql -U demanage -d demanage \
+  -X -A -t -v ON_ERROR_STOP=1 -c \
+  "SELECT count(*) FROM \"_prisma_migrations\"
+    WHERE \"migration_name\" = '$MIGRATION'
+      AND (\"finished_at\" IS NULL OR \"rolled_back_at\" IS NOT NULL)")"
+[[ "$failed_row" == 1 ]]
+
+# Ramo de recuperacao: recria o banco e restaura o dump pre-migracao.
+docker exec "$PG_FAIL" psql -U demanage -d postgres -X -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE demanage' -c 'CREATE DATABASE demanage OWNER demanage'
+docker exec "$PG_FAIL" pg_restore -U demanage -d demanage \
+  --no-owner --no-privileges --exit-on-error /tmp/demanage.dump
+docker exec -i "$PG_FAIL" psql -U demanage -d demanage \
+  -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/rehearsal-recovered.json"
+diff -u "$WORKDIR/before.json" "$WORKDIR/rehearsal-recovered.json"
+
+docker run -d --rm --name issue218-fail-old --network "$NET" --read-only \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+  -e DATABASE_URL="postgresql://demanage:${PG_FAIL_PASS}@${PG_FAIL}:5432/demanage?schema=public" \
+  -e JWT_SECRET="$JWT_SECRET" -e JWT_EXPIRES_IN=7d -e NODE_ENV=production \
+  -e API_PORT=8888 -e APP_URL=https://demanage.biel.dev.br "$OLD_IMAGE" > /dev/null
+for i in $(seq 1 70); do
+  if docker exec issue218-fail-old node -e \
+    "fetch('http://127.0.0.1:8888/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+    break
+  fi
+  sleep 1
+done
+docker exec issue218-fail-old node -e \
+  "fetch('http://127.0.0.1:8888/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+docker rm -f issue218-fail-old > /dev/null
+docker rm -f "$PG_FAIL" > /dev/null
+```
+
+Só continue se a falha tiver deixado `failed_row=1` e se, após a restauração, o
+inventário bater com `before.json` e a imagem antiga responder `health` 200.
+
 ### Recibo do ensaio
 
 ```bash
@@ -298,18 +417,61 @@ Antes de aplicar, reconfirmar: aplicação viva saudável em `347bd5c`, sem diá
 de deploy. A migração é aditiva e feita com a CLI Prisma da imagem imutável
 candidata, somente trocando o histórico do Prisma.
 
-Como o backend antigo continua atendendo, uma gravação legítima entre
-`live-before.json` e `live-after.json` quebraria a igualdade exigida abaixo.
-Para congelar as escritas, pare o backend de forma limpa durante a janela curta
-da migração (poucos segundos de indisponibilidade); parar em vez de pausar
-fecha as transações abertas que poderiam segurar locks contra o DDL. O `trap`
-religa o container antigo se algum comando falhar. Só o backend escreve no
-banco; não execute outro escritor durante essa janela.
+Para que `live-before.json`, o dump de segurança, a migração e `live-after.json`
+sejam do mesmo estado, pare o backend de forma limpa e confirme que nenhuma
+sessão de cliente restou no banco (`wait_no_other_db_clients`). Só o backend
+escreve; não execute outro escritor durante a janela curta de indisponibilidade.
+O dump `live-before.dump` é feito com o backend parado: é o estado exato antes
+da migração, então restaurá-lo não perde escritas. Não use um `trap` que só
+chama `docker start`: o entrypoint da imagem antiga executa
+`prisma migrate deploy` e pode sair com `P3009` se houver registro incompleto.
+A falha entra no ramo de recuperação abaixo; o ensaio da seção 2 valida o mesmo
+ramo (restaurar o dump pré-migração e conferir a imagem antiga saudável) antes
+de usar em produção.
 
 ```bash
+recover_failed_migration() {
+  docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
+    -X -A -t -v ON_ERROR_STOP=1 -c \
+    "SELECT coalesce(json_agg(row_to_json(t)), '[]'::json)::text
+       FROM (SELECT \"migration_name\", \"checksum\", \"started_at\",
+                    \"finished_at\", \"rolled_back_at\", \"logs\"
+               FROM \"_prisma_migrations\"
+              ORDER BY \"started_at\") t;" > "$WORKDIR/failed-ledger.json"
+  docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
+    -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/schema-state.sql" > "$WORKDIR/failed-schema.json"
+  local bad
+  bad="$(jq '[.[] | select(.finished_at == null or .rolled_back_at != null)] | length' \
+    "$WORKDIR/failed-ledger.json")"
+  if [[ "$bad" == 0 ]] && jq -e \
+    '.token_table == false and .purpose_enum == false and .pending_column == false
+     and .token_indexes == 0 and .user_fk_cascade == false' \
+    "$WORKDIR/failed-schema.json" > /dev/null; then
+    echo "Falha antes de qualquer DDL/registro; religando backend antigo."
+  else
+    echo "Falha deixou historico/schema sujos; restaurando live-before.dump."
+    docker exec "$DB_CONTAINER" psql -U demanage -d postgres -X -v ON_ERROR_STOP=1 \
+      -c 'DROP DATABASE demanage' -c 'CREATE DATABASE demanage OWNER demanage'
+    docker cp "$WORKDIR/live-before.dump" "$DB_CONTAINER:/tmp/issue218-live-before.dump"
+    docker exec "$DB_CONTAINER" pg_restore -U demanage -d demanage \
+      --no-owner --no-privileges --exit-on-error /tmp/issue218-live-before.dump
+    docker exec "$DB_CONTAINER" rm -f /tmp/issue218-live-before.dump
+    docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
+      -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/live-recovered.json"
+    jq -e '.migrations == 52 and .incomplete == 0 and .target == 0' \
+      "$WORKDIR/live-recovered.json" > /dev/null
+    jq -e --slurpfile before "$WORKDIR/live-before.json" \
+      '(del(.migrations, .incomplete, .target)) ==
+       ($before[0] | del(.migrations, .incomplete, .target))' \
+      "$WORKDIR/live-recovered.json" > /dev/null
+  fi
+  docker start "$BACKEND_CONTAINER" > /dev/null
+  wait_backend_healthy
+}
+
 docker stop -t 30 "$BACKEND_CONTAINER" > /dev/null
-restart_backend() { docker start "$BACKEND_CONTAINER" > /dev/null 2>&1 || true; }
-trap restart_backend EXIT
+trap 'echo "Backend parado; execute recover_failed_migration ou a restauracao controlada da secao 6." >&2' EXIT
+wait_no_other_db_clients
 
 docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
   -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/live-before.json"
@@ -317,16 +479,31 @@ cat "$WORKDIR/live-before.json"
 jq -e '.migrations == 52 and .incomplete == 0 and .target == 0' \
   "$WORKDIR/live-before.json" > /dev/null
 
+docker exec "$DB_CONTAINER" pg_dump -U demanage -d demanage \
+  --format=custom --no-owner --no-privileges > "$WORKDIR/live-before.dump"
+docker exec -i "$DB_CONTAINER" pg_restore --list < "$WORKDIR/live-before.dump" > /dev/null
+sha256sum "$WORKDIR/live-before.dump" | tee "$WORKDIR/live-before-dump.sha256"
+
 DB_PASSWORD="$(docker exec "$DB_CONTAINER" sh -ec 'printf "%s" "$POSTGRES_PASSWORD"')"
 : "${DB_PASSWORD:?Missing production DB credential}"
-POSTGRES_PASSWORD="$DB_PASSWORD" docker run --rm --network "container:$DB_CONTAINER" \
+migration_status=0
+if ! POSTGRES_PASSWORD="$DB_PASSWORD" docker run --rm --network "container:$DB_CONTAINER" \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --tmpfs /tmp:rw,noexec,nosuid,size=16m \
   -e POSTGRES_PASSWORD --entrypoint /bin/sh "$BACKEND_IMAGE" -ec '
     export DATABASE_URL=$(node -e "process.stdout.write(\"postgresql://demanage:\" + encodeURIComponent(process.env.POSTGRES_PASSWORD) + \"@127.0.0.1:5432/demanage?schema=public\")");
     exec ./node_modules/.bin/prisma migrate deploy
-  ' 2>&1 | tee "$WORKDIR/live-migrate.log"
+  ' 2>&1 | tee "$WORKDIR/live-migrate.log"; then
+  migration_status=1
+fi
 unset DB_PASSWORD
+
+if [[ "$migration_status" != 0 ]]; then
+  recover_failed_migration
+  echo "MIGRACAO FALHOU; estado anterior restaurado e API antiga saudavel; NAO promover." >&2
+  trap - EXIT
+  exit 1
+fi
 
 docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
   -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/live-after.json"
@@ -334,12 +511,7 @@ cat "$WORKDIR/live-after.json"
 
 docker start "$BACKEND_CONTAINER" > /dev/null
 trap - EXIT
-for i in $(seq 1 30); do
-  health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$BACKEND_CONTAINER")"
-  [[ "$health" == healthy ]] && break
-  sleep 2
-done
-[[ "$health" == healthy ]]
+wait_backend_healthy
 
 jq -e '.migrations == 53 and .incomplete == 0 and .target == 1' \
   "$WORKDIR/live-after.json" > /dev/null
@@ -349,14 +521,23 @@ jq -e --slurpfile before "$WORKDIR/live-before.json" \
   "$WORKDIR/live-after.json" > /dev/null
 ```
 
+Se a migração falhar, `recover_failed_migration` grava o histórico em
+`failed-ledger.json` e o schema em `failed-schema.json`, restaura
+`live-before.dump` quando existe qualquer registro incompleto/rolled-back ou
+objeto parcial, confere `migrations=52`, `incomplete=0`, `target=0` e o
+inventário igual a `live-before.json`, e só então religa o backend antigo e
+espera `healthy`. Em qualquer falha da própria recuperação, mantenha o backend
+parado, o timer desligado e siga a restauração controlada da seção 6. Nunca
+religue o backend antigo com histórico incompleto sem essa verificação.
+
 Só o `POSTGRES_PASSWORD` é repassado ao container da CLI, lido do próprio
 container do banco; o restante do ambiente de produção (JWT, SMTP, OAuth etc.)
-nunca entra nesse processo. Exigir: `live-before` com `migrations=52`,
+nunca entra nesse processo. Exigir no sucesso: `live-before` com `migrations=52`,
 `incomplete=0`, `target=0`; `live-after` com `migrations=53`, `incomplete=0`,
 `target=1`; contagens/somas de `User`, `Expense`, `Entry`, `ExpensePayment` e
 `EntryReceipt` iguais entre `live-before.json` e `live-after.json`; e o backend
-antigo de volta `healthy`. Se algo divergir, **PARAR** e preservar dump, provas,
-`live-migrate.log` e logs.
+antigo de volta `healthy`. Se algo divergir, **PARAR** e preservar
+`live-before.dump`, provas, `live-migrate.log` e logs.
 
 ```bash
 REHEARSAL_SHA="$(cut -d' ' -f1 "$WORKDIR/rehearsal-proof.sha256")"
