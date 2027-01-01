@@ -177,6 +177,23 @@ class Issue218ReleaseGateTests(unittest.TestCase):
         self.assertIn("rehearsal-recovered.json", runbook)
         self.assertIn("issue218-fail-old", runbook)
         self.assertIn('docker exec issue218-fail-old node -e', runbook)
+        recovery = runbook.split("recover_failed_migration() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("demanage_recover_issue218", recovery)
+        drop = recovery.index("'DROP DATABASE demanage'")
+        self.assertLess(recovery.index('pg_restore -U demanage -d "$recovery_db"'), drop)
+        self.assertLess(recovery.index("live-recovered.json"), drop)
+        self.assertIn("ALTER DATABASE", recovery)
+        self.assertIn("RENAME TO demanage", recovery)
+        failure_rehearsal = runbook.split(
+            "### Ensaio da falha da migration e da recuperação", 1
+        )[1].split("### Recibo do ensaio", 1)[0]
+        recovery_start = failure_rehearsal.index("RECOVERY_DB=")
+        rehearsal_drop = failure_rehearsal.index("'DROP DATABASE demanage'", recovery_start)
+        self.assertIn("pg_restore", failure_rehearsal[recovery_start:rehearsal_drop])
+        rollback = runbook.split("## 6. Voltar atrás", 1)[1]
+        rollback_start = rollback.index("RECOVERY_DB=")
+        rollback_drop = rollback.index("'DROP DATABASE demanage'", rollback_start)
+        self.assertIn("pg_restore", rollback[rollback_start:rollback_drop])
 
     def test_runbook_passes_only_db_credential_to_migration_container(self):
         runbook = (ROOT / "docs/issue218-production-release.md").read_text(encoding="utf-8")

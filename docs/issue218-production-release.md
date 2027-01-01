@@ -357,11 +357,19 @@ failed_row="$(docker exec -i "$PG_FAIL" psql -U demanage -d demanage \
       AND (\"finished_at\" IS NULL OR \"rolled_back_at\" IS NOT NULL)")"
 [[ "$failed_row" == 1 ]]
 
-# Ramo de recuperacao: recria o banco e restaura o dump pre-migracao.
+# Ramo de recuperacao: restaura em banco separado, confere e so entao substitui.
+RECOVERY_DB="demanage_recover_issue218"
 docker exec "$PG_FAIL" psql -U demanage -d postgres -X -v ON_ERROR_STOP=1 \
-  -c 'DROP DATABASE demanage' -c 'CREATE DATABASE demanage OWNER demanage'
-docker exec "$PG_FAIL" pg_restore -U demanage -d demanage \
+  -c "DROP DATABASE IF EXISTS \"$RECOVERY_DB\"" \
+  -c "CREATE DATABASE \"$RECOVERY_DB\" OWNER demanage"
+docker exec "$PG_FAIL" pg_restore -U demanage -d "$RECOVERY_DB" \
   --no-owner --no-privileges --exit-on-error /tmp/demanage.dump
+docker exec -i "$PG_FAIL" psql -U demanage -d "$RECOVERY_DB" \
+  -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/rehearsal-recovered.json"
+diff -u "$WORKDIR/before.json" "$WORKDIR/rehearsal-recovered.json"
+docker exec "$PG_FAIL" psql -U demanage -d postgres -X -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE demanage' \
+  -c "ALTER DATABASE \"$RECOVERY_DB\" RENAME TO demanage"
 docker exec -i "$PG_FAIL" psql -U demanage -d demanage \
   -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/rehearsal-recovered.json"
 diff -u "$WORKDIR/before.json" "$WORKDIR/rehearsal-recovered.json"
@@ -449,20 +457,30 @@ recover_failed_migration() {
     "$WORKDIR/failed-schema.json" > /dev/null; then
     echo "Falha antes de qualquer DDL/registro; religando backend antigo."
   else
-    echo "Falha deixou historico/schema sujos; restaurando live-before.dump."
+    echo "Falha deixou historico/schema sujos; restaurando live-before.dump em banco separado."
+    local recovery_db="demanage_recover_issue218"
     docker exec "$DB_CONTAINER" psql -U demanage -d postgres -X -v ON_ERROR_STOP=1 \
-      -c 'DROP DATABASE demanage' -c 'CREATE DATABASE demanage OWNER demanage'
+      -c "DROP DATABASE IF EXISTS \"$recovery_db\"" \
+      -c "CREATE DATABASE \"$recovery_db\" OWNER demanage"
     docker cp "$WORKDIR/live-before.dump" "$DB_CONTAINER:/tmp/issue218-live-before.dump"
-    docker exec "$DB_CONTAINER" pg_restore -U demanage -d demanage \
+    docker exec "$DB_CONTAINER" pg_restore -U demanage -d "$recovery_db" \
       --no-owner --no-privileges --exit-on-error /tmp/issue218-live-before.dump
     docker exec "$DB_CONTAINER" rm -f /tmp/issue218-live-before.dump
-    docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
+    docker exec -i "$DB_CONTAINER" psql -U demanage -d "$recovery_db" \
       -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/live-recovered.json"
     jq -e '.migrations == 52 and .incomplete == 0 and .target == 0' \
       "$WORKDIR/live-recovered.json" > /dev/null
     jq -e --slurpfile before "$WORKDIR/live-before.json" \
       '(del(.migrations, .incomplete, .target)) ==
        ($before[0] | del(.migrations, .incomplete, .target))' \
+      "$WORKDIR/live-recovered.json" > /dev/null
+    wait_no_other_db_clients
+    docker exec "$DB_CONTAINER" psql -U demanage -d postgres -X -v ON_ERROR_STOP=1 \
+      -c 'DROP DATABASE demanage' \
+      -c "ALTER DATABASE \"$recovery_db\" RENAME TO demanage"
+    docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
+      -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/live-recovered.json"
+    jq -e '.migrations == 52 and .incomplete == 0 and .target == 0' \
       "$WORKDIR/live-recovered.json" > /dev/null
   fi
   docker start "$BACKEND_CONTAINER" > /dev/null
@@ -522,13 +540,19 @@ jq -e --slurpfile before "$WORKDIR/live-before.json" \
 ```
 
 Se a migração falhar, `recover_failed_migration` grava o histórico em
-`failed-ledger.json` e o schema em `failed-schema.json`, restaura
-`live-before.dump` quando existe qualquer registro incompleto/rolled-back ou
-objeto parcial, confere `migrations=52`, `incomplete=0`, `target=0` e o
-inventário igual a `live-before.json`, e só então religa o backend antigo e
-espera `healthy`. Em qualquer falha da própria recuperação, mantenha o backend
-parado, o timer desligado e siga a restauração controlada da seção 6. Nunca
-religue o backend antigo com histórico incompleto sem essa verificação.
+`failed-ledger.json` e o schema em `failed-schema.json`. Quando existe qualquer
+registro incompleto/rolled-back ou objeto parcial, o banco atual **não** é
+substituído de imediato: o dump `live-before.dump` é restaurado no banco
+separado `demanage_recover_issue218`, onde são conferidos `migrations=52`,
+`incomplete=0`, `target=0` e o inventário igual a `live-before.json`; só depois
+de tudo validado o banco antigo é trocado (`DROP DATABASE demanage` +
+`ALTER DATABASE ... RENAME TO demanage`) e a versão final é reconferida. Se a
+cópia ou o `pg_restore` falhar, o banco ativo permanece preservado (mesmo que
+parcialmente migrado) e o operador pode corrigir o problema e repetir a
+restauração para o banco separado. Em seguida o backend antigo é religado e
+deve ficar `healthy`. Em qualquer falha da própria recuperação, mantenha o
+backend parado, o timer desligado e siga a restauração controlada da seção 6.
+Nunca religue o backend antigo com histórico incompleto sem essa verificação.
 
 Só o `POSTGRES_PASSWORD` é repassado ao container da CLI, lido do próprio
 container do banco; o restante do ambiente de produção (JWT, SMTP, OAuth etc.)
@@ -616,13 +640,25 @@ sudo systemctl disable --now demanage-cd.timer
 docker stop "$BACKEND_CONTAINER"
 docker exec "$DB_CONTAINER" pg_dump -U demanage -d demanage \
   --format=custom --no-owner --no-privileges > "$WORKDIR/before-restore.dump"
-docker exec "$DB_CONTAINER" psql -U demanage -d postgres -X -v ON_ERROR_STOP=1 \
-  -c 'DROP DATABASE demanage' -c 'CREATE DATABASE demanage OWNER demanage'
+RECOVERY_DB="demanage_recover_issue218"
 docker cp "$WORKDIR/demanage.dump" "$DB_CONTAINER:/tmp/demanage.dump"
-docker exec "$DB_CONTAINER" pg_restore -U demanage -d demanage \
+docker exec "$DB_CONTAINER" psql -U demanage -d postgres -X -v ON_ERROR_STOP=1 \
+  -c "DROP DATABASE IF EXISTS \"$RECOVERY_DB\"" \
+  -c "CREATE DATABASE \"$RECOVERY_DB\" OWNER demanage"
+docker exec "$DB_CONTAINER" pg_restore -U demanage -d "$RECOVERY_DB" \
   --no-owner --no-privileges --exit-on-error /tmp/demanage.dump
 docker exec "$DB_CONTAINER" rm -f /tmp/demanage.dump
+docker exec -i "$DB_CONTAINER" psql -U demanage -d "$RECOVERY_DB" \
+  -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/restore-check.json"
+diff -u "$WORKDIR/before.json" "$WORKDIR/restore-check.json"
+docker exec "$DB_CONTAINER" psql -U demanage -d postgres -X -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE demanage' \
+  -c "ALTER DATABASE \"$RECOVERY_DB\" RENAME TO demanage"
 ```
+
+O banco atual só é substituído depois de a restauração completa ter sido
+conferida no banco separado; se `docker cp` ou `pg_restore` falhar, o banco
+anterior e o `before-restore.dump` continuam preservados.
 
 Depois subir de novo a imagem anterior pelo procedimento controlado, conferir
 saúde, `migrations=52` e as contagens. Nunca rodar `docker compose down -v`,
