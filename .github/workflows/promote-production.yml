@@ -75,6 +75,18 @@ on:
         description: 'Issue 207 exact release: verified live migration receipt SHA256'
         required: false
         type: string
+      reviewed_issue218_backup_sha256:
+        description: 'Issue 218 exact release: verified production backup SHA256'
+        required: false
+        type: string
+      reviewed_issue218_rehearsal_sha256:
+        description: 'Issue 218 exact release: isolated PostgreSQL 18 restore and migration receipt SHA256'
+        required: false
+        type: string
+      reviewed_issue218_live_migration_sha256:
+        description: 'Issue 218 exact release: verified live migration receipt SHA256'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -114,6 +126,9 @@ jobs:
       REVIEWED_ISSUE207_BACKUP_SHA256: ${{ inputs.reviewed_issue207_backup_sha256 }}
       REVIEWED_ISSUE207_REHEARSAL_SHA256: ${{ inputs.reviewed_issue207_rehearsal_sha256 }}
       REVIEWED_ISSUE207_LIVE_MIGRATION_SHA256: ${{ inputs.reviewed_issue207_live_migration_sha256 }}
+      REVIEWED_ISSUE218_BACKUP_SHA256: ${{ inputs.reviewed_issue218_backup_sha256 }}
+      REVIEWED_ISSUE218_REHEARSAL_SHA256: ${{ inputs.reviewed_issue218_rehearsal_sha256 }}
+      REVIEWED_ISSUE218_LIVE_MIGRATION_SHA256: ${{ inputs.reviewed_issue218_live_migration_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -232,6 +247,15 @@ jobs:
               exit 1
             fi
           fi
+          if [[ -n "$REVIEWED_ISSUE218_BACKUP_SHA256" ||
+                -n "$REVIEWED_ISSUE218_REHEARSAL_SHA256" ||
+                -n "$REVIEWED_ISSUE218_LIVE_MIGRATION_SHA256" ]]; then
+            if [[ "$PREVIOUS_SHA" != '347bd5c88645626fdb28cf376a4cfce387f3c9e7' ||
+                  "$TARGET_SHA" != '59efe556dc9bd7d20e8341e376305fadcba24b86' ]]; then
+              echo "::error::Issue218 proof inputs cannot be reused on another release."
+              exit 1
+            fi
+          fi
           if ! git diff --quiet "$PREVIOUS_SHA" "$TARGET_SHA" -- \
             backend/prisma backend/prisma.config.ts backend/entrypoint.sh docker-compose.prod.yml; then
             # Strictly scoped, single-release exception: this exact SHA was
@@ -278,6 +302,13 @@ jobs:
                     -n "$REVIEWED_ISSUE207_LIVE_MIGRATION_SHA256" ]]; then
               echo "ISSUE207_IMAGE_CHECK_REQUIRED=1" >> "$GITHUB_ENV"
               echo "::notice::Issue207 exact release: verifying reviewed bytes, three proofs and both OCI digests."
+            elif [[ "$PREVIOUS_SHA" == '347bd5c88645626fdb28cf376a4cfce387f3c9e7' &&
+                    "$TARGET_SHA" == '59efe556dc9bd7d20e8341e376305fadcba24b86' &&
+                    -n "$REVIEWED_ISSUE218_BACKUP_SHA256" &&
+                    -n "$REVIEWED_ISSUE218_REHEARSAL_SHA256" &&
+                    -n "$REVIEWED_ISSUE218_LIVE_MIGRATION_SHA256" ]]; then
+              echo "ISSUE218_IMAGE_CHECK_REQUIRED=1" >> "$GITHUB_ENV"
+              echo "::notice::Issue218 exact release: verifying reviewed bytes, three proofs and both OCI digests."
             else
               echo "::error::Migrations, entrypoint or base Compose changed; production promotion blocked. A separate reviewed migration is required."
               exit 1
@@ -328,6 +359,14 @@ jobs:
               --backup-sha256 "$REVIEWED_ISSUE207_BACKUP_SHA256" \
               --rehearsal-sha256 "$REVIEWED_ISSUE207_REHEARSAL_SHA256" \
               --live-migration-sha256 "$REVIEWED_ISSUE207_LIVE_MIGRATION_SHA256" \
+              --backend "$BACKEND_IMAGE" --frontend "$FRONTEND_IMAGE"
+          fi
+          if [[ "${ISSUE218_IMAGE_CHECK_REQUIRED:-}" == 1 ]]; then
+            python3 ops/cd/issue218_release_gate.py \
+              --repo . --previous "$PREVIOUS_SHA" --target "$TARGET_SHA" \
+              --backup-sha256 "$REVIEWED_ISSUE218_BACKUP_SHA256" \
+              --rehearsal-sha256 "$REVIEWED_ISSUE218_REHEARSAL_SHA256" \
+              --live-migration-sha256 "$REVIEWED_ISSUE218_LIVE_MIGRATION_SHA256" \
               --backend "$BACKEND_IMAGE" --frontend "$FRONTEND_IMAGE"
           fi
           if [[ "${ISSUE122_IMAGE_CHECK_REQUIRED:-}" == 1 ]]; then
