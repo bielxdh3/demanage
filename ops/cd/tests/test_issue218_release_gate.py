@@ -69,8 +69,15 @@ class Issue218ReleaseGateTests(unittest.TestCase):
             "55fdc563d913db897c07104eadeef4453b42d2ef16555e8e358a9aa84a5cc9df",
         )
 
-    def test_recorded_evidence_stays_closed_until_server_proofs_are_reviewed(self):
-        self.assertIsNone(gate.EVIDENCE)
+    def test_recorded_evidence_pins_the_reviewed_server_proofs(self):
+        self.assertEqual(gate.EVIDENCE.backup_sha256, "5ee0187009fbf1833be1ad3f7ab241c6d2fd36cf8cec7dda97d30007b4e62cde")
+        self.assertEqual(gate.EVIDENCE.rehearsal_sha256, "2998c23d0b1facabbc0d17fd5fe5d86f077c2b2ad4fd714675ef02f1c1d6dc86")
+        self.assertEqual(gate.EVIDENCE.live_migration_sha256, "c9f6c126f998c0216700adec3d8a12f18188e2ecfe071ea315b04a3f173a23e7")
+        self.assertEqual(gate.EVIDENCE.backend, "ghcr.io/bielxdh3/demanage-backend@sha256:15b365bbd5f200b4b717ee3e1a6b9d3f3aab7984dc2bc2fddd96736bff469521")
+        self.assertEqual(gate.EVIDENCE.frontend, "ghcr.io/bielxdh3/demanage-frontend@sha256:011e727c8ebbb6d95d872cfb4227ec3ee30d5692648466ed82921afd185c4a9e")
+        self.assertEqual(gate.EVIDENCE.authorized_at, datetime(2027, 1, 1, 9, 2, tzinfo=timezone.utc))
+
+    def test_missing_evidence_stays_closed(self):
         with self.assertRaisesRegex(RuntimeError, "not been reviewed"):
             self.check(evidence=None)
 
@@ -179,9 +186,11 @@ class Issue218ReleaseGateTests(unittest.TestCase):
         self.assertIn('docker exec issue218-fail-old node -e', runbook)
         recovery = runbook.split("recover_failed_migration() {", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("demanage_recover_issue218", recovery)
-        drop = recovery.index("'DROP DATABASE demanage'")
-        self.assertLess(recovery.index('pg_restore -U demanage -d "$recovery_db"'), drop)
-        self.assertLess(recovery.index("live-recovered.json"), drop)
+        # The live failed database is kept under another name, never dropped.
+        self.assertNotIn("'DROP DATABASE demanage'", recovery)
+        swap = recovery.index("'ALTER DATABASE demanage RENAME TO demanage_failed_218'")
+        self.assertLess(recovery.index('pg_restore -U demanage -d "$recovery_db"'), swap)
+        self.assertLess(recovery.index("live-recovered.json"), swap)
         self.assertIn("ALTER DATABASE", recovery)
         self.assertIn("RENAME TO demanage", recovery)
         failure_rehearsal = runbook.split(

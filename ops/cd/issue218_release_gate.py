@@ -2,9 +2,8 @@
 
 Eligibility only: cannot approve production, alter GitHub's protected
 environment, or bypass the Debian pull-only deploy agent. The guarded bytes are
-reviewed here. The merge commit, images, backup, rehearsal and live-migration
-receipt do not exist yet, so EVIDENCE stays None (everything blocked) until a
-separate reviewed change records them; see docs/issue218-production-release.md.
+reviewed here. EVIDENCE records the reviewed server receipts for one 48-hour window;
+see docs/issue218-production-release.md.
 """
 
 from __future__ import annotations
@@ -50,7 +49,15 @@ class Evidence:
 # Filled only by a separate reviewed change after the server produced the
 # backup, isolated rehearsal and live-migration receipts. Until then all
 # promotions for this pair are blocked.
-EVIDENCE: Evidence | None = None
+EVIDENCE: Evidence | None = Evidence(
+    target_commit=TARGET_COMMIT,
+    backup_sha256="5ee0187009fbf1833be1ad3f7ab241c6d2fd36cf8cec7dda97d30007b4e62cde",
+    rehearsal_sha256="2998c23d0b1facabbc0d17fd5fe5d86f077c2b2ad4fd714675ef02f1c1d6dc86",
+    live_migration_sha256="c9f6c126f998c0216700adec3d8a12f18188e2ecfe071ea315b04a3f173a23e7",
+    backend="ghcr.io/bielxdh3/demanage-backend@sha256:15b365bbd5f200b4b717ee3e1a6b9d3f3aab7984dc2bc2fddd96736bff469521",
+    frontend="ghcr.io/bielxdh3/demanage-frontend@sha256:011e727c8ebbb6d95d872cfb4227ec3ee30d5692648466ed82921afd185c4a9e",
+    authorized_at=datetime(2027, 1, 1, 9, 2, tzinfo=timezone.utc),
+)
 
 
 def verify_one_time_issue218_release(

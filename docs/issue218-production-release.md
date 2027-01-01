@@ -1,9 +1,11 @@
 # Publicação 347bd5c → 59efe55: backup, ensaio, migração e retorno
 
-Nada aqui foi executado. A trava está **fechada** (`EVIDENCE = None` em
-`ops/cd/issue218_release_gate.py`): sem as três provas privadas revisadas e os
-dois digests OCI, a promoção deste par continua bloqueada. Cada passo que toca o
-servidor precisa de autorização explícita do dono.
+**As seções 1 a 3 e o PR de evidência da seção 4 já foram executados em
+01/01/2027. Não repita esses passos:** a base viva já tem a migration, e a
+seção 3 pararia o backend para então falhar na conferência das 52 migrations.
+Falta a promoção (seção 4) e a conferência (seção 5), dentro da janela de 48
+horas gravada em `EVIDENCE` (`ops/cd/issue218_release_gate.py`). Cada passo que
+toca o servidor precisa de autorização explícita do dono.
 
 ## O que a trava fixa
 
@@ -14,7 +16,7 @@ servidor precisa de autorização explícita do dono.
   - `backend/prisma/schema.prisma` (M, blob `0c2acfc9793cc1b9f4c256b367f90d59d7508949`)
   - `docker-compose.prod.yml` (M, blob `2d9bb67dbd608d7f81ffb33a8cf5bf1535438fa0`)
 - `backend/entrypoint.sh` e `backend/prisma.config.ts` **não** mudaram.
-- A base viva tem 52 migrations concluídas; o alvo tem 53 e a nova migration
+- Antes da migração a base tinha 52 migrations concluídas; agora tem 53, e a nova
   precisa aparecer exatamente uma vez em `_prisma_migrations`.
 
 ### O que mudou além da migration
@@ -433,9 +435,10 @@ O dump `live-before.dump` é feito com o backend parado: é o estado exato antes
 da migração, então restaurá-lo não perde escritas. Não use um `trap` que só
 chama `docker start`: o entrypoint da imagem antiga executa
 `prisma migrate deploy` e pode sair com `P3009` se houver registro incompleto.
-A falha entra no ramo de recuperação abaixo; o ensaio da seção 2 valida o mesmo
-ramo (restaurar o dump pré-migração e conferir a imagem antiga saudável) antes
-de usar em produção.
+A falha entra no ramo de recuperação abaixo; o ensaio da seção 2 validou a
+restauração do dump pré-migração e a imagem antiga saudável. A única diferença é
+a troca final: o ensaio descarta o banco da cópia, e no banco real o banco com
+falha é apenas renomeado.
 
 ```bash
 recover_failed_migration() {
@@ -476,7 +479,7 @@ recover_failed_migration() {
       "$WORKDIR/live-recovered.json" > /dev/null
     wait_no_other_db_clients
     docker exec "$DB_CONTAINER" psql -U demanage -d postgres -X -v ON_ERROR_STOP=1 \
-      -c 'DROP DATABASE demanage' \
+      -c 'ALTER DATABASE demanage RENAME TO demanage_failed_218' \
       -c "ALTER DATABASE \"$recovery_db\" RENAME TO demanage"
     docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
       -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/live-recovered.json"
@@ -545,8 +548,8 @@ registro incompleto/rolled-back ou objeto parcial, o banco atual **não** é
 substituído de imediato: o dump `live-before.dump` é restaurado no banco
 separado `demanage_recover_issue218`, onde são conferidos `migrations=52`,
 `incomplete=0`, `target=0` e o inventário igual a `live-before.json`; só depois
-de tudo validado o banco antigo é trocado (`DROP DATABASE demanage` +
-`ALTER DATABASE ... RENAME TO demanage`) e a versão final é reconferida. Se a
+de tudo validado o banco com falha é renomeado para `demanage_failed_218`
+(mantido para análise) e a cópia restaurada assume o nome `demanage`, e a versão final é reconferida. Se a
 cópia ou o `pg_restore` falhar, o banco ativo permanece preservado (mesmo que
 parcialmente migrado) e o operador pode corrigir o problema e repetir a
 restauração para o banco separado. Em seguida o backend antigo é religado e
