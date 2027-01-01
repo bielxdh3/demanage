@@ -150,6 +150,19 @@ class Issue218ReleaseGateTests(unittest.TestCase):
             "Migrations, entrypoint or base Compose changed; production promotion blocked.", workflow,
         )
 
+    def test_runbook_freezes_writes_for_same_snapshot_and_passes_only_db_credential(self):
+        runbook = (ROOT / "docs/issue218-production-release.md").read_text(encoding="utf-8")
+        self.assertIn('docker pause "$BACKEND_CONTAINER"', runbook)
+        self.assertIn('docker unpause "$BACKEND_CONTAINER"', runbook)
+        self.assertIn('diff -u "$WORKDIR/before.json" "$WORKDIR/before-after-dump.json"', runbook)
+        self.assertIn('docker stop -t 30 "$BACKEND_CONTAINER"', runbook)
+        self.assertIn('docker start "$BACKEND_CONTAINER"', runbook)
+        self.assertIn('> "$WORKDIR/live-before.json"', runbook)
+        self.assertIn('> "$WORKDIR/live-after.json"', runbook)
+        self.assertIn('POSTGRES_PASSWORD="$DB_PASSWORD" docker run', runbook)
+        self.assertIn('-e POSTGRES_PASSWORD', runbook)
+        self.assertNotIn('--env-file', runbook)
+
     def promote(
         self,
         *,

@@ -54,7 +54,6 @@ MIGRATION=20261230143500_email_auth_flows
 POSTGRES_IMAGE='postgres:18.6-alpine3.24@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873'
 DB_CONTAINER='<container-db>'
 BACKEND_CONTAINER='<container-backend>'
-ENV_FILE='<env-file-de-producao>'
 WORKDIR="<diretorio-privado-de-backups>/issue218-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$WORKDIR"
 
@@ -72,12 +71,15 @@ digests (`sha256:...`) para o PR que abrirá `EVIDENCE`.
 
 ## 1. Backup e foto do estado antes
 
-```bash
-docker exec "$DB_CONTAINER" pg_dump -U demanage -d demanage \
-  --format=custom --no-owner --no-privileges > "$WORKDIR/demanage.dump"
-docker exec -i "$DB_CONTAINER" pg_restore --list < "$WORKDIR/demanage.dump" > /dev/null
-sha256sum "$WORKDIR/demanage.dump" | tee "$WORKDIR/backup.sha256"
+A única fonte de escrita é o backend em produção. Para o dump e o inventário
+saírem exatamente do mesmo estado, congele o backend durante a captura; sem
+isso, uma gravação legítima entre `before.json` e o `pg_dump` condenaria um
+backup íntegro no ensaio. O congelamento dura poucos segundos e o `trap` garante
+que o backend volte a rodar mesmo se algum comando falhar.
 
+Primeiro crie o inventário SQL (não toca no banco):
+
+```bash
 cat > "$WORKDIR/summary.sql" <<'SQL'
 SELECT json_build_object(
   'users', (SELECT count(*) FROM "User"),
@@ -97,14 +99,38 @@ SELECT json_build_object(
                AND "finished_at" IS NOT NULL)
 )::text;
 SQL
+```
+
+Agora a captura com escrita congelada:
+
+```bash
+docker pause "$BACKEND_CONTAINER" > /dev/null
+resume_backend() { docker unpause "$BACKEND_CONTAINER" > /dev/null 2>&1 || true; }
+trap resume_backend EXIT
 
 docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
   -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/before.json"
 cat "$WORKDIR/before.json"
+
+docker exec "$DB_CONTAINER" pg_dump -U demanage -d demanage \
+  --format=custom --no-owner --no-privileges > "$WORKDIR/demanage.dump"
+docker exec -i "$DB_CONTAINER" pg_restore --list < "$WORKDIR/demanage.dump" > /dev/null
+sha256sum "$WORKDIR/demanage.dump" | tee "$WORKDIR/backup.sha256"
+
+docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
+  -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/before-after-dump.json"
+diff -u "$WORKDIR/before.json" "$WORKDIR/before-after-dump.json"
+
+docker unpause "$BACKEND_CONTAINER" > /dev/null
+trap - EXIT
 ```
 
-Exigir `migrations=52`, `incomplete=0` e `target=0`; qualquer outro valor =
-**PARAR**. Copiar o dump para outro dispositivo é recomendado.
+Se o `diff` falhar, existiu outro escritor durante o congelamento: descarte este
+dump e repita com todos os escritores parados. Exigir no `before.json`:
+`migrations=52`, `incomplete=0` e `target=0`; qualquer outro valor = **PARAR**.
+O `before-after-dump.json` igual ao `before.json` comprova que o dump e o
+inventário são do mesmo estado. Copiar o dump para outro dispositivo é
+recomendado.
 
 ## 2. Ensaio em PostgreSQL 18 isolado
 
@@ -269,33 +295,68 @@ O `sha256sum` do `rehearsal-proof.json` é o `rehearsal_sha256` da trava.
 ## 3. Migração no banco real
 
 Antes de aplicar, reconfirmar: aplicação viva saudável em `347bd5c`, sem diário
-de deploy, `before.json` ainda igual ao estado atual e `target=0`. A imagem
-anterior continua no ar; a migration é aditiva e feita com a CLI Prisma da
-imagem imutável candidata, somente trocando o histórico do Prisma.
+de deploy. A migração é aditiva e feita com a CLI Prisma da imagem imutável
+candidata, somente trocando o histórico do Prisma.
+
+Como o backend antigo continua atendendo, uma gravação legítima entre
+`live-before.json` e `live-after.json` quebraria a igualdade exigida abaixo.
+Para congelar as escritas, pare o backend de forma limpa durante a janela curta
+da migração (poucos segundos de indisponibilidade); parar em vez de pausar
+fecha as transações abertas que poderiam segurar locks contra o DDL. O `trap`
+religa o container antigo se algum comando falhar. Só o backend escreve no
+banco; não execute outro escritor durante essa janela.
 
 ```bash
+docker stop -t 30 "$BACKEND_CONTAINER" > /dev/null
+restart_backend() { docker start "$BACKEND_CONTAINER" > /dev/null 2>&1 || true; }
+trap restart_backend EXIT
+
 docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
   -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/live-before.json"
-diff -u "$WORKDIR/before.json" "$WORKDIR/live-before.json"
+cat "$WORKDIR/live-before.json"
+jq -e '.migrations == 52 and .incomplete == 0 and .target == 0' \
+  "$WORKDIR/live-before.json" > /dev/null
 
-docker run --rm --network "container:$DB_CONTAINER" \
+DB_PASSWORD="$(docker exec "$DB_CONTAINER" sh -ec 'printf "%s" "$POSTGRES_PASSWORD"')"
+: "${DB_PASSWORD:?Missing production DB credential}"
+POSTGRES_PASSWORD="$DB_PASSWORD" docker run --rm --network "container:$DB_CONTAINER" \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --tmpfs /tmp:rw,noexec,nosuid,size=16m \
-  --env-file "$ENV_FILE" --entrypoint /bin/sh "$BACKEND_IMAGE" -ec '
-    : "${POSTGRES_PASSWORD:?Missing production DB credential}";
+  -e POSTGRES_PASSWORD --entrypoint /bin/sh "$BACKEND_IMAGE" -ec '
     export DATABASE_URL=$(node -e "process.stdout.write(\"postgresql://demanage:\" + encodeURIComponent(process.env.POSTGRES_PASSWORD) + \"@127.0.0.1:5432/demanage?schema=public\")");
     exec ./node_modules/.bin/prisma migrate deploy
-  '
+  ' 2>&1 | tee "$WORKDIR/live-migrate.log"
+unset DB_PASSWORD
 
 docker exec -i "$DB_CONTAINER" psql -U demanage -d demanage \
   -X -A -t -v ON_ERROR_STOP=1 < "$WORKDIR/summary.sql" > "$WORKDIR/live-after.json"
 cat "$WORKDIR/live-after.json"
+
+docker start "$BACKEND_CONTAINER" > /dev/null
+trap - EXIT
+for i in $(seq 1 30); do
+  health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$BACKEND_CONTAINER")"
+  [[ "$health" == healthy ]] && break
+  sleep 2
+done
+[[ "$health" == healthy ]]
+
+jq -e '.migrations == 53 and .incomplete == 0 and .target == 1' \
+  "$WORKDIR/live-after.json" > /dev/null
+jq -e --slurpfile before "$WORKDIR/live-before.json" \
+  '(del(.migrations, .incomplete, .target)) ==
+   ($before[0] | del(.migrations, .incomplete, .target))' \
+  "$WORKDIR/live-after.json" > /dev/null
 ```
 
-Exigir: `migrations=53`, `incomplete=0`, `target=1`, contagens/somas de
-`User`, `Expense`, `Entry`, `ExpensePayment` e `EntryReceipt` iguais ao
-`live-before.json`, e saúde da aplicação antiga preservada. Se algo divergir,
-**PARAR** e preservar dumps, provas e logs.
+Só o `POSTGRES_PASSWORD` é repassado ao container da CLI, lido do próprio
+container do banco; o restante do ambiente de produção (JWT, SMTP, OAuth etc.)
+nunca entra nesse processo. Exigir: `live-before` com `migrations=52`,
+`incomplete=0`, `target=0`; `live-after` com `migrations=53`, `incomplete=0`,
+`target=1`; contagens/somas de `User`, `Expense`, `Entry`, `ExpensePayment` e
+`EntryReceipt` iguais entre `live-before.json` e `live-after.json`; e o backend
+antigo de volta `healthy`. Se algo divergir, **PARAR** e preservar dump, provas,
+`live-migrate.log` e logs.
 
 ```bash
 REHEARSAL_SHA="$(cut -d' ' -f1 "$WORKDIR/rehearsal-proof.sha256")"
