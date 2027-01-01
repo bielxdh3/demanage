@@ -1731,7 +1731,7 @@ test('late previews do not overwrite a newer sync or connection revision', async
     if (url.pathname === `/items/${itemId}`) {
       return Response.json({
         status: 'UPDATED',
-        consentExpiresAt: '2027-01-01T00:00:00.000Z',
+        consentExpiresAt: '2040-01-01T00:00:00.000Z',
       });
     }
     if (url.pathname === '/accounts') {

@@ -158,7 +158,7 @@ test('B01 P2: auto-debit paid on due day leaves only unpaid calendar installment
     const month = Number(dayKey.slice(5, 7)) - 1;
     const day = Number(dayKey.slice(8, 10));
     const targetDate = new Date(Date.UTC(year, month + 2, 0, 12));
-    const start = new Date(Date.UTC(year, month, 1, 12));
+    const start = new Date(Date.UTC(year, month, 0, 12));
     const now = new Date(Date.UTC(year, month, day, 18));
     const initial = computeMonthlyGoal('300.03', targetDate, now, 0, day);
     const bank = await prisma.piggyBank.create({
