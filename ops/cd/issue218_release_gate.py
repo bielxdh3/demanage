@@ -2,9 +2,8 @@
 
 Eligibility only: cannot approve production, alter GitHub's protected
 environment, or bypass the Debian pull-only deploy agent. The guarded bytes are
-reviewed here. The merge commit, images, backup, rehearsal and live-migration
-receipt do not exist yet, so EVIDENCE stays None (everything blocked) until a
-separate reviewed change records them; see docs/issue218-production-release.md.
+reviewed here. EVIDENCE records the reviewed server receipts for one 48-hour window;
+see docs/issue218-production-release.md.
 """
 
 from __future__ import annotations
