@@ -435,9 +435,10 @@ O dump `live-before.dump` é feito com o backend parado: é o estado exato antes
 da migração, então restaurá-lo não perde escritas. Não use um `trap` que só
 chama `docker start`: o entrypoint da imagem antiga executa
 `prisma migrate deploy` e pode sair com `P3009` se houver registro incompleto.
-A falha entra no ramo de recuperação abaixo; o ensaio da seção 2 valida o mesmo
-ramo (restaurar o dump pré-migração e conferir a imagem antiga saudável) antes
-de usar em produção.
+A falha entra no ramo de recuperação abaixo; o ensaio da seção 2 validou a
+restauração do dump pré-migração e a imagem antiga saudável. A única diferença é
+a troca final: o ensaio descarta o banco da cópia, e no banco real o banco com
+falha é apenas renomeado.
 
 ```bash
 recover_failed_migration() {

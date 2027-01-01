@@ -186,9 +186,11 @@ class Issue218ReleaseGateTests(unittest.TestCase):
         self.assertIn('docker exec issue218-fail-old node -e', runbook)
         recovery = runbook.split("recover_failed_migration() {", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("demanage_recover_issue218", recovery)
-        drop = recovery.index("'DROP DATABASE demanage'")
-        self.assertLess(recovery.index('pg_restore -U demanage -d "$recovery_db"'), drop)
-        self.assertLess(recovery.index("live-recovered.json"), drop)
+        # The live failed database is kept under another name, never dropped.
+        self.assertNotIn("'DROP DATABASE demanage'", recovery)
+        swap = recovery.index("'ALTER DATABASE demanage RENAME TO demanage_failed_218'")
+        self.assertLess(recovery.index('pg_restore -U demanage -d "$recovery_db"'), swap)
+        self.assertLess(recovery.index("live-recovered.json"), swap)
         self.assertIn("ALTER DATABASE", recovery)
         self.assertIn("RENAME TO demanage", recovery)
         failure_rehearsal = runbook.split(
