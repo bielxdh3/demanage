@@ -26,8 +26,10 @@ servidor precisa de autorização explícita do dono.
 - **Compose do repositório:** acrescenta apenas variáveis **opcionais** de SMTP
   (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_REQUIRE_TLS`, `SMTP_USER`,
   `SMTP_PASS`, `SMTP_FROM`) com defaults seguros e vazios. **Não há variável
-  nova obrigatória.** Sem `SMTP_HOST` e `SMTP_FROM` o login por e-mail fica
-  desligado e o código de recuperação offline continua funcionando.
+  nova obrigatória.** Sem `SMTP_HOST` e `SMTP_FROM`, a confirmação de cadastro
+  e a redefinição de senha por e-mail ficam desligadas; entrar com e-mail e
+  senha continua funcionando e o código de recuperação offline continua
+  disponível.
 - **Atenção:** se o `.env`/Compose já instalado no servidor definir SMTP
   parcialmente (por exemplo só `SMTP_HOST`), o backend agora recusa subir com
   `SMTP_HOST and SMTP_FROM must be configured together` ou
@@ -61,8 +63,8 @@ FRONTEND_TAG="ghcr.io/bielxdh3/demanage-frontend:sha-$TARGET"
 BACKEND_IMAGE="ghcr.io/bielxdh3/demanage-backend@$(docker buildx imagetools inspect "$BACKEND_TAG" --format '{{json .Manifest}}' | jq -er '.digest')"
 FRONTEND_IMAGE="ghcr.io/bielxdh3/demanage-frontend@$(docker buildx imagetools inspect "$FRONTEND_TAG" --format '{{json .Manifest}}' | jq -er '.digest')"
 docker pull "$BACKEND_IMAGE" && docker pull "$FRONTEND_IMAGE"
-docker image inspect "$BACKEND_IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }} {{ .Architecture }}'
-docker image inspect "$FRONTEND_IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }} {{ .Architecture }}'
+docker image inspect "$BACKEND_IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }} {{ .Os }}/{{ .Architecture }}'
+docker image inspect "$FRONTEND_IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }} {{ .Os }}/{{ .Architecture }}'
 ```
 
 As duas linhas de inspeção devem mostrar `$TARGET linux/amd64`. Guardar os dois
@@ -344,8 +346,10 @@ docker inspect --format '{{.Config.Image}}' "$BACKEND_CONTAINER"
   o esperado (não podem ter diminuído; crescimento normal de uso é aceitável).
 - Saúde HTTPS pública `200`, `production.json` apontando para `59efe55...` e
   backend rodando o digest registrado.
-- Sem SMTP configurado: o backend subiu, as telas de e-mail ficaram ocultas e
-  o código de recuperação offline funciona. Com SMTP configurado no servidor:
+- Sem SMTP configurado: o backend subiu, a confirmação de cadastro e a
+  redefinição de senha por e-mail ficaram indisponíveis, entrar com e-mail e
+  senha de uma conta existente funciona e o código de recuperação offline
+  funciona. Com SMTP configurado no servidor:
   `SMTP_HOST`+`SMTP_FROM` presentes e `SMTP_USER`/`SMTP_PASS` em par; testar um
   cadastro/recuperação descartável.
 
